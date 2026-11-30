@@ -15099,7 +15099,9 @@ label:has(input[type="checkbox"]:disabled) {
   overflow: auto;
   border: 1px solid var(--wb-floating-border);
   border-radius: 8px;
-  background: var(--wb-glass-strong);
+  /* Opaque base: the list covers the tree's rows, whose names would show
+     through a translucent surface between the suggestions. */
+  background: linear-gradient(var(--wb-menu-surface), var(--wb-menu-surface)), var(--wb-chrome-surface);
   box-shadow: var(--wb-floating-shadow);
 }
 

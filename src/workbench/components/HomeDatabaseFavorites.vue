@@ -8,7 +8,9 @@ import { useAliases } from "../composables/aliasStore.js";
 import { useEscClose } from "../composables/useEscClose.js";
 import { useHomeDatabaseFavoritesContext } from "../composables/homeDatabaseFavoritesContext.js";
 import { isSafeInAppShortcut, shortcutComboFromEvent } from "../composables/useShortcuts.js";
+import { interactionShowsFocusRing } from "../focusModality.js";
 import { connectionKindBadge, isSupportedConnectionKind } from "../utils/connectionKinds.js";
+import { focusMenuItem, handleMenuKeydown } from "../utils/menuKeyboard.js";
 
 const props = defineProps({
   paneId: { type: String, default: "" },
@@ -31,6 +33,7 @@ const shortcutTargetKey = ref("");
 const shortcutError = ref("");
 const panelPosition = ref({ left: 8, top: 48 });
 let hideTimer = null;
+let openedFromKeyboard = false;
 
 const favorites = computed(() => unref(context?.favorites) || []);
 const connections = computed(() => unref(context?.connections) || []);
@@ -156,15 +159,19 @@ function updatePanelPosition() {
   };
 }
 
-function show(anchor, { focusPanel = false } = {}) {
+function show(anchor) {
   if (!context || pickerOpen.value) return;
   cancelScheduledHide();
   if (anchor) anchorElement.value = anchor;
+  openedFromKeyboard = interactionShowsFocusRing();
   updatePanelPosition();
   panelVisible.value = true;
   nextTick(() => {
     updatePanelPosition();
-    if (focusPanel) panelRef.value?.querySelector?.("button:not(:disabled)")?.focus?.();
+    // Focus moves in so Esc, Tab and the arrow keys reach the panel. After a
+    // click the panel itself takes it, so no row lights up as if hovered.
+    if (openedFromKeyboard) focusMenuItem(panelRef.value);
+    else panelRef.value?.focus?.({ preventScroll: true, focusVisible: false });
   });
 }
 
@@ -183,6 +190,20 @@ function toggle(anchor) {
 function scheduleHide() {
   cancelScheduledHide();
   hideTimer = globalThis.setTimeout?.(() => hide(), 180);
+}
+
+// A rail button the user clicked keeps its idle look, so focus only goes back
+// to it when the panel was opened from the keyboard.
+function closeFromKeyboard() {
+  const anchor = openedFromKeyboard ? anchorElement.value : null;
+  hide();
+  if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+}
+
+function onPanelKeydown(event) {
+  // Tab walks every control, the row actions included, instead of closing.
+  if (event.key === "Tab") return;
+  handleMenuKeydown(event, panelRef.value, { close: closeFromKeyboard });
 }
 
 async function openPicker() {
@@ -339,12 +360,13 @@ defineExpose({ show, hide, toggle, scheduleHide });
       :data-theme="theme"
       :style="panelStyle"
       role="menu"
+      tabindex="-1"
       :aria-label="t('m_b2772946e700')"
       @pointerenter="cancelScheduledHide"
       @pointerleave="scheduleHide"
       @focusin="cancelScheduledHide"
       @focusout="scheduleHide"
-      @keydown.esc.stop.prevent="hide"
+      @keydown="onPanelKeydown"
     >
       <header class="wb-home-favorites-header">
         <span>{{ t('m_b2772946e700') }}</span>

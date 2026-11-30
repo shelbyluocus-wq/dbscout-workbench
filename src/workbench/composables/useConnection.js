@@ -355,6 +355,26 @@ function formatConnectionTestError(error) {
   return "连接测试失败：请检查连接参数后重试";
 }
 
+// Drivers word a failure their own way ("pool timed out while waiting for an
+// open connection") and Windows words socket errors in the system language,
+// so the socket error code is read as well. Unrecognised messages stay as
+// they are.
+const CONNECTION_ERROR_MEANINGS = [
+  [/access denied|authentication failed|auth failed|bad auth|unauthorized|\b(401|403|1045|1698)\b/, "认证失败：用户名或密码错误"],
+  [/connection refused|actively refused|os error (10061|111|61)\b/, "无法连接到服务器：请检查主机和端口是否正确"],
+  [/no route to host|host is unreachable|network is unreachable|os error (10065|10051|113|101|65|51)\b/, "无法连接到服务器：请检查网络是否可达"],
+  [/unknown host|failed to lookup|name or service not known|nodename nor servname|no such host|os error (11001|11004)\b/, "无法解析主机名：请检查主机地址是否正确"],
+  [/timed?\s*out|timeout|os error (10060|110|60)\b/, "连接超时：请检查网络或防火墙设置"],
+];
+
+export function describeConnectionError(error, fallback = "无法连接服务器") {
+  const message = String(error?.message || error || "").trim();
+  if (!message) return fallback;
+  if (/^(认证失败|权限不足|无法连接|连接超时|无法解析|数据库不存在|安全连接失败|连接失败|连接测试失败|需重新输入密码)/.test(message)) return message;
+  const lower = message.toLowerCase();
+  return CONNECTION_ERROR_MEANINGS.find(([pattern]) => pattern.test(lower))?.[1] || message;
+}
+
 async function invokeWithTransientLanRetry(invokeWorkbench, command, payload) {
   const retryDelays = [250, 750];
   for (let attempt = 0; ; attempt += 1) {
@@ -676,9 +696,8 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       markPerf("database.cached", { connectionId: resolvedId, count: ordered.length });
       return ordered;
     } catch (error) {
-      const message = String(error?.message || error || "加载失败");
       databaseFetchErrors[resolvedId] = {
-        message,
+        message: describeConnectionError(error, "加载失败"),
         needsReconnect: isAuthenticationError(error),
       };
       // Preserve any cached databases rather than blanking the tree on transient errors.
@@ -787,7 +806,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         return target;
       } catch (error) {
         const target = connectionById(id) || connection;
-        const message = String(error?.message || error || formatConnectionTestError(error));
+        const message = describeConnectionError(error);
         if (!target.connected) {
           target.restoreError = message;
           databaseFetchErrors[id] = {
@@ -1228,7 +1247,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       const placeholder = upsertSavedConnectionPlaceholder(savedConn, false);
       placeholder.closed = closed;
       if (!closed && !placeholder.connected) {
-        placeholder.restoreError = String(error?.message || error || formatConnectionTestError(error));
+        placeholder.restoreError = describeConnectionError(error);
       }
       return placeholder;
     }
@@ -1388,11 +1407,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         prefillConnDialog(connection, detail ? `认证失败，请重新输入密码：${detail}` : "认证失败，请重新输入密码");
       } else {
         databaseFetchErrors[connectionId] = {
-          message: detail || "加载数据库列表失败",
+          message: describeConnectionError(error, "加载数据库列表失败"),
           needsReconnect: false,
         };
       }
-      setStatus(`切换连接失败：${detail || String(error)}`, { error: true });
+      setStatus(`切换连接失败：${describeConnectionError(error, String(error))}`, { error: true });
       return SOURCE_SELECTION.failed;
     } finally {
       if (selectionToken === connectionSelectionToken) busy.value = false;
@@ -1941,7 +1960,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       statusText.value = `已打开连接 ${connectionLabel(runtimeId, opened.label || runtimeId)}`;
       return { ok: true, connectionId: runtimeId, databases: ordered };
     } catch (error) {
-      const message = String(error?.message || error || "无法连接服务器");
+      const message = describeConnectionError(error);
       if (isPlaceholderConnectionId(connectionId) && connectionById(connectionId)) {
         connection.closed = true;
         rememberConnectionClosed(connection, true);
@@ -2053,8 +2072,8 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         ? `已更新连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`
         : `已连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`;
     } catch (error) {
-      connDialog.error = String(error);
-      statusText.value = `连接失败：${String(error)}`;
+      connDialog.error = describeConnectionError(error, String(error));
+      statusText.value = `连接失败：${connDialog.error}`;
     } finally {
       busy.value = false;
     }

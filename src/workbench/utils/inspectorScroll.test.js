@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { visibleTargetScrollDelta } from "./inspectorScroll.js";
+import { createSettledReveal, visibleTargetScrollDelta } from "./inspectorScroll.js";
 
 test("visible inspector field does not move", () => {
   assert.equal(visibleTargetScrollDelta({
@@ -43,4 +43,42 @@ test("field taller than the unobscured area aligns its heading to the top", () =
     occluderTop: 520,
     gap: 8,
   }), 80);
+});
+
+function fakePanel(clientWidth, transitions = []) {
+  return { clientWidth, getAnimations: () => transitions.map((transitionProperty) => ({ transitionProperty })) };
+}
+
+test("an open, still inspector reveals the field at once", () => {
+  const panel = fakePanel(322, ["opacity"]);
+  const reveal = createSettledReveal(() => panel);
+  let calls = 0;
+  reveal.request(() => { calls += 1; });
+  assert.equal(calls, 1);
+});
+
+test("a collapsed or widening inspector reveals the field once it has its final width", () => {
+  let panel = fakePanel(0);
+  const reveal = createSettledReveal(() => panel);
+  let calls = 0;
+  reveal.request(() => { calls += 1; });
+  assert.equal(calls, 0, "collapsed");
+  panel = fakePanel(120, ["width"]);
+  reveal.flush();
+  assert.equal(calls, 0, "still widening");
+  panel = fakePanel(322);
+  reveal.flush();
+  reveal.flush();
+  assert.equal(calls, 1);
+});
+
+test("only the latest pending reveal runs", () => {
+  let panel = fakePanel(0);
+  const reveal = createSettledReveal(() => panel);
+  const calls = [];
+  reveal.request(() => calls.push("earlier"));
+  reveal.request(() => calls.push("latest"));
+  panel = fakePanel(322);
+  reveal.flush();
+  assert.deepEqual(calls, ["latest"]);
 });

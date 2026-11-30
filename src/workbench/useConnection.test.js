@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { reactive, watch } from "vue";
 import { createWorkspaceState, openDatabaseHomeTab, buildSchemaSearchResults } from "./workspaceState.js";
-import { SOURCE_SELECTION, isAuthenticationError, useConnection } from "./composables/useConnection.js";
+import { SOURCE_SELECTION, describeConnectionError, isAuthenticationError, useConnection } from "./composables/useConnection.js";
 
 function installLocalStorage(initial = {}) {
   const store = { ...initial };
@@ -421,7 +421,7 @@ test("startup reports a saved connection failure without querying a placeholder 
     await conn.loadConnections();
     assert.equal(conn.connections.value[0].connected, false);
     assert.deepEqual(conn.databases.value, []);
-    assert.match(conn.statusText.value, /connection refused/);
+    assert.equal(conn.statusText.value, "无法连接到服务器：请检查主机和端口是否正确");
     assert.equal(conn.statusError.value, true);
     assert.equal(calls.includes("list_databases"), false);
   } finally {
@@ -483,7 +483,10 @@ test("startup retries a transient missing LAN route and restores the saved datab
 });
 
 test("startup bounds LAN route retries and never retries authentication failures", async () => {
-  for (const [message, expectedAttempts] of [["No route to host (os error 65)", 3], ["Access denied", 1]]) {
+  for (const [message, expectedAttempts, status] of [
+    ["No route to host (os error 65)", 3, "无法连接到服务器：请检查网络是否可达"],
+    ["Access denied", 1, "认证失败：用户名或密码错误"],
+  ]) {
     installLocalStorage({
       dbscout_connections: JSON.stringify([{ host: "127.0.0.1", port: "3309", username: "root" }]),
     });
@@ -500,7 +503,7 @@ test("startup bounds LAN route retries and never retries authentication failures
       await conn.loadConnections();
       assert.equal(attempts, expectedAttempts);
       assert.equal(conn.connections.value[0].connected, false);
-      assert.equal(conn.statusText.value, message);
+      assert.equal(conn.statusText.value, status);
     } finally {
       conn.dispose();
     }
@@ -1753,6 +1756,41 @@ test("isAuthenticationError distinguishes real auth errors from timeouts and net
   assert.equal(isAuthenticationError("No route to host (os error 65)"), false);
   assert.equal(isAuthenticationError("connection refused"), false);
   assert.equal(isAuthenticationError("连接 MySQL 失败: Connection reset by peer"), false);
+});
+
+test("connection failures are explained instead of shown in the driver's words", () => {
+  assert.equal(describeConnectionError(new Error("连接 MySQL 失败: pool timed out while waiting for an open connection")), "连接超时：请检查网络或防火墙设置");
+  assert.equal(describeConnectionError("连接 MySQL 失败: error communicating with database: 由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。 (os error 10060)"), "连接超时：请检查网络或防火墙设置");
+  assert.equal(describeConnectionError("Kind: Server selection timeout: No available servers. Error: Kind: I/O error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)"), "无法连接到服务器：请检查主机和端口是否正确");
+  assert.equal(describeConnectionError("error communicating with database: 不知道这样的主机。 (os error 11001)"), "无法解析主机名：请检查主机地址是否正确");
+  assert.equal(describeConnectionError("No route to host (os error 65)"), "无法连接到服务器：请检查网络是否可达");
+  assert.equal(describeConnectionError("error returned from database: 1045 (28000): Access denied for user 'root'@'10.0.0.2'"), "认证失败：用户名或密码错误");
+
+  assert.equal(describeConnectionError("认证失败：用户名或密码错误"), "认证失败：用户名或密码错误");
+  assert.equal(describeConnectionError("读取数据库列表失败: SHOW DATABASES denied"), "读取数据库列表失败: SHOW DATABASES denied");
+  assert.equal(describeConnectionError("", "加载失败"), "加载失败");
+});
+
+test("a saved server that cannot be reached explains why on its row", async () => {
+  installLocalStorage({
+    dbscout_connections: JSON.stringify([
+      { kind: "mysql", host: "127.0.0.1", port: "13306", username: "root", password: "secret" },
+    ]),
+  });
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "restore_connection") throw new Error("连接 MySQL 失败: pool timed out while waiting for an open connection");
+    return [];
+  });
+  const id = "saved-mysql:127.0.0.1:13306:root";
+  conn.connections.value = [
+    { id, kind: "mysql", label: "root@127.0.0.1:13306", host: "127.0.0.1", port: "13306", username: "root", connected: false, saved: true },
+  ];
+  try {
+    assert.equal(await conn.selectConnection(id), SOURCE_SELECTION.failed);
+    assert.deepEqual(conn.databaseFetchErrors[id], { message: "连接超时：请检查网络或防火墙设置", needsReconnect: false });
+  } finally {
+    conn.dispose();
+  }
 });
 
 test("transient list_databases timeout on a connected server never opens password dialog or drops state", async () => {

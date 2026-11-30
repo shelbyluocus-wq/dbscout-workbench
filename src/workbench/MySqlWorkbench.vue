@@ -26,6 +26,7 @@ import {
   getFocusedTab,
   focusPane as focusWorkspacePane,
   activateTableTab,
+  applySchemaResultSearch,
   markTableDataTabSchemaStale,
   moveTabBetweenPanes,
   moveTableTab,
@@ -3307,30 +3308,6 @@ async function runQuickOpenValueSearch({ query: requestedQuery = "", includedTab
   }
 }
 
-function setSchemaSearchMatches(tab, result, query, targetColumnName = "") {
-  if (!tab) return [];
-  const columns = [
-    ...(Array.isArray(result?.matchedColumns) ? result.matchedColumns : []),
-    ...(Array.isArray(result?.visibleColumns) ? result.visibleColumns : []),
-  ];
-  const matches = [];
-  const seen = new Set();
-  for (const column of columns) {
-    const name = columnName(column);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    matches.push({
-      columnName: name,
-      matchKind: column?.searchMatchKind || result?.matchKind || "columnName",
-    });
-  }
-  const targetIndex = Math.max(0, matches.findIndex((match) => match.columnName === targetColumnName));
-  tab.schemaSearchQuery = query;
-  tab.schemaSearchMatches = matches;
-  tab.schemaSearchIndex = matches.length ? targetIndex : -1;
-  return matches;
-}
-
 async function openQuickOpenTable({ table } = {}) {
   // Quick Open 浮层选中表后：关浮层、清查询、走现有 openTable 流程。
   // openTable 内部已支持跨 pane 跳转——若该表已在任意分屏打开，会激活那个
@@ -3546,7 +3523,7 @@ async function openSidebarSchemaResult(result) {
   const firstColumn = result.visibleColumns?.[0] || result.matchedColumns?.[0];
   const targetColumn = columnName(firstColumn);
   if (!tab) return;
-  setSchemaSearchMatches(tab, result, query, targetColumn);
+  applySchemaResultSearch(tab, result, query, targetColumn);
   if (!targetColumn) return;
   await nextTick();
   const columnIndex = (tab.columns || []).findIndex((column) => columnName(column) === targetColumn);

@@ -1609,3 +1609,30 @@ export function applyTabColumnSearch(tab, query, columns = tab?.columns) {
     : -1;
   return matches;
 }
+
+// Points a tab opened from a schema search hit at the fields that hit matched.
+// A table-name or comment hit matched no field, so the field list stays whole
+// instead of being filtered by the table's name.
+export function applySchemaResultSearch(tab, result, query, targetColumnName = "") {
+  if (!tab) return [];
+  const columns = [
+    ...(Array.isArray(result?.matchedColumns) ? result.matchedColumns : []),
+    ...(Array.isArray(result?.visibleColumns) ? result.visibleColumns : []),
+  ];
+  const matches = [];
+  const seen = new Set();
+  for (const column of columns) {
+    const name = String(column?.column_name || column?.columnName || "").trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    matches.push({
+      columnName: name,
+      matchKind: column?.searchMatchKind || result?.matchKind || "columnName",
+    });
+  }
+  const targetIndex = Math.max(0, matches.findIndex((match) => match.columnName === targetColumnName));
+  tab.schemaSearchQuery = matches.length ? query : "";
+  tab.schemaSearchMatches = matches;
+  tab.schemaSearchIndex = matches.length ? targetIndex : -1;
+  return matches;
+}

@@ -644,6 +644,7 @@ test("sidebar table search remains visible while scrolling table lists", () => {
   assert.match(tableSearchWrapRule, /background\s*:\s*var\(--wb-chrome-surface\)/);
   const searchHistoryRule = ruleBody(".wb-sidebar-search-history");
   assert.match(searchHistoryRule, /position\s*:\s*absolute/);
+  assert.match(searchHistoryRule, /background\s*:\s*linear-gradient\(var\(--wb-menu-surface\), var\(--wb-menu-surface\)\), var\(--wb-chrome-surface\)/);
   const tableSearchInputRule = ruleBody(".wb-table-search input");
   const tableSearchHasQueryRule = ruleBody(".wb-table-search.has-query input");
   const tableSearchClearRule = ruleBody(".wb-table-search-clear");

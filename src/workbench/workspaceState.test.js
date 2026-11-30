@@ -8,6 +8,7 @@ import * as workspaceState from "./workspaceState.js";
 import { COLUMN_ORDER_STORAGE_KEY, clearTableColumnOrder } from "./utils/columnOrder.js";
 import {
   activateTableTab,
+  applySchemaResultSearch,
   applyTabColumnSearch,
   assignTabColumns,
   reapplyTabColumnOrder,
@@ -1842,5 +1843,28 @@ test("applyTabColumnSearch updates the open table field-search state", () => {
   applyTabColumnSearch(tab, "", tab.columns);
   assert.deepEqual(tab.schemaSearchMatches, []);
   assert.equal(tab.schemaSearchQuery, "");
+  assert.equal(tab.schemaSearchIndex, -1);
+});
+
+test("a table opened from a field hit points at that field; a table-name hit leaves the field list whole", () => {
+  const state = createWorkspaceState();
+  const tab = openTableTab(state, { tableName: "player" });
+  const fieldHit = {
+    matchKind: "columnName",
+    matchedColumns: [{ column_name: "vip_level" }],
+    visibleColumns: [{ column_name: "vip_expire", searchMatchKind: "columnComment" }, { column_name: "vip_level" }],
+  };
+
+  applySchemaResultSearch(tab, fieldHit, "vip", "vip_expire");
+  assert.equal(tab.schemaSearchQuery, "vip");
+  assert.deepEqual(tab.schemaSearchMatches, [
+    { columnName: "vip_level", matchKind: "columnName" },
+    { columnName: "vip_expire", matchKind: "columnComment" },
+  ]);
+  assert.equal(tab.schemaSearchIndex, 1);
+
+  applySchemaResultSearch(tab, { matchKind: "tableName", matchedColumns: [], visibleColumns: [] }, "player");
+  assert.equal(tab.schemaSearchQuery, "");
+  assert.deepEqual(tab.schemaSearchMatches, []);
   assert.equal(tab.schemaSearchIndex, -1);
 });

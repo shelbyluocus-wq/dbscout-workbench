@@ -295,6 +295,20 @@ test("database favorites surface opens from an activity rail button instead of h
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.wb-home-favorites-panel/);
 });
 
+test("database favorites panel takes focus when it opens so Esc and the keyboard reach it", () => {
+  const favorites = read("./components/HomeDatabaseFavorites.vue");
+  const panel = favorites.match(/<section\s+v-if="panelVisible"[\s\S]*?>/)?.[0] || "";
+
+  // A click inside the panel's blank space keeps focus in the panel, so it no
+  // longer counts as focus leaving and hides the panel.
+  assert.match(panel, /tabindex="-1"/);
+  assert.match(panel, /@keydown="onPanelKeydown"/);
+  assert.doesNotMatch(panel, /@keydown\.esc/);
+  assert.match(favorites, /function show\(anchor\)[\s\S]*?openedFromKeyboard = interactionShowsFocusRing\(\)[\s\S]*?if \(openedFromKeyboard\) focusMenuItem\(panelRef\.value\);\s*else panelRef\.value\?\.focus\?\.\(\{ preventScroll: true, focusVisible: false \}\)/);
+  assert.match(favorites, /function onPanelKeydown\(event\)[\s\S]*?if \(event\.key === "Tab"\) return;\s*handleMenuKeydown\(event, panelRef\.value, \{ close: closeFromKeyboard \}\)/);
+  assert.match(favorites, /function closeFromKeyboard\(\)[\s\S]*?openedFromKeyboard \? anchorElement\.value : null[\s\S]*?hide\(\);\s*if \(anchor\?\.isConnected\) anchor\.focus\(/);
+});
+
 test("tab drag preview keeps its transform transition after base tab styles", () => {
   const tabs = read("./components/WorkbenchTabs.vue");
   const styles = read("./workbench.css");

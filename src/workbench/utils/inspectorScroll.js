@@ -28,3 +28,31 @@ export function visibleTargetScrollDelta({
   if (targetHeight > visibleHeight) return itemTop - top;
   return itemBottom - visibleBottom;
 }
+
+// Field positions only hold once the inspector has its final width: while it
+// is collapsed or still widening, every remark wraps into a tall column and a
+// reveal measured then scrolls far past its field.
+export function createSettledReveal(getPanel) {
+  let pending = null;
+
+  function isSettled() {
+    const panel = getPanel();
+    if (!panel || panel.clientWidth <= 0) return false;
+    return !panel.getAnimations?.().some((animation) => animation.transitionProperty === "width");
+  }
+
+  function flush() {
+    if (!pending || !isSettled()) return;
+    const reveal = pending;
+    pending = null;
+    reveal();
+  }
+
+  return {
+    request(reveal) {
+      pending = reveal;
+      flush();
+    },
+    flush,
+  };
+}

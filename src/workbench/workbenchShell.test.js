@@ -2311,7 +2311,10 @@ test("inspector scrolls the selected field remark into the visible list", () => 
   assert.match(inspector, /data-schema-column/);
   assert.doesNotMatch(inspector, /has-current-cell/);
   assert.match(inspector, /watch\(\s*\(\)\s*=>\s*\[selectedCellKey\.value,\s*props\.activeColumns\.length\]/s);
-  assert.match(inspector, /nextTick\(scrollSelectedColumnIntoView\)/);
+  assert.match(inspector, /nextTick\(\(\) => settledReveal\.request\(scrollSelectedColumnIntoView\)\)/);
+  assert.match(inspector, /nextTick\(\(\) => settledReveal\.request\(scrollActiveSchemaSearchColumnIntoView\)\)/);
+  assert.match(inspector, /@transitionend="onPanelTransitionEnd"/);
+  assert.match(inspector, /new ResizeObserver\(\(\) => settledReveal\.flush\(\)\)/);
   assert.match(inspector, /selectedColumn\.getBoundingClientRect\(\)/);
   assert.match(inspector, /visibleTargetScrollDelta/);
   assert.doesNotMatch(inspector, /wb-inspector-cell-panel/);
@@ -2396,7 +2399,7 @@ test("schema search hits highlight table headers and inspector remarks with dedi
 
   assert.match(orchestrator, /schemaSearchMatches/);
   assert.match(orchestrator, /openSidebarSchemaResult/);
-  assert.match(orchestrator, /setSchemaSearchMatches/);
+  assert.match(orchestrator, /applySchemaResultSearch\(tab, result, query, targetColumn\)/);
   assert.match(orchestrator, /@schema-search="focusedPaneState\.applyColumnSearch/);
   assert.match(orchestrator, /@schema-search-next="focusedPaneState\.goToNextSchemaSearchMatch/);
   assert.match(pane, /schemaSearchMatches/);

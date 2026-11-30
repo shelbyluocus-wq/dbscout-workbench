@@ -38,6 +38,15 @@
         ],
         "createdAt": "2026-11-28T08:26:49.073Z",
         "reason": "Agent triage 2026-11-28: a test regex asserting the intentional sidebar slot width transition, not UI code."
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "src/workbench/workbenchCssPolish.test.js"
+        ],
+        "createdAt": "2026-11-28T10:40:45.577Z",
+        "reason": "Agent triage 2026-11-28: test regexes asserting the intentional sidebar slot width transition (already waived in workbench.css), not UI code."
       }
     ]
   }

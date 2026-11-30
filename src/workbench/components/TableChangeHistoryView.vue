@@ -127,6 +127,17 @@ const isExternalMode = computed(() => (
 const isNoopMode = computed(() => (
   snapshot.value.mode === "noop" && Boolean(selectedRevision.value?.isNoNetChange)
 ));
+const noNetChangeTitle = computed(() => t("tableHistory.summary.noNetChangeTitle", {
+  period: revisionPeriodText(selectedRevision.value),
+}));
+const noNetChangeActivity = computed(() => {
+  const rev = selectedRevision.value;
+  const ops = rev?.summaryMeta?.operationCount || rev?.stepCount || 1;
+  return t("tableHistory.summary.factOpCountValue", {
+    ops,
+    entries: rev?.summaryMeta?.entryCount || rev?.entryCount || ops,
+  });
+});
 const selectedSummaryActors = computed(() => {
   const rev = selectedRevision.value;
   if (!rev?.summaryKind) return [];
@@ -385,9 +396,7 @@ async function requestRestore(target) {
     ? t("tableHistory.summary.dailyLabel", { period: rev.summaryPeriod || shortTime(rev.ts) })
     : rev.summaryKind === "monthly"
       ? t("tableHistory.summary.monthlyLabel", { period: rev.summaryPeriod || shortTime(rev.ts) })
-      : rev.isSession
-        ? `${shortTime(rev.startTs)}–${clockTime(rev.ts)}`
-        : fullTime(rev.ts);
+      : revisionPeriodText(rev);
   const targetLabel = target === "after"
     ? t("tableHistory.restore.targetAfterLabel", { time: timeText })
     : t("tableHistory.restore.targetBeforeLabel", { time: timeText });
@@ -823,6 +832,13 @@ function clockTime(ts) {
   return /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(full) ? full.slice(11, 19) : shortTime(ts);
 }
 
+function revisionPeriodText(rev) {
+  if (!rev) return "";
+  if (rev.summaryKind && rev.summaryPeriod) return rev.summaryPeriod;
+  if (rev.isSession && rev.startTs) return `${shortTime(rev.startTs)}–${clockTime(rev.ts)}`;
+  return fullTime(rev.ts);
+}
+
 function actorChipLabel(item) {
   return item?.isExternal ? t("tableHistory.external.actorLabel") : item?.name || "";
 }
@@ -897,7 +913,10 @@ const revisionGroups = computed(() => groupRevisionsByDay(filteredRevisions.valu
 function dayGroupLabel(group) {
   if (group.kind === "today") return t("tableHistory.dayToday");
   if (group.kind === "yesterday") return t("tableHistory.dayYesterday");
-  if (group.kind === "month") return t("tableHistory.summary.monthGroupLabel", { period: group.label });
+  if (group.kind === "month") {
+    const [year, month] = String(group.label || "").split("-");
+    return year && month ? t("tableHistory.summary.monthGroupLabel", { year, month }) : group.label;
+  }
   if (group.kind === "unknown") return t("tableHistory.dayUnknown");
   return group.label;
 }
@@ -1665,13 +1684,13 @@ onBeforeUnmount(() => {
 
         <!-- Lightweight Zero-Net-Change Summary / Session Notice -->
         <div v-else-if="isNoopMode" class="wb-thv-external-stage">
-          <section class="wb-thv-external-card" :aria-label="t('tableHistory.summary.noNetChangeTitle')">
+          <section class="wb-thv-external-card" :aria-label="noNetChangeTitle">
             <header class="wb-thv-external-head">
               <span class="wb-thv-external-icon is-noop" aria-hidden="true">
                 <CheckCircle2 :size="18" :stroke-width="2" />
               </span>
               <div class="wb-thv-external-heading">
-                <strong>{{ t('tableHistory.summary.noNetChangeTitle') }}</strong>
+                <strong>{{ noNetChangeTitle }}</strong>
                 <p>{{ t('tableHistory.summary.noNetChangeDesc') }}</p>
               </div>
             </header>
@@ -1690,7 +1709,7 @@ onBeforeUnmount(() => {
               <dt>{{ t('tableHistory.summary.factActors') }}</dt>
               <dd>{{ formatSummaryActorSummary() || revisionActorsDisplay(selectedRevision) }}</dd>
               <dt>{{ t('tableHistory.summary.factOpCount') }}</dt>
-              <dd>{{ t('tableHistory.summary.factOpCountValue', { count: selectedRevision.summaryMeta?.operationCount || selectedRevision.stepCount || selectedRevision.entryCount || 1 }) }}</dd>
+              <dd>{{ noNetChangeActivity }}</dd>
             </dl>
 
             <footer class="wb-thv-external-actions">
@@ -1702,7 +1721,7 @@ onBeforeUnmount(() => {
                 @click="requestRestore('after')"
               >
                 <RotateCcw :size="14" :stroke-width="1.9" aria-hidden="true" />
-                <span>{{ t('tableHistory.summary.restoreToPeriod') }}</span>
+                <span>{{ t('tableHistory.summary.restoreToPeriod', { period: revisionPeriodText(selectedRevision) }) }}</span>
               </button>
               <button
                 v-if="canOpenBackupCenter"

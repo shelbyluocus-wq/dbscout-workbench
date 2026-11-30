@@ -76,6 +76,87 @@ test("every statically referenced template key exists in all three catalogs", ()
   }
 });
 
+function workbenchSourceFiles(directory = new URL("./", import.meta.url)) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return entry.name === "i18n" ? [] : workbenchSourceFiles(new URL(`${entry.name}/`, directory));
+    return /\.(vue|js)$/.test(entry.name) && !entry.name.endsWith(".test.js") ? [new URL(entry.name, directory)] : [];
+  });
+}
+
+function closingQuote(source, start) {
+  let index = start + 1;
+  while (index < source.length && source[index] !== source[start]) index += source[index] === "\\" ? 2 : 1;
+  return index;
+}
+
+// Index just past the bracket that closes the one at `start`, skipping string literals.
+function closingBracketEnd(source, start) {
+  const closers = { "(": ")", "{": "}", "[": "]" };
+  const expected = [closers[source[start]]];
+  let index = start + 1;
+  while (index < source.length && expected.length) {
+    const char = source[index];
+    if (char === "'" || char === '"' || char === "`") index = closingQuote(source, index);
+    else if (closers[char]) expected.push(closers[char]);
+    else if (char === expected.at(-1)) expected.pop();
+    index += 1;
+  }
+  return index;
+}
+
+// Top-level property names of an object literal body; null when a spread hides them.
+function objectLiteralKeys(body) {
+  const keys = [];
+  let depth = 0;
+  let segment = "";
+  for (let index = 0; index <= body.length; index += 1) {
+    const char = body[index];
+    if (char === "'" || char === '"' || char === "`") {
+      const end = closingQuote(body, index);
+      segment += body.slice(index, end + 1);
+      index = end;
+      continue;
+    }
+    if (index === body.length || (char === "," && depth === 0)) {
+      const key = segment.trim().match(/^(\.\.\.)?([A-Za-z_$][\w$]*)/);
+      if (key?.[1]) return null;
+      if (key) keys.push(key[2]);
+      segment = "";
+      continue;
+    }
+    if ("({[".includes(char)) depth += 1;
+    if (")}]".includes(char)) depth -= 1;
+    segment += char;
+  }
+  return keys;
+}
+
+test("static translation calls supply every placeholder their message uses", () => {
+  const placeholders = (text) => [...new Set([...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((match) => match[1]))];
+  const missing = [];
+  for (const file of workbenchSourceFiles()) {
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(/\bt\(\s*(['"])([a-zA-Z0-9_.-]+)\1\s*/g)) {
+      const needed = Object.hasOwn(en, match[2]) ? placeholders(en[match[2]]) : [];
+      if (!needed.length) continue;
+      const next = match.index + match[0].length;
+      let provided = [];
+      if (source[next] === ",") {
+        const open = source.slice(next + 1).search(/\S/) + next + 1;
+        if (source[open] !== "{") continue;
+        provided = objectLiteralKeys(source.slice(open + 1, closingBracketEnd(source, open) - 1));
+        if (!provided) continue;
+      }
+      const absent = needed.filter((name) => !provided.includes(name));
+      if (absent.length) {
+        const line = source.slice(0, match.index).split("\n").length;
+        missing.push(`${file.pathname.replace(/^.*\/src\//, "src/")}:${line} ${match[2]} lacks ${absent.join(", ")}`);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
 test("source-contract helper expands explicit translations, not data expressions", () => {
   const key = Object.keys(zhCN)[0];
   assert.equal(localizedContractSource(`{{ t('${key}') }}`), zhCN[key]);

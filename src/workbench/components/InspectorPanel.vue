@@ -1,6 +1,6 @@
 <script setup>
 import { t } from "../i18n/index.js";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Binary,
   Braces,
@@ -20,7 +20,7 @@ import { DefaultTableIcon as Table2 } from "./workbenchIcons.js";
 import { columnName } from "../utils/normalize.js";
 import { columnTypeKind } from "../utils/columnTypes.js";
 import { relationTableSummary } from "../utils/configRelations.js";
-import { visibleTargetScrollDelta } from "../utils/inspectorScroll.js";
+import { createSettledReveal, visibleTargetScrollDelta } from "../utils/inspectorScroll.js";
 import { highlightSearchText } from "../utils/searchMatch.js";
 import { createTableMentionIndex } from "../utils/tableMentions.js";
 import { useAliases } from "../composables/aliasStore.js";
@@ -129,10 +129,24 @@ watch(
   { immediate: true },
 );
 
+const settledReveal = createSettledReveal(() => inspectorRef.value);
+let panelResizeObserver = null;
+
+onMounted(() => {
+  if (typeof ResizeObserver !== "function" || !inspectorRef.value) return;
+  panelResizeObserver = new ResizeObserver(() => settledReveal.flush());
+  panelResizeObserver.observe(inspectorRef.value);
+});
+
 onBeforeUnmount(() => {
   clearTimeout(relationSummaryTimer);
   relationSummaryToken += 1;
+  panelResizeObserver?.disconnect();
 });
+
+function onPanelTransitionEnd(event) {
+  if (event.target === event.currentTarget && event.propertyName === "width") settledReveal.flush();
+}
 
 function openMentionedTable(table) {
   if (!table?.name) return;
@@ -298,13 +312,13 @@ function scrollActiveSchemaSearchColumnIntoView() {
 
 watch(
   () => [selectedCellKey.value, props.activeColumns.length],
-  () => nextTick(scrollSelectedColumnIntoView),
+  () => nextTick(() => settledReveal.request(scrollSelectedColumnIntoView)),
   { immediate: true },
 );
 
 watch(
   () => [props.schemaSearchQuery, props.schemaSearchMatches.length, props.schemaSearchIndex],
-  () => nextTick(scrollActiveSchemaSearchColumnIntoView),
+  () => nextTick(() => settledReveal.request(scrollActiveSchemaSearchColumnIntoView)),
   { immediate: true },
 );
 </script>
@@ -313,6 +327,8 @@ watch(
   <aside
     ref="inspectorRef"
     class="wb-inspector wb-info-pane"
+    @transitionend="onPanelTransitionEnd"
+    @transitioncancel="onPanelTransitionEnd"
     @contextmenu.prevent.stop="emit('contextmenu', $event, selectedTextWithin(inspectorRef))"
   >
     <div v-if="!hasTableContext" class="wb-inspector-empty">
