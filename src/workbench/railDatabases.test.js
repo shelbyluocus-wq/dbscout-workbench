@@ -305,3 +305,20 @@ test("treats runtime-id rail tiles as reconnectable disconnected tiles when save
   assert.equal(tile.disconnected, true);
   assert.match(tile.hint, /^railDatabase\.disconnectedHint/);
 });
+
+test("a tile whose connection is gone reads as missing while other saved connections are offline or closed", () => {
+  const { rail } = makeRail({
+    connections: [
+      { id: "mysql-1", label: "root@192.168.1.223:8306", saved: true, connected: true },
+      { id: "mysql-4", label: "root4read@14.103.227.166:8306", saved: true, connected: false },
+      { id: "clickhouse-3", label: "readonly_user@14.103.227.166:8123", saved: true, connected: false, closed: true },
+    ],
+  });
+  rail.pin({ connectionId: "mysql-4", database: "newsg_4cfg" });
+  rail.pin({ connectionId: "mysql-3", database: "newsg_4cfg" });
+  const [offline, gone] = rail.items.value;
+  assert.equal(offline.missing, false);
+  assert.equal(offline.disconnected, true);
+  assert.equal(gone.missing, true);
+  assert.equal(gone.hint, "railDatabase.missingHint|{}");
+});

@@ -9,6 +9,7 @@ import { useEscClose } from "../composables/useEscClose.js";
 import { useHomeDatabaseFavoritesContext } from "../composables/homeDatabaseFavoritesContext.js";
 import { isSafeInAppShortcut, shortcutComboFromEvent } from "../composables/useShortcuts.js";
 import { interactionShowsFocusRing } from "../focusModality.js";
+import { awaitingSavedConnections } from "../utils/connectionIdentity.js";
 import { connectionKindBadge, isSupportedConnectionKind } from "../utils/connectionKinds.js";
 import { focusMenuItem, handleMenuKeydown } from "../utils/menuKeyboard.js";
 
@@ -119,6 +120,10 @@ function isCurrent(entry) {
 
 function isConnected(entry) {
   return connectionFor(entry?.connectionId)?.connected === true;
+}
+
+function isConnectionMissing(entry) {
+  return !connectionFor(entry?.connectionId) && !awaitingSavedConnections(connections.value);
 }
 
 function isFavorite(connectionId, database) {
@@ -394,6 +399,7 @@ defineExpose({ show, hide, toggle, scheduleHide });
               <small>{{ displayedConnectionLabel(entry.connectionId) }}</small>
             </span>
             <span v-if="isCurrent(entry)" class="wb-home-favorite-state">{{ t('m_cb62ebd689ee') }}</span>
+            <span v-else-if="isConnectionMissing(entry)" class="wb-home-favorite-state is-warning">{{ t('railDatabase.missingState') }}</span>
             <span v-else-if="!isConnected(entry)" class="wb-home-favorite-state is-warning">{{ t('m_4c6e1211eefb') }}</span>
           </button>
           <button

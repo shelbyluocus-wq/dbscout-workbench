@@ -2021,6 +2021,7 @@ export default Object.freeze({
   "railDatabase.currentHint": "{connection} · 目前資料庫",
   "railDatabase.disconnectedHint": "{connection} · 未連線，點擊後連線",
   "railDatabase.missingHint": "所屬連線已不存在",
+  "railDatabase.missingState": "連線已不存在",
   "railDatabase.pin": "釘選到入口列",
   "railDatabase.unpin": "從入口列移除",
   "railDatabase.changeIcon": "更換圖示…",

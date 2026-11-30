@@ -2,6 +2,7 @@ import { computed, ref } from "vue";
 import { t } from "../i18n/index.js";
 import { railDatabaseIconComponent } from "../components/railDatabaseIcons.js";
 import { formatShortcutForPlatform } from "../utils/desktopPlatform.js";
+import { awaitingSavedConnections } from "../utils/connectionIdentity.js";
 import {
   movePinnedDatabase,
   normalizePinnedDatabases,
@@ -55,11 +56,12 @@ export function useRailDatabases({
     const pinned = Array.isArray(pinnedDatabases.value) ? pinnedDatabases.value : [];
     const list = Array.isArray(connections.value) ? connections.value : [];
     const connectionsById = new Map();
-    let hasAnyPendingSaved = false;
     for (const candidate of list) {
       if (candidate?.id != null) connectionsById.set(String(candidate.id), candidate);
-      if (candidate?.saved && candidate.connected !== true) hasAnyPendingSaved = true;
     }
+    // An offline or closed connection is still listed under its id, so only a
+    // saved connection not yet registered can account for a missing one.
+    const awaitingSaved = awaitingSavedConnections(list);
     const source = currentSource?.() || {};
     return pinned
       .filter((entry) => entry.rail)
@@ -68,7 +70,7 @@ export function useRailDatabases({
         const label = databaseLabel(entry.connectionId, entry.database) || entry.database;
         const connection = connectionsById.get(String(entry.connectionId)) || null;
         const connectionName = connectionLabel(entry.connectionId, connection?.label || entry.connectionId);
-        const hasPendingSavedPlaceholder = !connection && hasAnyPendingSaved;
+        const hasPendingSavedPlaceholder = !connection && awaitingSaved;
         const missing = !connection && !hasPendingSavedPlaceholder;
         const disconnected = hasPendingSavedPlaceholder || (!missing && connection.connected !== true);
         const decoration = getDatabaseDecoration(entry.connectionId, entry.database);

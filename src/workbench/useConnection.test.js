@@ -1956,6 +1956,129 @@ test("cold start hydrates all saved connections and cached databases immediately
   }
 });
 
+test("startup hands saved connections the ids they had and remembers the ids it gives out", async () => {
+  const store = installLocalStorage({
+    dbscout_connections: JSON.stringify([
+      { kind: "mysql", host: "10.0.0.1", port: "3306", username: "root", password: "a", connectionId: "mysql-1" },
+      { kind: "clickhouse", host: "10.0.0.3", port: "8123", username: "reader", password: "b", connectionId: "clickhouse-3" },
+      { kind: "mysql", host: "10.0.0.9", port: "3306", username: "root", password: "c" },
+    ]),
+  });
+  const requestedIds = [];
+  const invoke = async (command, payload = {}) => {
+    if (command === "list_connections") return [];
+    if (command === "register_saved_connections") {
+      requestedIds.push(...payload.entries.map((entry) => entry.id));
+      return ["mysql-1", "clickhouse-3", "mysql-4"];
+    }
+    if (command === "select_database") return { tables: [] };
+    return [];
+  };
+  invoke._supportsBatchRegister = true;
+  const conn = useConnection(createWorkspaceState(), invoke);
+  try {
+    await conn.loadConnections();
+    await conn.whenConnectionsRestored();
+    assert.deepEqual(requestedIds, ["mysql-1", "clickhouse-3", undefined]);
+    assert.deepEqual(conn.connections.value.map((item) => item.id).sort(), ["clickhouse-3", "mysql-1", "mysql-4"]);
+    assert.deepEqual(JSON.parse(store.dbscout_connections).map((item) => item.connectionId), ["mysql-1", "clickhouse-3", "mysql-4"]);
+  } finally {
+    conn.dispose();
+  }
+});
+
+function twoSavedRuntimeConnections(invoke) {
+  const store = installLocalStorage({
+    dbscout_connections: JSON.stringify([
+      { kind: "mysql", host: "10.0.0.1", port: "3306", username: "root", password: "old", connectionId: "mysql-1" },
+      { kind: "mysql", host: "10.0.0.2", port: "3306", username: "root", password: "b", connectionId: "mysql-2" },
+    ]),
+  });
+  const conn = useConnection(createWorkspaceState(), invoke);
+  conn.connections.value = [
+    { id: "mysql-1", kind: "mysql", label: "root@10.0.0.1:3306", host: "10.0.0.1", port: "3306", username: "root", connected: true, saved: true },
+    { id: "mysql-2", kind: "mysql", label: "root@10.0.0.2:3306", host: "10.0.0.2", port: "3306", username: "root", connected: true, saved: true },
+  ];
+  const savedList = () => JSON.parse(store.dbscout_connections).map((item) => [item.host, item.connectionId, item.password]);
+  return { conn, savedList };
+}
+
+test("re-entering a password keeps the connection's place and id in the saved list", async () => {
+  const { conn, savedList } = twoSavedRuntimeConnections(async (command) => {
+    if (command === "list_databases") throw new Error("Access denied for user 'root'@'10.0.0.1' (using password: YES)");
+    if (command === "update_connection_credentials") return ["game_db"];
+    if (command === "select_database") return { tables: [] };
+    return [];
+  });
+  try {
+    await conn.selectConnection("mysql-1");
+    assert.equal(conn.connDialog.reconnectConnectionId, "mysql-1");
+    conn.connDialog.password = "new";
+    await conn.submitConnDialog();
+    assert.deepEqual(savedList(), [["10.0.0.1", "mysql-1", "new"], ["10.0.0.2", "mysql-2", "b"]]);
+  } finally {
+    conn.dispose();
+  }
+});
+
+test("editing a connection's address keeps its place and id in the saved list", async () => {
+  const { conn, savedList } = twoSavedRuntimeConnections(async (command) => {
+    if (command === "update_connection_credentials") return ["game_db"];
+    if (command === "select_database") return { tables: [] };
+    return [];
+  });
+  try {
+    conn.openEditConnectionDialog("mysql-1");
+    conn.connDialog.host = "10.0.0.11";
+    await conn.submitConnDialog();
+    assert.deepEqual(savedList(), [["10.0.0.11", "mysql-1", "old"], ["10.0.0.2", "mysql-2", "b"]]);
+  } finally {
+    conn.dispose();
+  }
+});
+
+test("a connection added through the dialog saves the runtime id it was given", async () => {
+  const store = installLocalStorage({});
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "add_connection") return ["game_db"];
+    if (command === "list_connections") return [{ id: "mysql-5", kind: "mysql", label: "MySQL 5", connected: true }];
+    if (command === "select_database") return { tables: [] };
+    return [];
+  });
+  try {
+    Object.assign(conn.connDialog, { host: "10.0.0.5", port: "3306", username: "root", password: "x" });
+    await conn.submitConnDialog();
+    assert.equal(JSON.parse(store.dbscout_connections)[0].connectionId, "mysql-5");
+  } finally {
+    conn.dispose();
+  }
+});
+
+test("restoring a saved connection on its own records its new id but keeps one it already had", async () => {
+  for (const [previousId, expectedId] of [[undefined, "mysql-1"], ["mysql-7", "mysql-7"]]) {
+    const store = installLocalStorage({
+      dbscout_connections: JSON.stringify([
+        { kind: "mysql", host: "127.0.0.1", port: "3309", username: "root", password: "secret", connectionId: previousId },
+      ]),
+    });
+    const conn = useConnection(createWorkspaceState(), async (command) => {
+      if (command === "restore_connection") return ["analytics"];
+      if (command === "list_connections") return [{ id: "mysql-1", kind: "mysql", label: "MySQL 1", host: "configured", port: 3306, username: "mysql", connected: true }];
+      if (command === "list_databases") return ["analytics"];
+      if (command === "select_database") return { tables: [] };
+      return [];
+    });
+    try {
+      conn.connections.value = [{ id: "saved-mysql:127.0.0.1:3309:root", kind: "mysql", label: "root@127.0.0.1:3309", host: "127.0.0.1", port: "3309", username: "root", connected: false, saved: true }];
+      await conn.selectConnection("saved-mysql:127.0.0.1:3309:root");
+      assert.equal(conn.connections.value.find((item) => item.id === "mysql-1")?.connected, true);
+      assert.equal(JSON.parse(store.dbscout_connections)[0].connectionId, expectedId);
+    } finally {
+      conn.dispose();
+    }
+  }
+});
+
 test("openEditConnectionDialog pre-fills saved credentials and updates entry without duplication when identity changes", async () => {
   const store = installLocalStorage({
     dbscout_connections: JSON.stringify([

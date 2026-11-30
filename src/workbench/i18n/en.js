@@ -2020,6 +2020,7 @@ export default Object.freeze({
   "railDatabase.currentHint": "{connection} · Current database",
   "railDatabase.disconnectedHint": "{connection} · Not connected. Click to connect",
   "railDatabase.missingHint": "Its connection no longer exists",
+  "railDatabase.missingState": "Connection gone",
   "railDatabase.pin": "Pin to rail",
   "railDatabase.unpin": "Remove from rail",
   "railDatabase.changeIcon": "Change icon…",

@@ -295,6 +295,15 @@ test("database favorites surface opens from an activity rail button instead of h
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.wb-home-favorites-panel/);
 });
 
+test("a favorite whose connection no longer exists says so instead of asking to reconnect", () => {
+  const favorites = read("./components/HomeDatabaseFavorites.vue");
+  assert.match(favorites, /function isConnectionMissing\(entry\)\s*\{\s*return !connectionFor\(entry\?\.connectionId\) && !awaitingSavedConnections\(connections\.value\);/);
+  assert.match(
+    favorites,
+    /v-else-if="isConnectionMissing\(entry\)"[^>]*>\{\{ t\('railDatabase\.missingState'\) \}\}<\/span>\s*<span v-else-if="!isConnected\(entry\)"/,
+  );
+});
+
 test("database favorites panel takes focus when it opens so Esc and the keyboard reach it", () => {
   const favorites = read("./components/HomeDatabaseFavorites.vue");
   const panel = favorites.match(/<section\s+v-if="panelVisible"[\s\S]*?>/)?.[0] || "";

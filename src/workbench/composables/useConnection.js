@@ -21,7 +21,7 @@ import {
   isSupportedConnectionKind,
   normalizeConnectionKind,
 } from "../utils/connectionKinds.js";
-import { savedConnectionKey } from "../utils/connectionIdentity.js";
+import { isPlaceholderConnectionId, savedConnectionKey } from "../utils/connectionIdentity.js";
 import {
   buildImportedConnectionRecord,
   hasConnectableCredentials,
@@ -235,14 +235,47 @@ function rememberConnectionClosed(connection, closed) {
   writeJsonStorage(CLOSED_CONNECTIONS_KEY, [...keys]);
 }
 
-function isPlaceholderConnectionId(connectionId) {
-  return String(connectionId || "").startsWith("saved-");
+// Saving a connection again (after an edit, a new password or an import) keeps
+// its place in the list and the runtime id it was given, so the settings keyed
+// by that id stay with it. `replaces` is its saved identity before an edit.
+function writeSavedConnection(connection, { replaces = null } = {}) {
+  const next = { ...connection, host: String(connection.host || "").trim(), port: String(connection.port || "").trim() };
+  const replacedKey = savedConnectionKey(replaces || next);
+  const keys = new Set([savedConnectionKey(next), replacedKey]);
+  const existing = readSavedConnections();
+  const previous = existing.find((item) => savedConnectionKey(item) === replacedKey)
+    || existing.find((item) => keys.has(savedConnectionKey(item)));
+  if (previous?.connectionId) next.connectionId = previous.connectionId;
+  const list = [];
+  let placed = false;
+  for (const item of existing) {
+    if (!keys.has(savedConnectionKey(item))) list.push(item);
+    else if (!placed) {
+      list.push(next);
+      placed = true;
+    }
+  }
+  if (!placed) list.push(next);
+  localStorage.setItem(SAVED_CONNECTIONS_KEY, JSON.stringify(list));
 }
 
-function writeSavedConnection(connection) {
-  const next = { ...connection, host: String(connection.host || "").trim(), port: String(connection.port || "").trim() };
-  const existing = readSavedConnections().filter((item) => savedConnectionKey(item) !== savedConnectionKey(next));
-  localStorage.setItem(SAVED_CONNECTIONS_KEY, JSON.stringify([...existing, next]));
+// Records the runtime id each saved connection was registered under, so the
+// next start can hand it back. `keep` leaves an id it already has untouched.
+function rememberSavedConnectionIds(assignments, { keep = false } = {}) {
+  const idsByKey = new Map();
+  for (const [savedConn, connectionId] of assignments) {
+    const id = String(connectionId || "");
+    if (id && !isPlaceholderConnectionId(id)) idsByKey.set(savedConnectionKey(savedConn), id);
+  }
+  if (!idsByKey.size) return;
+  let changed = false;
+  const next = readSavedConnections().map((item) => {
+    const id = idsByKey.get(savedConnectionKey(item));
+    if (!id || item.connectionId === id || (keep && item.connectionId)) return item;
+    changed = true;
+    return { ...item, connectionId: id };
+  });
+  if (changed) writeJsonStorage(SAVED_CONNECTIONS_KEY, next);
 }
 
 function removeSavedConnection(connection) {
@@ -770,12 +803,15 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         kind,
         url: String(url || ""),
         closed: closedKeys.has(savedConnectionKey(savedConn)),
+        id: savedConn.connectionId || undefined,
       };
     });
     try {
       const ids = await invokeWorkbench("register_saved_connections", { entries });
       if (Array.isArray(ids) && ids.length === saved.length && ids.some(Boolean)) {
-        return ids.map((id) => String(id || ""));
+        const assigned = ids.map((id) => String(id || ""));
+        rememberSavedConnectionIds(saved.map((savedConn, index) => [savedConn, assigned[index]]));
+        return assigned;
       }
       return null;
     } catch {
@@ -1214,6 +1250,9 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
           merged.find((connection) => !claimedIds.has(connection.id) && connection.id !== placeholderId && !connection.saved);
         if (restored) {
           applySavedMetadata(restored, savedConn);
+          // Restored without its saved id: a new connection keeps the one it got,
+          // but an id the next start can hand back again is not replaced.
+          rememberSavedConnectionIds([[savedConn, restored.id]], { keep: true });
           if (Array.isArray(restoredDatabases)) {
             restoredDatabaseLists.set(restored.id, restoredDatabases);
             const ordered = applyDatabaseOrder(restored.id, restoredDatabases);
@@ -2043,24 +2082,21 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
           connections.value = connections.value.filter((connection) => connection.id !== reconnectPlaceholderId);
         }
       }
-      if (isEditMode && editOriginalIdentity) {
-        const nextSavedIdentity = { kind: normalizedKind, host: connDialog.host.trim(), port: connDialog.port.trim(), username: connDialog.username };
-        if (savedConnectionKey(editOriginalIdentity) !== savedConnectionKey(nextSavedIdentity)) {
-          removeSavedConnection(editOriginalIdentity);
-          rememberConnectionClosed({ saved: true, ...editOriginalIdentity }, false);
-        }
-      }
-      rememberConnectionClosed({ saved: true, kind: normalizedKind, host: connDialog.host.trim(), port: connDialog.port.trim(), username: connDialog.username }, false);
+      const nextSavedIdentity = { kind: normalizedKind, host: connDialog.host.trim(), port: connDialog.port.trim(), username: connDialog.username };
+      const replacedIdentity = isEditMode && editOriginalIdentity
+        && savedConnectionKey(editOriginalIdentity) !== savedConnectionKey(nextSavedIdentity)
+        ? editOriginalIdentity
+        : null;
+      if (replacedIdentity) rememberConnectionClosed({ saved: true, ...replacedIdentity }, false);
+      rememberConnectionClosed({ saved: true, ...nextSavedIdentity }, false);
       writeSavedConnection({
-        kind: normalizedKind,
-        host: connDialog.host.trim(),
-        port: connDialog.port.trim(),
-        username: connDialog.username,
+        ...nextSavedIdentity,
         password: connDialog.password,
         alias: reconnectAlias || undefined,
         readOnly: isReadOnlyKind(normalizedKind),
         url,
-      });
+        connectionId: newConnection && !isPlaceholderConnectionId(newConnection.id) ? newConnection.id : undefined,
+      }, { replaces: replacedIdentity });
       const importedDatabase = String(connDialog.importedDatabase || "").trim();
       const database =
         (importedDatabase && dbList.includes(importedDatabase) ? importedDatabase : "") ||

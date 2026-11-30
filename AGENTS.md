@@ -203,7 +203,12 @@ capabilities:
   closed without being removed: a closed connection stays in the tree in a
   dimmed state, its open tabs close with it, clicking it reconnects it, and
   the closed state persists across restarts (startup registers the connection
-  only to reserve its runtime id; no network connection is made). Sample/demo
+  only to reserve its runtime id; no network connection is made). Each saved
+  connection remembers its runtime id (`connectionId` in `dbscout_connections`)
+  and startup hands it back while no other connection holds it; re-saving keeps
+  its place in the list. Favorites, rail tiles, aliases and order keyed by ids
+  thus stay with their server when others are added, removed or edited, and a
+  pinned database whose connection is gone reads as missing. Sample/demo
   connections cannot be closed. Connections can also be organized into named
   groups (Navicat-style): group rows collapse/expand and rename inline (F2),
   connections drag into or out of groups, and deleting a group returns its
@@ -212,7 +217,8 @@ capabilities:
   (`close_connection` / `open_connection` / `register_connection`); frontend:
   `useConnection.js`, `utils/connectionIdentity.js`,
   `composables/connectionGroupStore.js`, `components/SidebarConnectionMenu.vue`.
-  Checks: `node --test src/workbench/connectionClose.test.js src/workbench/connectionGroups.test.js`.
+  Checks: `node --test src/workbench/connectionClose.test.js src/workbench/connectionGroups.test.js src/workbench/useConnection.test.js`
+  and `cargo test --manifest-path src-tauri/Cargo.toml --lib -- connection_lifecycle`.
 
 - **Database shortcuts on the rail** — favorite databases can be pinned to the activity rail as one-click tiles below the More button: drag a database row from the sidebar onto the rail (a dashed slot shows where it lands), use Pin to rail in the database's right-click menu, or toggle the pin on a row of the favorite-databases panel. Pinning adds the database to the favorites (`dbscout_pinned_databases`; entries gain `rail`, `railIcon`, `railText`, `railColor`) and removing a tile keeps the favorite; existing favorites stay off the rail until pinned. A tile shows a monogram derived from the alias-aware name (first digit run, else two Han characters, else initials) on an automatically assigned palette color, or the database's own decoration icon/color when it has one; its right-click menu changes the glyph (40 built-in icons, or up to 3 ASCII / 2 wide characters) and color, or removes it. Clicking a tile opens that database's home like a favorite does and never unfolds the sidebar table list; the current database's tile carries a ring. Tiles reorder by press-and-drag or Alt+Arrow and the group scrolls when it outgrows the rail. Tiles can be organized into groups: a group is one folder tile (a 2×2 mosaic of its first member colors) that opens a flyout listing its databases with their full names and connections. A database joins a group by dragging it onto the folder (on the rail or straight from the sidebar), or through its menu (Move to group / New group, which opens the flyout ready to rename); it leaves through Remove from group. The folder menu renames (also F2, or clicking the flyout title) and dissolves the group — members return to the rail in the folder's place. Flyout rows sort within the group by the same press-and-drag or Alt+Arrow. Membership lives on the pinned entry (`railGroup`); groups store only their name in `dbscout_rail_groups`, sit where their first member is, and disappear with their last member. Logic: `useRailDatabases.js`, `utils/railDatabaseGroups.js`, `utils/railDatabaseGlyph.js`, `utils/pinnedDatabases.js`, `utils/databaseDragPayload.js`; UI: `WorkbenchRailDatabaseGroup.vue`, `RailDatabaseTile.vue`, `RailDatabaseGroupTile.vue`, `RailDatabaseGroupFlyout.vue`, `RailDatabaseAppearancePopover.vue`. Checks: `node --test src/workbench/railDatabases.test.js src/workbench/pinnedDatabases.test.js src/workbench/railDatabaseGroups.test.js src/workbench/useActivityRail.test.js` and `node scripts/test-rail-databases-browser.mjs` against a Vite dev server (`DBSCOUT_RAIL_DATABASES_TEST_URL`, default `http://127.0.0.1:1431`).
 - **One-click table transfer** — templates retain generated packages for 7 days by default (0 disables

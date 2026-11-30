@@ -5,7 +5,9 @@
 //! absent, so nothing reconnects behind the user's back, while its id and
 //! address stay reserved. Ids are allocated from the number of known
 //! connections, so keeping closed ones counted keeps the ids of the others
-//! (and the aliases, order and groups keyed by them) stable.
+//! (and the aliases, order and groups keyed by them) stable. At startup a
+//! saved connection also takes back the id it had before, so adding, removing
+//! or re-saving another connection never moves it.
 
 use reqwest::Url;
 use serde::Deserialize;
@@ -332,31 +334,75 @@ pub struct SavedConnectionSpec {
     pub url: String,
     #[serde(default)]
     pub closed: bool,
+    /// The id the connection had before. It is handed back while no other
+    /// connection holds it, so the settings keyed by it stay with this server.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
-fn register_saved_entry(
-    rt: &mut RuntimeState,
+/// A saved connection ready to register.
+struct SavedEntry {
     kind: DatabaseKind,
     url: String,
     host: String,
     port: u16,
     username: String,
     closed: bool,
-) -> String {
-    if let Some(id) = find_open_id(rt, kind, &url) {
+    previous_id: Option<String>,
+}
+
+impl SavedEntry {
+    fn parse(spec: SavedConnectionSpec) -> Option<Self> {
+        let url = spec.url.trim().to_string();
+        if url.is_empty() {
+            return None;
+        }
+        let kind = DatabaseKind::infer(spec.kind.as_deref(), &url);
+        let (host, port, username) = describe_connection_url(kind, &url).ok()?;
+        Some(Self {
+            kind,
+            url,
+            host,
+            port,
+            username,
+            closed: spec.closed,
+            previous_id: spec.id,
+        })
+    }
+}
+
+/// The number of the entry's previous id, while that id is still free and has
+/// the form this kind's ids take.
+fn returning_number(rt: &RuntimeState, entry: &SavedEntry) -> Option<usize> {
+    let id = entry.previous_id.as_deref()?.trim();
+    let (prefix, _) = kind_naming(entry.kind);
+    let number: usize = id.strip_prefix(prefix)?.strip_prefix('-')?.parse().ok()?;
+    (number > 0 && id == format!("{prefix}-{number}") && !id_taken(rt, id)).then_some(number)
+}
+
+fn register_saved_entry(rt: &mut RuntimeState, entry: &SavedEntry) -> String {
+    if let Some(id) = find_open_id(rt, entry.kind, &entry.url) {
         return id;
     }
-    if let Some(id) = find_closed_id(rt, kind, &url) {
-        if !closed {
+    if let Some(id) = find_closed_id(rt, entry.kind, &entry.url) {
+        if !entry.closed {
             reopen_entry(rt, &id);
             rt.pending_connections.insert(id.clone());
         }
         return id;
     }
-    let number = next_connection_number(rt, kind);
-    let connection = new_runtime_connection(kind, number, url, host, port, username);
+    let number = returning_number(rt, entry)
+        .unwrap_or_else(|| next_connection_number(rt, entry.kind));
+    let connection = new_runtime_connection(
+        entry.kind,
+        number,
+        entry.url.clone(),
+        entry.host.clone(),
+        entry.port,
+        entry.username.clone(),
+    );
     let id = connection.id.clone();
-    if closed {
+    if entry.closed {
         rt.closed_connections.insert(id.clone(), connection);
     } else {
         rt.connections.insert(id.clone(), connection);
@@ -365,38 +411,34 @@ fn register_saved_entry(
     id
 }
 
-/// Reserves deterministic runtime ids for all saved connections in saved order
-/// without touching the network. Closed entries stay in `closed_connections`;
-/// open entries enter `connections` + `pending_connections` until connected.
+/// Registers saved connections and returns their ids in the given order (empty
+/// for one without a usable address). The connections taking back a previous
+/// id go first, so one without an id never lands on an id another still owns.
+fn register_saved_entries(rt: &mut RuntimeState, entries: &[Option<SavedEntry>]) -> Vec<String> {
+    let mut ids = vec![String::new(); entries.len()];
+    for returning in [true, false] {
+        for (id, entry) in ids.iter_mut().zip(entries) {
+            let Some(entry) = entry else { continue };
+            if id.is_empty() && (!returning || returning_number(rt, entry).is_some()) {
+                *id = register_saved_entry(rt, entry);
+            }
+        }
+    }
+    ids
+}
+
+/// Reserves runtime ids for all saved connections without touching the
+/// network: each takes back its previous id when it can, the rest are numbered
+/// in saved order. Closed entries stay in `closed_connections`; open entries
+/// enter `connections` + `pending_connections` until connected.
 #[tauri::command]
 pub async fn register_saved_connections(
     entries: Vec<SavedConnectionSpec>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
+    let entries: Vec<Option<SavedEntry>> = entries.into_iter().map(SavedEntry::parse).collect();
     let mut rt = state.runtime.lock().await;
-    let mut ids = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let trimmed = entry.url.trim();
-        if trimmed.is_empty() {
-            ids.push(String::new());
-            continue;
-        }
-        let kind = DatabaseKind::infer(entry.kind.as_deref(), trimmed);
-        let Ok((host, port, username)) = describe_connection_url(kind, trimmed) else {
-            ids.push(String::new());
-            continue;
-        };
-        ids.push(register_saved_entry(
-            &mut rt,
-            kind,
-            trimmed.to_string(),
-            host,
-            port,
-            username,
-            entry.closed,
-        ));
-    }
-    Ok(ids)
+    Ok(register_saved_entries(&mut rt, &entries))
 }
 
 /// Updates credentials/address of an existing runtime connection in place
@@ -628,58 +670,91 @@ mod tests {
         );
     }
 
+    fn saved(kind: &str, url: &str, closed: bool, id: Option<&str>) -> Option<SavedEntry> {
+        SavedEntry::parse(SavedConnectionSpec {
+            kind: Some(kind.into()),
+            url: url.into(),
+            closed,
+            id: id.map(str::to_string),
+        })
+    }
+
     #[test]
     fn register_saved_entry_reserves_ids_in_order_and_tracks_pending_vs_closed() {
         let mut rt = runtime();
-        let id1 = register_saved_entry(
-            &mut rt,
-            DatabaseKind::MySql,
-            "mysql://root:a@10.0.0.1:3306".into(),
-            "10.0.0.1".into(),
-            3306,
-            "root".into(),
-            false,
-        );
-        let id2 = register_saved_entry(
-            &mut rt,
-            DatabaseKind::MongoDb,
-            "mongodb://127.0.0.1:27117".into(),
-            "127.0.0.1".into(),
-            27117,
-            "".into(),
-            true,
-        );
-        let id3 = register_saved_entry(
-            &mut rt,
-            DatabaseKind::ClickHouse,
-            "http://default:@127.0.0.1:18123".into(),
-            "127.0.0.1".into(),
-            18123,
-            "default".into(),
-            false,
-        );
+        let entries = [
+            saved("mysql", "mysql://root:a@10.0.0.1:3306", false, None),
+            saved("mongodb", "mongodb://127.0.0.1:27117", true, None),
+            saved("clickhouse", "http://default:@127.0.0.1:18123", false, None),
+        ];
+        let ids = register_saved_entries(&mut rt, &entries);
+        let [id1, id2, id3] = [&ids[0], &ids[1], &ids[2]];
         assert_eq!(id1, "mysql-1");
         assert_eq!(id2, "mongodb-2");
         assert_eq!(id3, "clickhouse-3");
-        assert!(rt.connections.contains_key(&id1));
-        assert!(rt.pending_connections.contains(&id1));
-        assert!(rt.closed_connections.contains_key(&id2));
-        assert!(!rt.pending_connections.contains(&id2));
-        assert!(rt.connections.contains_key(&id3));
-        assert!(rt.pending_connections.contains(&id3));
+        assert!(rt.connections.contains_key(id1));
+        assert!(rt.pending_connections.contains(id1));
+        assert!(rt.closed_connections.contains_key(id2));
+        assert!(!rt.pending_connections.contains(id2));
+        assert!(rt.connections.contains_key(id3));
+        assert!(rt.pending_connections.contains(id3));
 
         // Idempotent re-registration returns the exact same ids.
-        let again1 = register_saved_entry(
-            &mut rt,
-            DatabaseKind::MySql,
-            "mysql://root:a@10.0.0.1:3306".into(),
-            "10.0.0.1".into(),
-            3306,
-            "root".into(),
-            false,
-        );
-        assert_eq!(again1, id1);
+        assert_eq!(register_saved_entries(&mut rt, &entries[..1]), vec![id1.clone()]);
         assert_eq!(rt.connections.len(), 2);
         assert_eq!(rt.closed_connections.len(), 1);
+    }
+
+    #[test]
+    fn saved_connections_take_back_their_ids_after_one_before_them_is_removed() {
+        let mut rt = runtime();
+        let ids = register_saved_entries(
+            &mut rt,
+            &[
+                saved("mysql", "mysql://root:a@10.0.0.1:3306", false, Some("mysql-1")),
+                saved("clickhouse", "http://default:@10.0.0.3:8123", true, Some("clickhouse-3")),
+                saved("mysql", "mysql://root:a@10.0.0.4:3306", false, Some("mysql-4")),
+            ],
+        );
+        assert_eq!(ids, ["mysql-1", "clickhouse-3", "mysql-4"]);
+        assert!(rt.closed_connections.contains_key("clickhouse-3"));
+        assert!(rt.pending_connections.contains("mysql-4"));
+    }
+
+    #[test]
+    fn a_saved_connection_without_an_id_never_takes_one_another_still_owns() {
+        let mut rt = runtime();
+        let ids = register_saved_entries(
+            &mut rt,
+            &[
+                saved("mysql", "mysql://root:a@10.0.0.9:3306", false, None),
+                saved("mysql", "mysql://root:a@10.0.0.1:3306", false, Some("mysql-1")),
+                saved("mysql", "mysql://root:a@10.0.0.2:3306", false, Some("mysql-3")),
+            ],
+        );
+        assert_eq!(ids, ["mysql-4", "mysql-1", "mysql-3"]);
+    }
+
+    #[test]
+    fn an_unusable_previous_id_gets_a_new_one() {
+        let mut rt = runtime();
+        mysql(&mut rt, "mysql://env@10.0.0.100:3306");
+        let ids = register_saved_entries(
+            &mut rt,
+            &[
+                saved("mysql", "mysql://root:a@10.0.0.1:3306", false, Some("mysql-1")),
+                saved("mysql", "mysql://root:a@10.0.0.2:3306", false, Some("clickhouse-7")),
+                saved("mysql", "mysql://root:a@10.0.0.3:3306", false, Some("saved-mysql:10.0.0.3:3306:root")),
+                saved("mysql", "mysql://root:a@10.0.0.4:3306", false, Some("mysql-08")),
+                saved("mysql", "mysql://root:a@10.0.0.5:3306", false, Some("mysql-0")),
+                saved("mysql", "mysql://root:a@10.0.0.6:3306", false, Some("mysql-9")),
+                saved("mysql", "mysql://root:a@10.0.0.7:3306", false, Some("mysql-9")),
+                saved("mysql", "", false, Some("mysql-12")),
+            ],
+        );
+        assert_eq!(
+            ids,
+            ["mysql-3", "mysql-4", "mysql-5", "mysql-6", "mysql-7", "mysql-9", "mysql-8", ""]
+        );
     }
 }
