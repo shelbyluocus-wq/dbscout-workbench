@@ -1388,6 +1388,8 @@ export default Object.freeze({
   "status.openBatchExportFailed": "Couldn't open batch export: {detail}",
   "status.batchImportFailed": "Batch import failed: {detail}",
   "status.batchExportFailed": "Batch export failed: {detail}",
+  "status.exportFailed": "Export failed: {detail}",
+  "status.exportCancelled": "Export cancelled",
   "status.readExcelFailed": "Couldn't read the Excel file: {detail}",
   "status.readFileFailed": "Couldn't read the file: {detail}",
   "status.insertFailed": "Insert failed: {detail}",

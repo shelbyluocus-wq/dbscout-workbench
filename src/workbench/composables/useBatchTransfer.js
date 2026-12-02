@@ -2,6 +2,7 @@ import { computed, reactive } from "vue";
 import { columnName, normalizeTableComment, normalizeTableName } from "../utils/normalize.js";
 import { spreadsheetCellDraftValue } from "../utils/valueValidation.js";
 import { clampCellValue } from "../utils/xlsxLimit.js";
+import { EXPORT_PAGE_SIZE, readTableExportSheet, writeExportBytes } from "../utils/tableExport.js";
 import { isSessionInvalidError } from "./useTableSession.js";
 import { worksheetToDisplayRows } from "../utils/xlsxWorkbook.js";
 import {
@@ -13,7 +14,7 @@ import {
   createBatchImportComparison,
 } from "./batchImportComparison.js";
 
-export const BATCH_EXPORT_PAGE_SIZE = 10000;
+export const BATCH_EXPORT_PAGE_SIZE = EXPORT_PAGE_SIZE;
 export const BATCH_IMPORT_PAGE_SIZE = 1;
 export const BATCH_TRANSFER_MODE = Object.freeze({
   WORKBOOK: "workbook",
@@ -166,12 +167,6 @@ function tableColumns(tableOrPage = {}) {
   return Array.isArray(tableOrPage.columns) ? tableOrPage.columns : [];
 }
 
-function rowsToSheet(XLSX, columns, rows) {
-  const header = columns.map(columnName).filter(Boolean);
-  const body = (Array.isArray(rows) ? rows : []).map((row) => header.map((name) => clampCellValue(row?.[name] ?? "")));
-  return XLSX.utils.aoa_to_sheet([header, ...body]);
-}
-
 function columnMetadataRows(tableName, columns) {
   return (Array.isArray(columns) ? columns : []).map((column) => {
     const nullable = column?.is_nullable ?? column?.isNullable ?? column?.nullable;
@@ -210,10 +205,9 @@ function columnMetadataSheet(XLSX, tables) {
 }
 
 function workbookPayload(XLSX, workbook, fileName) {
-  const wbout = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
   return {
     fileName,
-    data: Array.from(new Uint8Array(wbout)),
+    data: Array.from(writeExportBytes(XLSX, workbook)),
   };
 }
 
@@ -245,58 +239,12 @@ function defaultScheduleYield() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function saveWorkbook({ XLSX, invokeWorkbench, workbook, fileName, statusText, fallbackMessage, scheduleYield }) {
-  if (scheduleYield) await scheduleYield();
-  const payload = workbookPayload(XLSX, workbook, fileName);
-  if (scheduleYield) await scheduleYield();
+async function saveBatchExport(invokeWorkbench, command, payload) {
   try {
-    const savedPath = await invokeWorkbench("save_export_file", {
-      fileName: payload.fileName,
-      data: payload.data,
-    });
-    return { saved: true, savedPath };
+    return { savedPath: await invokeWorkbench(command, payload) };
   } catch (error) {
-    if (String(error).includes("取消了")) return { saved: false, cancelled: true };
-    if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined") {
-      throw error;
-    }
-    const blob = new Blob([Uint8Array.from(payload.data)], { type: "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = payload.fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
-    statusText.value = fallbackMessage;
-    return { saved: true, savedPath: "" };
-  }
-}
-
-async function saveWorkbookFiles({ invokeWorkbench, files, statusText, fallbackMessage, scheduleYield }) {
-  if (scheduleYield) await scheduleYield();
-  try {
-    const savedPath = await invokeWorkbench("save_export_files", { files });
-    return { saved: true, savedPath };
-  } catch (error) {
-    if (String(error).includes("取消了")) return { saved: false, cancelled: true };
-    if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined") {
-      throw error;
-    }
-    for (const file of files) {
-      const blob = new Blob([Uint8Array.from(file.data || [])], { type: "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = file.fileName;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
-    }
-    statusText.value = fallbackMessage;
-    return { saved: true, savedPath: "" };
+    if (String(error).includes("取消了保存")) return { cancelled: true };
+    throw error;
   }
 }
 
@@ -708,42 +656,14 @@ export function useBatchTransfer({
       .filter((name) => selected.has(name));
   }
 
-  async function readExportTableRows(tableName) {
-    let sessionId = "";
-    try {
-      const firstPage = await invokeWorkbench("open_table_session", {
-        connectionId: batchExport.connectionId,
-        database: batchExport.database,
-        tableName,
-        options: { page: 1, pageSize: BATCH_EXPORT_PAGE_SIZE },
-      });
-      sessionId = String(firstPage.sessionId || "");
-      const rows = Array.isArray(firstPage.rows) ? [...firstPage.rows] : [];
-      const totalRows = Number(firstPage.totalRows || rows.length || 0);
-      const pageSize = Math.max(1, Number(firstPage.pageSize || BATCH_EXPORT_PAGE_SIZE));
-      let page = Number(firstPage.page || 1);
-      if (batchExport.cancelRequested) return { cancelled: true };
-      while (sessionId && rows.length < totalRows) {
-        page += 1;
-        const nextPage = await invokeWorkbench("fetch_table_page", {
-          sessionId,
-          request: { page, pageSize },
-        });
-        if (batchExport.cancelRequested) return { cancelled: true };
-        const nextRows = Array.isArray(nextPage.rows) ? nextPage.rows : [];
-        if (!nextRows.length) break;
-        rows.push(...nextRows);
-      }
-      return { ...firstPage, rows };
-    } finally {
-      if (sessionId) {
-        try {
-          await invokeWorkbench("close_table_session", { sessionId });
-        } catch {
-          // Cleanup is best-effort and must not replace the export result/error.
-        }
-      }
-    }
+  function readExportSheet(XLSX, tableName) {
+    return readTableExportSheet(XLSX, invokeWorkbench, {
+      connectionId: batchExport.connectionId,
+      database: batchExport.database,
+      tableName,
+      pageSize: BATCH_EXPORT_PAGE_SIZE,
+      isCancelled: () => batchExport.cancelRequested,
+    });
   }
 
   function cancelBatchExport() {
@@ -793,15 +713,14 @@ export function useBatchTransfer({
           if (batchExport.cancelRequested) break;
           let completed = false;
           try {
-            const page = await readExportTableRows(tableName);
-            if (page.cancelled) break;
+            const exported = await readExportSheet(XLSX, tableName);
+            if (exported.cancelled) break;
             setProgressPhase(batchExport.progress, BATCH_PROGRESS_PHASE.BUILD_EXCEL, tableName);
             await yieldToUi();
             if (batchExport.cancelRequested) break;
             const tableWorkbook = XLSX.utils.book_new();
-            const columns = tableColumns(page);
-            const ws = rowsToSheet(XLSX, columns, page.rows);
-            XLSX.utils.book_append_sheet(tableWorkbook, ws, safeSheetName(tableName));
+            const { sheet, columns, rowCount } = exported;
+            XLSX.utils.book_append_sheet(tableWorkbook, sheet, safeSheetName(tableName));
             if (batchExport.includeColumnComments) {
               const metadataSheetName = fieldCommentsSheetName(tableName, new Set(tableWorkbook.SheetNames));
               XLSX.utils.book_append_sheet(
@@ -815,7 +734,7 @@ export function useBatchTransfer({
               tableWorkbook,
               uniqueFileName(`${safeFilePart(tableName, "table")}.xlsx`, usedFileNames),
             ));
-            exportedRows += page.rows.length;
+            exportedRows += rowCount;
             completed = true;
           } catch (error) {
             batchExport.progress.errors.push({ tableName, error: String(error?.message || error) });
@@ -829,13 +748,8 @@ export function useBatchTransfer({
         if (!files.length) throw new Error("没有可导出的表");
         setProgressPhase(batchExport.progress, BATCH_PROGRESS_PHASE.SAVE_FILE, `${files.length} 个 Excel`);
         await yieldToUi();
-        const saved = await saveWorkbookFiles({
-          invokeWorkbench,
-          files,
-          statusText,
-          fallbackMessage: `批量导出完成：${files.length} 个 Excel，${exportedRows} 行`,
-          scheduleYield: yieldToUi,
-        });
+        if (batchExport.cancelRequested) return finishCancelledBatchExport(files.length, exportedRows);
+        const saved = await saveBatchExport(invokeWorkbench, "save_export_files", { files });
         if (saved.cancelled) {
           batchExport.status = "idle";
           return null;
@@ -863,14 +777,13 @@ export function useBatchTransfer({
         if (batchExport.cancelRequested) break;
         let completed = false;
         try {
-          const page = await readExportTableRows(tableName);
-          if (page.cancelled) break;
+          const exported = await readExportSheet(XLSX, tableName);
+          if (exported.cancelled) break;
           setProgressPhase(batchExport.progress, BATCH_PROGRESS_PHASE.BUILD_EXCEL, tableName);
           await yieldToUi();
           if (batchExport.cancelRequested) break;
-          const columns = tableColumns(page);
-          const ws = rowsToSheet(XLSX, columns, page.rows);
-          XLSX.utils.book_append_sheet(workbook, ws, uniqueSheetName(tableName, usedSheetNames));
+          const { sheet, columns, rowCount } = exported;
+          XLSX.utils.book_append_sheet(workbook, sheet, uniqueSheetName(tableName, usedSheetNames));
           if (batchExport.includeColumnComments) {
             XLSX.utils.book_append_sheet(
               workbook,
@@ -879,7 +792,7 @@ export function useBatchTransfer({
             );
           }
           exportedTableCount += 1;
-          exportedRows += page.rows.length;
+          exportedRows += rowCount;
           completed = true;
         } catch (error) {
           batchExport.progress.errors.push({ tableName, error: String(error?.message || error) });
@@ -894,15 +807,11 @@ export function useBatchTransfer({
       const fileName = `${safeFilePart(batchExport.database, "database")}-tables.xlsx`;
       setProgressPhase(batchExport.progress, BATCH_PROGRESS_PHASE.SAVE_FILE, fileName);
       await yieldToUi();
-      const saved = await saveWorkbook({
-        XLSX,
-        invokeWorkbench,
-        workbook,
-        fileName,
-        statusText,
-        fallbackMessage: `批量导出完成：${exportedTableCount} 张表，${exportedRows} 行`,
-        scheduleYield: yieldToUi,
-      });
+      if (batchExport.cancelRequested) return finishCancelledBatchExport(exportedTableCount, exportedRows);
+      const payload = workbookPayload(XLSX, workbook, fileName);
+      await yieldToUi();
+      if (batchExport.cancelRequested) return finishCancelledBatchExport(exportedTableCount, exportedRows);
+      const saved = await saveBatchExport(invokeWorkbench, "save_export_file", payload);
       if (saved.cancelled) {
         batchExport.status = "idle";
         return null;

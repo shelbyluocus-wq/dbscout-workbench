@@ -694,7 +694,11 @@ from UI):
   `usePersistentScrollbars.js`
 - Table operations: `useTableDesign.js` (DDL editor), `useTableCopy.js`,
   `useDatabaseSync.js`, `useBatchTransfer.js`, `useImportWizard.js`,
-  `useExport.js`, `useUndo.js`
+  `useExport.js`, `useUndo.js`. Single-table and both batch XLSX exports use
+  `utils/tableExport.js`: append each page to the worksheet until `hasMore`
+  is false (probe the next page after a full page if needed). `totalRows` is
+  not a stop condition when it is a lower bound. Fail rather than save a
+  truncated worksheet. Regression: `src/workbench/tableExportPagination.test.js`.
 - SQL console: `useSqlQuery.js` — editor drafts, execution, transactions,
   history, file state, result export, and close protection
 - Tab-switch glow: `useDatabaseSwitchGlow.js` — cross-database switch trigger

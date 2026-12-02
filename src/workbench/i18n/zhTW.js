@@ -1389,6 +1389,8 @@ export default Object.freeze({
   "status.openBatchExportFailed": "開啟批次匯出失敗：{detail}",
   "status.batchImportFailed": "批次匯入失敗：{detail}",
   "status.batchExportFailed": "批次匯出失敗：{detail}",
+  "status.exportFailed": "匯出失敗：{detail}",
+  "status.exportCancelled": "已取消匯出",
   "status.readExcelFailed": "讀取 Excel 失敗：{detail}",
   "status.readFileFailed": "讀取檔案失敗：{detail}",
   "status.insertFailed": "插入失敗：{detail}",
