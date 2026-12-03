@@ -25,6 +25,10 @@ pub struct Connection {
     tables: Vec<String>,
     #[serde(default)]
     pub writable: bool,
+    #[serde(default, rename = "schemaWritable")]
+    pub schema_writable: bool,
+    #[serde(default, rename = "sharedConfig")]
+    pub shared_config: bool,
 }
 
 impl Connection {
@@ -38,12 +42,13 @@ impl Connection {
         !self.id.trim().is_empty()
             && !self.name.trim().is_empty()
             && valid_identifier(&self.database)
+            && (!self.shared_config || self.database.ends_with("cfg"))
             && !self.tables.is_empty()
             && self.tables.iter().all(|table| valid_identifier(table))
             && self.options().is_ok()
     }
 
-    fn table_sql(&self, table: &str) -> Result<String, String> {
+    pub(crate) fn table_sql(&self, table: &str) -> Result<String, String> {
         if !self.tables.iter().any(|name| name == table) {
             return Err("该表未授权".into());
         }
@@ -54,7 +59,7 @@ impl Connection {
         ))
     }
 
-    async fn pool(&self) -> Result<MySqlPool, String> {
+    pub(crate) async fn pool(&self) -> Result<MySqlPool, String> {
         MySqlPoolOptions::new()
             .max_connections(1)
             .acquire_timeout(Duration::from_secs(5))
@@ -63,7 +68,7 @@ impl Connection {
             .map_err(|_| format!("无法连接 MySQL 数据库 {}", self.id))
     }
 
-    fn server_key(&self) -> Result<String, String> {
+    pub(crate) fn server_key(&self) -> Result<String, String> {
         let options = self.options()?;
         let host = options.get_host();
         let host = if host.contains(':') {
@@ -79,7 +84,7 @@ fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.chars().count() <= 64 && !value.chars().any(char::is_control)
 }
 
-fn identifier(name: &str) -> String {
+pub(crate) fn identifier(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
@@ -463,7 +468,7 @@ pub async fn update_cell(
     )
 }
 
-async fn mark_committed(pool: &SqlitePool, audit_id: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn mark_committed(pool: &SqlitePool, audit_id: &str) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE mcp_write_receipts SET status = 'committed' WHERE audit_id = ?")
         .bind(audit_id)

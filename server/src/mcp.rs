@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 
-use crate::{db, mcp_mysql};
+use crate::{db, mcp_mysql, mcp_schema};
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -29,6 +29,8 @@ struct Client {
     connections: Vec<String>,
     #[serde(default)]
     can_write: bool,
+    #[serde(default)]
+    schema_connections: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,12 +77,29 @@ impl Config {
                     .connections
                     .iter()
                     .any(|id| !connections.contains(id))
+                || client
+                    .schema_connections
+                    .iter()
+                    .any(|id| !client.connections.contains(id))
             {
                 return Err("MCP 客户端身份或连接授权无效");
             }
         }
         Ok(config)
     }
+}
+
+fn can_access_connection(client: &Client, connection: &mcp_mysql::Connection) -> bool {
+    connection.shared_config || client.connections.contains(&connection.id)
+}
+
+fn can_write_connection(client: &Client, connection: &mcp_mysql::Connection) -> bool {
+    connection.writable && (connection.shared_config || client.can_write)
+}
+
+fn can_change_schema(client: &Client, connection: &mcp_mysql::Connection) -> bool {
+    connection.schema_writable
+        && (connection.shared_config || client.schema_connections.contains(&connection.id))
 }
 
 pub async fn client_headers(path: &str, id: &str) -> Result<Value, &'static str> {
@@ -264,7 +283,7 @@ fn tools(config: &Config, client: &Client) -> Vec<Value> {
         ),
     ];
     if config.connections.iter().any(|connection| {
-        client.can_write && connection.writable && client.connections.contains(&connection.id)
+        can_access_connection(client, connection) && can_write_connection(client, connection)
     }) {
         tools.push(tool(
             "update_cell", "经用户确认后修改一行中的一个非主键字段。需完整主键、读到的旧值和本次请求 UUID。",
@@ -272,6 +291,34 @@ fn tools(config: &Config, client: &Client) -> Vec<Value> {
             json!({"connectionId":string,"table":string,"primaryKey":{"type":"object","additionalProperties":{"type":"string"}},
                 "column":string,"expectedValue":nullable,"newValue":nullable,"confirmed":{"type":"boolean"},
                 "requestId":{"type":"string","format":"uuid"}}), false,
+        ));
+    }
+    if config.connections.iter().any(|connection| can_change_schema(client, connection)) {
+        let column = json!({
+            "type":"object","additionalProperties":false,"required":["name","type","comment"],
+            "properties":{"name":string,"type":{"enum":["tinyint","smallint","int","tinyintUnsigned",
+                "smallintUnsigned","intUnsigned","char","varchar","text","json"]},
+                "length":{"type":"integer","minimum":1,"maximum":255},
+                "default":{"type":["integer","string"]},"comment":{"type":"string"},
+                "after":string}
+        });
+        let change = json!({
+            "type":"object","additionalProperties":false,"required":["kind"],
+            "properties":{"kind":{"enum":["createTable","addColumns","renameColumn"]},
+                "columns":{"type":"array","minItems":1,"maxItems":64,"items":column},
+                "primaryKey":{"type":"array","minItems":1,"maxItems":16,"items":string},
+                "comment":{"type":"string"},"from":string,"to":string}
+        });
+        tools.push(tool(
+            "preview_schema_change", "预览授权表的建表、追加列或改列名，返回当前结构、SQL 和预览凭据。",
+            &["connectionId","table","change"],
+            json!({"connectionId":string,"table":string,"change":change}), true,
+        ));
+        tools.push(tool(
+            "apply_schema_change", "经用户确认后执行已预览的结构变更。同一 requestId 不重复执行。",
+            &["connectionId","table","change","previewToken","confirmed","requestId"],
+            json!({"connectionId":string,"table":string,"change":change,"previewToken":string,
+                "confirmed":{"type":"boolean"},"requestId":{"type":"string","format":"uuid"}}), false,
         ));
     }
     tools
@@ -314,9 +361,10 @@ async fn call_tool(
         }
         "list_connections" => {
             return Ok(json!({"connections": config.connections.iter()
-            .filter(|connection| client.connections.contains(&connection.id))
+            .filter(|connection| can_access_connection(client, connection))
             .map(|connection| json!({"connectionId":connection.id,"name":connection.name,
-                "database":connection.database,"canWrite":connection.writable && client.can_write}))
+                "database":connection.database,"canWrite":can_write_connection(client, connection),
+                "canChangeSchema":can_change_schema(client, connection)}))
             .collect::<Vec<_>>()}))
         }
         "list_operation_records" => {
@@ -343,11 +391,11 @@ async fn call_tool(
         .connections
         .iter()
         .find(|connection| {
-            connection.id == connection_id && client.connections.contains(&connection.id)
+            connection.id == connection_id && can_access_connection(client, connection)
         })
         .ok_or("该连接未授权")?;
     if name == "update_cell" {
-        if !client.can_write || !connection.writable {
+        if !can_write_connection(client, connection) {
             return Err("该连接未授权写入".into());
         }
         let edit = serde_json::from_value(arguments).map_err(|_| "改单元格参数格式错误")?;
@@ -358,6 +406,19 @@ async fn call_tool(
             max_revisions_per_table: state.max_revisions_per_table,
         };
         return mcp_mysql::update_cell(connection, edit, audit).await;
+    }
+    if matches!(name, "preview_schema_change" | "apply_schema_change") {
+        if !can_change_schema(client, connection) {
+            return Err("该连接未授权结构变更".into());
+        }
+        let request = serde_json::from_value(arguments).map_err(|_| "结构变更参数格式错误")?;
+        let audit = mcp_mysql::AuditContext {
+            pool: &state.audit_pool,
+            user,
+            svn_username: &client.svn_username,
+            max_revisions_per_table: state.max_revisions_per_table,
+        };
+        return mcp_schema::change_schema(connection, request, audit, name == "apply_schema_change").await;
     }
     let target: Target = serde_json::from_value(arguments).map_err(|_| "查询参数格式错误")?;
     debug_assert_eq!(target.connection_id, connection.id);
@@ -387,7 +448,7 @@ async fn list_operation_records(
 ) -> Result<Value, String> {
     let rows = sqlx::query(
         "SELECT client_id, ts, username, svn_username, connection_id, database, table_name, \
-                row_identity, column_name, old_value, new_value, status \
+                row_identity, column_name, old_value, new_value, status, operation \
          FROM audit_log WHERE user_id = ? AND client_id LIKE 'mcp:%' \
          AND (? IS NULL OR client_id = ?) \
          ORDER BY ts DESC, rowid DESC LIMIT ?",
@@ -413,6 +474,7 @@ async fn list_operation_records(
                 "connectionId": row.get::<String, _>("connection_id"),
                 "database": row.get::<String, _>("database"),
                 "table": row.get::<String, _>("table_name"),
+                "operation": row.get::<String, _>("operation"),
                 "primaryKey": row_identity,
                 "column": row.get::<Option<String>, _>("column_name"),
                 "oldValue": row.get::<Option<String>, _>("old_value"),

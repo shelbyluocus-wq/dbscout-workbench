@@ -12,6 +12,7 @@ mod gm_backups;
 mod handlers;
 mod mcp;
 mod mcp_mysql;
+mod mcp_schema;
 mod models;
 mod table_backups;
 

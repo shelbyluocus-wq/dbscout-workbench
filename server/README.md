@@ -129,6 +129,12 @@ bearer_token_env_var = "BLACKCAT_MCP_TOKEN"
 
 令牌为 64 位十六进制随机字符串，与中心服务账号绑定。写入要求客户端的 `canWrite` 和连接的 `writable` 同时为 `true`，并由工具校验主键、旧值和确认参数。写入记录可在黑猫的共享变更记录和 MCP 的 `list_operation_records` 中查看。
 
+结构变更独立授权。客户端的 `schemaConnections` 需要列出连接 ID，且该 ID 也必须出现在其 `connections` 中。连接设置 `schemaWritable: true`，表名仍以连接的 `tables` 白名单为准。`list_connections` 的 `canChangeSchema` 表示有效的结构变更权限。
+
+管理员可在业务配置库的连接上设置 `sharedConfig: true`，将该连接共享给所有已签发 MCP 令牌的账号。共享连接的 `writable` 和 `schemaWritable` 分别控制改单元格和结构变更，表白名单仍需排除系统表。243 当前仅对 `newsg_4cfg` 启用共享。
+
+通过 `preview_schema_change` 预览 `createTable`、`addColumns` 或 `renameColumn`。用相同参数及返回的 `previewToken`、用户确认和 UUID `requestId` 调用 `apply_schema_change`。服务端生成 SQL 并核对结构是否变化，执行前写入审计。执行超时后，按 requestId 查审计和实际表结构，再决定后续操作。现有表追加列必须给出明确默认值。
+
 ## 安全说明
 
 仅用户名登录意味着任何知道用户名的人都能登录该账号。本设计面向公司内部局域网、单用户机器场景，请勿暴露到公网。如需更强身份校验，后续可在 `users` 表增加密码哈希并扩展 `/login`。
