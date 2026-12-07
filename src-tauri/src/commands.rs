@@ -1391,6 +1391,84 @@ pub async fn copy_tables(
             )
             .await?
         };
+        if !result.copied.is_empty() {
+            let overwrite = crate::types::is_overwrite_copy_mode(&request.mode);
+            let (actor, _) = crate::account::audit_actor_and_id(&app, &state).await;
+            if let Ok(audit_pool) = audit::ensure_audit_pool(&app, &state).await {
+                let mut committed_ids = Vec::with_capacity(result.copied.len());
+                for table in &result.copied {
+                    let detail = if request.structure_only {
+                        "仅结构".to_string()
+                    } else {
+                        format!("共 {} 行", table.row_count)
+                    };
+                    let description = if overwrite {
+                        format!(
+                            "覆盖复制表：从 {}.{} 覆盖到 {}.{}（{}）",
+                            request.source_database,
+                            table.original_name,
+                            request.target_database,
+                            table.target_name,
+                            detail
+                        )
+                    } else {
+                        format!(
+                            "复制表：从 {}.{} 复制到 {}.{}（{}）",
+                            request.source_database,
+                            table.original_name,
+                            request.target_database,
+                            table.target_name,
+                            detail
+                        )
+                    };
+                    let forward_sql = format!(
+                        "-- {} `{}`.`{}` -> `{}`.`{}`",
+                        if overwrite {
+                            "OVERWRITE TABLE"
+                        } else {
+                            "COPY TABLE"
+                        },
+                        escape_ident(&request.source_database),
+                        escape_ident(&table.original_name),
+                        escape_ident(&request.target_database),
+                        escape_ident(&table.target_name),
+                    );
+                    let ctx = audit::AuditContext {
+                        connection_id: request.target_connection_id.clone(),
+                        database: request.target_database.clone(),
+                        table_name: table.target_name.clone(),
+                        session_id: None,
+                        source: audit::SOURCE_DDL,
+                        actor: actor.clone(),
+                        client_id: uuid::Uuid::new_v4().to_string(),
+                    };
+                    let pending = audit::PendingAudit {
+                        operation: "DDL",
+                        column_name: None,
+                        old_value: None,
+                        new_value: serde_json::to_string(&vec![description]).ok(),
+                        row_identity: None,
+                        forward_sql,
+                        forward_binds: Vec::new(),
+                        inverse_sql: None,
+                        inverse_binds: Vec::new(),
+                        rollback_strategy: audit::STRATEGY_DDL,
+                        notes: Some(if overwrite {
+                            "覆盖复制表无法行级回滚，请通过快照恢复".into()
+                        } else {
+                            "复制表无法行级回滚，请通过快照恢复".into()
+                        }),
+                    };
+                    if let Ok(id) = audit::record_pending(&audit_pool, &ctx, &pending).await {
+                        committed_ids.push(id);
+                    }
+                }
+                if !committed_ids.is_empty() {
+                    let _ = audit::mark_committed(&audit_pool, &committed_ids).await;
+                    crate::audit_sync::trigger_immediate_sync(&app);
+                }
+            }
+        }
         let copied_names: Vec<String> = result
             .copied
             .iter()
@@ -1549,40 +1627,56 @@ pub async fn rename_table(
         let pool = real_connection_pool(&connection_id, &state, &perf_context).await?;
         let sql = format!(
             "RENAME TABLE `{}`.`{}` TO `{}`.`{}`",
-            database, table_name, database, new_name
+            escape_ident(&database),
+            escape_ident(&table_name),
+            escape_ident(&database),
+            escape_ident(&new_name)
         );
-        let (actor, client_id) = crate::account::audit_actor_and_id(&app, &state).await;
-        let audit_id = best_effort_audit(
-            &app,
-            &state,
-            &perf_context,
-            audit::AuditContext {
-                connection_id: connection_id.clone(),
-                database: database.clone(),
-                table_name: table_name.clone(),
-                session_id: None,
-                source: audit::SOURCE_DDL,
-                actor,
-                client_id,
-            },
-            audit::PendingAudit {
-                operation: "DDL",
-                column_name: None,
-                old_value: Some(table_name.clone()),
-                new_value: Some(new_name.clone()),
-                row_identity: None,
-                forward_sql: sql.clone(),
-                forward_binds: Vec::new(),
-                inverse_sql: None,
-                inverse_binds: Vec::new(),
-                rollback_strategy: audit::STRATEGY_DDL,
-                notes: Some("结构变更，需通过快照还原".into()),
-            },
-        )
-        .await;
+        let (actor, _) = crate::account::audit_actor_and_id(&app, &state).await;
+        let audit_targets: Vec<String> = if table_name.eq_ignore_ascii_case(&new_name) {
+            vec![new_name.clone()]
+        } else {
+            vec![table_name.clone(), new_name.clone()]
+        };
+        let audit_pool = audit::ensure_audit_pool(&app, &state).await.ok();
+        let mut audit_ids = Vec::with_capacity(audit_targets.len());
+        if let Some(audit_pool_ref) = audit_pool.as_ref() {
+            for target_table in &audit_targets {
+                let ctx = audit::AuditContext {
+                    connection_id: connection_id.clone(),
+                    database: database.clone(),
+                    table_name: target_table.clone(),
+                    session_id: None,
+                    source: audit::SOURCE_DDL,
+                    actor: actor.clone(),
+                    client_id: uuid::Uuid::new_v4().to_string(),
+                };
+                let pending = audit::PendingAudit {
+                    operation: "DDL",
+                    column_name: None,
+                    old_value: Some(table_name.clone()),
+                    new_value: Some(new_name.clone()),
+                    row_identity: None,
+                    forward_sql: sql.clone(),
+                    forward_binds: Vec::new(),
+                    inverse_sql: None,
+                    inverse_binds: Vec::new(),
+                    rollback_strategy: audit::STRATEGY_DDL,
+                    notes: Some("结构变更，需通过快照还原".into()),
+                };
+                if let Ok(id) = audit::record_pending(audit_pool_ref, &ctx, &pending).await {
+                    audit_ids.push(id);
+                }
+            }
+        }
         match sqlx::query(&sql).execute(&pool).await {
             Ok(_) => {
-                mark_audit(&app, &state, &perf_context, audit_id, true).await;
+                if let Some(audit_pool_ref) = audit_pool.as_ref() {
+                    if !audit_ids.is_empty() {
+                        let _ = audit::mark_committed(audit_pool_ref, &audit_ids).await;
+                        crate::audit_sync::trigger_immediate_sync(&app);
+                    }
+                }
                 invalidate_renamed_schema(
                     &state,
                     &connection_id,
@@ -1607,7 +1701,11 @@ pub async fn rename_table(
                 });
             }
             Err(e) => {
-                mark_audit(&app, &state, &perf_context, audit_id, false).await;
+                if let Some(audit_pool_ref) = audit_pool.as_ref() {
+                    if !audit_ids.is_empty() {
+                        let _ = audit::mark_aborted(audit_pool_ref, &audit_ids).await;
+                    }
+                }
                 return Err(format!("重命名失败: {e}"));
             }
         }

@@ -673,6 +673,12 @@ export function buildFallbackComparisonTable(revision, rawColumns = [], rawPrima
         after[col] = rf.value?.isNull ? null : String(rf.value?.text ?? "");
         changedCols.push(col);
       }
+      if (!changedCols.length && Object.keys(identity).length === 0) {
+        if (item.forwardSql || item.notes) {
+          ddlItems.push(item);
+        }
+        return;
+      }
       rows.push({
         id: `fb-${item.id ?? index}-${index}`,
         rowIndex: rows.length,
@@ -693,6 +699,12 @@ export function buildFallbackComparisonTable(revision, rawColumns = [], rawPrima
         if (!col) continue;
         before[col] = rf.value?.isNull ? null : String(rf.value?.text ?? "");
         changedCols.push(col);
+      }
+      if (!changedCols.length && Object.keys(identity).length === 0) {
+        if (item.forwardSql || item.notes) {
+          ddlItems.push(item);
+        }
+        return;
       }
       rows.push({
         id: `fb-${item.id ?? index}-${index}`,
@@ -720,7 +732,12 @@ export function buildFallbackComparisonTable(revision, rawColumns = [], rawPrima
       };
     }
 
-    if (!changedCols.length && Object.keys(identity).length === 0) return;
+    if (!changedCols.length && Object.keys(identity).length === 0) {
+      if (item.forwardSql || item.notes) {
+        ddlItems.push(item);
+      }
+      return;
+    }
 
     rows.push({
       id: `fb-${item.id ?? index}-${index}`,

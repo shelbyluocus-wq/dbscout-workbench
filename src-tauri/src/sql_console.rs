@@ -1479,44 +1479,7 @@ fn operation_name(keyword: &str) -> &'static str {
 }
 
 pub(crate) fn affected_object(sql: &str) -> String {
-    let masked = mask_sql(sql);
-    let tokens = top_level_words(&masked);
-    let operation_offset = operation_token(&tokens)
-        .map(|(_, offset)| *offset)
-        .unwrap_or(0);
-    let words = masked[operation_offset..]
-        .split_whitespace()
-        .map(|word| {
-            word.trim_matches(|ch: char| "`\"'(),;".contains(ch))
-                .to_string()
-        })
-        .collect::<Vec<_>>();
-    let upper = words
-        .iter()
-        .map(|word| word.to_ascii_uppercase())
-        .collect::<Vec<_>>();
-    let keyword = upper.first().map(String::as_str).unwrap_or("");
-    let index = match keyword {
-        "UPDATE" => Some(1),
-        "INSERT" | "REPLACE" => upper
-            .iter()
-            .position(|word| word == "INTO")
-            .map(|value| value + 1),
-        "DELETE" => upper
-            .iter()
-            .position(|word| word == "FROM")
-            .map(|value| value + 1),
-        "CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME" => upper
-            .iter()
-            .position(|word| ["TABLE", "VIEW", "DATABASE", "INDEX"].contains(&word.as_str()))
-            .map(|value| value + 1),
-        _ => None,
-    };
-    index
-        .and_then(|value| words.get(value))
-        .filter(|value| !value.is_empty())
-        .cloned()
-        .unwrap_or_else(|| "(sql_console)".into())
+    crate::agent::write_audit::affected_object_sql(sql)
 }
 
 pub fn classify_statement(sql: &str) -> StatementClassification {

@@ -4,6 +4,7 @@ pub mod profile;
 pub mod project;
 mod protocol;
 pub(crate) mod sql_guard;
+pub(crate) mod write_audit;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

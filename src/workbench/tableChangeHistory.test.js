@@ -1289,3 +1289,50 @@ test("mergeTableAuditEntries suppresses local raw rows inside compacted daily/mo
   const ids = merged.map((e) => e.clientId);
   assert.deepEqual(ids, ["local-new", "sum-d", "sum-m"]);
 });
+
+test("buildFallbackComparisonTable displays raw-SQL fallback INSERT/DELETE/UPDATE entries without ghost rows", () => {
+  const revisions = groupAuditRevisions(mergeTableAuditEntries({
+    localEntries: [
+      {
+        id: 1,
+        clientId: "cid-ins",
+        ts: "2026-12-07T02:00:00Z",
+        operation: "INSERT",
+        status: "committed",
+        source: "agent",
+        forwardSql: "INSERT INTO `nopk_tbl` (`name`) VALUES ('a')",
+        notes: "目标表无主键，未记录字段级明细，需手动回滚",
+      },
+      {
+        id: 2,
+        clientId: "cid-del",
+        ts: "2026-12-07T01:50:00Z",
+        operation: "DELETE",
+        status: "committed",
+        source: "agent",
+        forwardSql: "DELETE FROM `nopk_tbl` WHERE `name`='a'",
+        notes: "目标表无主键，未记录字段级明细，需手动回滚",
+      },
+      {
+        id: 3,
+        clientId: "cid-upd",
+        ts: "2026-12-07T01:40:00Z",
+        operation: "UPDATE",
+        status: "committed",
+        source: "agent",
+        forwardSql: "UPDATE `nopk_tbl` SET `name`='b'",
+        notes: "目标表无主键，未记录字段级明细，需手动回滚",
+      },
+    ],
+  }), { windowMs: 0 });
+
+  assert.equal(revisions.length, 3);
+  for (const rev of revisions) {
+    const fb = buildFallbackComparisonTable(rev, [{ columnName: "name" }], []);
+    assert.equal(fb.hasTabularRows, false);
+    assert.equal(fb.rows.length, 0);
+    assert.equal(fb.ddlItems.length, 1);
+    assert.ok(fb.ddlItems[0].forwardSql.length > 0);
+    assert.ok(fb.ddlItems[0].notes.includes("无主键"));
+  }
+});

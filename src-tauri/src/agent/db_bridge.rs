@@ -625,127 +625,148 @@ async fn run_write_query(
     app: &AppHandle,
 ) -> Result<Value, String> {
     let trimmed = sql.trim();
-    if trimmed.is_empty() {
-        return Err("SQL is empty".to_string());
-    }
-
-    // Reject multiple statements.
-    let without_strings = crate::agent::sql_guard::mask_quoted_strings(trimmed);
-    if without_strings
-        .split(';')
-        .filter(|part: &&str| !part.trim().is_empty())
-        .count()
-        > 1
-    {
-        return Err("multiple SQL statements are not allowed".to_string());
-    }
-
-    // Require a known write statement.
-    let first_word = without_strings
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_uppercase();
-    let allowed = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
-    if !allowed.contains(&first_word.as_str()) {
-        return Err(format!(
-            "write queries must start with INSERT/UPDATE/DELETE/REPLACE, got: {}",
-            first_word
-        ));
-    }
-
-    // Best-effort audit: record the raw SQL as a manual-rollback entry. Arbitrary
-    // agent SQL cannot be reliably inverted, so one-click rollback is not offered
-    // for these rows — the snapshot layer (层1) is the recovery path. Recording
-    // still gives a full "who ran what, when" trail.
-    let operation = match first_word.as_str() {
-        "INSERT" => "INSERT",
-        "UPDATE" => "UPDATE",
-        "DELETE" => "DELETE",
-        _ => "REPLACE",
-    };
-    let (actor, client_id) = crate::account::audit_actor_and_id(app, state).await;
-    let resolved_target = crate::table_modified::resolve_sql_target_table(database, trimmed);
-    let audit_database = resolved_target
-        .as_ref()
-        .map(|(db, _)| db.clone())
-        .unwrap_or_else(|| database.to_string());
-    let audit_table = resolved_target
-        .as_ref()
-        .map(|(_, table)| table.clone())
-        .unwrap_or_else(|| "(agent)".to_string());
-    let ctx = audit::AuditContext {
-        connection_id: connection_id.to_string(),
-        database: audit_database,
-        table_name: audit_table,
-        session_id: None,
-        source: audit::SOURCE_AGENT,
-        actor,
-        client_id,
-    };
-    let pending = audit::PendingAudit {
-        operation,
-        column_name: None,
-        old_value: None,
-        new_value: None,
-        row_identity: None,
-        forward_sql: trimmed.to_string(),
-        forward_binds: Vec::new(),
-        inverse_sql: None,
-        inverse_binds: Vec::new(),
-        rollback_strategy: audit::STRATEGY_MANUAL,
-        notes: Some("Agent 任意 SQL，需手动回滚".into()),
-    };
-    let audit_id = match audit::ensure_audit_pool(app, state).await {
-        Ok(pool) => audit::record_pending(&pool, &ctx, &pending).await.ok(),
-        Err(_) => None,
-    };
+    let validated = crate::agent::write_audit::validate_single_dml(trimmed)?;
 
     let mut tx = pool
         .begin()
         .await
         .map_err(|error| format!("failed to begin transaction: {}", error))?;
 
-    let result = sqlx::query(trimmed).execute(&mut *tx).await;
-
-    match result {
-        Ok(result) => {
-            tx.commit()
-                .await
-                .map_err(|error| format!("failed to commit transaction: {}", error))?;
-            if let Some(id) = audit_id {
-                if let Ok(audit_pool) = audit::ensure_audit_pool(app, state).await {
-                    let _ = audit::mark_committed(&audit_pool, &[id]).await;
-                    crate::audit_sync::trigger_immediate_sync(app);
-                }
-            }
-            let count_pool_key = PoolKey::new(connection_id, database);
-            state.table_counts.invalidate_database(&count_pool_key);
-            if let Some((target_db, target_table)) = resolved_target {
-                crate::table_modified::record_local_change(
-                    app,
-                    state,
-                    connection_id,
-                    &target_db,
-                    &[target_table.as_str()],
-                )
-                .await;
-            }
-            Ok(serde_json::json!({
-                "affectedRows": result.rows_affected(),
-                "lastInsertId": result.last_insert_id(),
-            }))
-        }
+    let outcome = match crate::agent::write_audit::execute_and_capture_write(
+        pool,
+        &mut tx,
+        database,
+        trimmed,
+        &validated,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
         Err(error) => {
             tx.rollback().await.ok();
-            if let Some(id) = audit_id {
-                if let Ok(audit_pool) = audit::ensure_audit_pool(app, state).await {
-                    let _ = audit::mark_aborted(&audit_pool, &[id]).await;
+            return Err(error);
+        }
+    };
+
+    let mut all_audit_ids: Vec<i64> = Vec::new();
+    let mut audit_pool_opt: Option<sqlx::SqlitePool> = None;
+
+    if !outcome.table_batches.is_empty() {
+        let audit_pool = match audit::ensure_audit_pool(app, state).await {
+            Ok(pool) => pool,
+            Err(error) => {
+                tx.rollback().await.ok();
+                return Err(format!("无法写入审计记录，未提交修改: {error}"));
+            }
+        };
+        let (actor, client_id) = crate::account::audit_actor_and_id(app, state).await;
+        for batch in &outcome.table_batches {
+            if batch.pendings.is_empty() {
+                continue;
+            }
+            let ctx = audit::AuditContext {
+                connection_id: connection_id.to_string(),
+                database: batch.database.clone(),
+                table_name: batch.table_name.clone(),
+                session_id: None,
+                source: audit::SOURCE_AGENT,
+                actor: actor.clone(),
+                client_id: client_id.clone(),
+            };
+            let (ts, operation_id) = audit::new_operation_meta();
+            let total_size = batch.pendings.len() as i64;
+            for chunk in batch
+                .pendings
+                .chunks(crate::agent::write_audit::AUDIT_WRITE_CHUNK_SIZE)
+            {
+                match audit::record_pending_batch_in_operation(
+                    &audit_pool,
+                    &ctx,
+                    chunk,
+                    &ts,
+                    &operation_id,
+                    total_size,
+                )
+                .await
+                {
+                    Ok(ids) => all_audit_ids.extend(ids),
+                    Err(error) => {
+                        tx.rollback().await.ok();
+                        let _ = audit::mark_aborted_batch(&audit_pool, &all_audit_ids).await;
+                        return Err(format!("无法写入审计记录，未提交修改: {error}"));
+                    }
                 }
             }
-            Err(format!("write query failed: {}", error))
+        }
+        if !all_audit_ids.is_empty() {
+            if let Err(error) =
+                audit::mark_committed_required_batch(&audit_pool, &all_audit_ids).await
+            {
+                tx.rollback().await.ok();
+                let _ = audit::mark_aborted_batch(&audit_pool, &all_audit_ids).await;
+                return Err(format!("写入审计落定失败，本次修改已回滚: {error}"));
+            }
+        }
+        audit_pool_opt = Some(audit_pool);
+    }
+
+    if let Err(error) = tx.commit().await {
+        if let Some(audit_pool) = audit_pool_opt.as_ref() {
+            let _ = audit::mark_aborted_batch(audit_pool, &all_audit_ids).await;
+        }
+        return Err(format!("failed to commit transaction: {}", error));
+    }
+
+    if !all_audit_ids.is_empty() {
+        crate::audit_sync::trigger_immediate_sync(app);
+    }
+
+    let count_pool_key = PoolKey::new(connection_id, database);
+    state.table_counts.invalidate_database(&count_pool_key);
+    let mut invalidated_dbs = std::collections::HashSet::from([database.to_ascii_lowercase()]);
+    for (target_db, _) in &outcome.touched_targets {
+        if invalidated_dbs.insert(target_db.to_ascii_lowercase()) {
+            state
+                .table_counts
+                .invalidate_database(&PoolKey::new(connection_id, target_db));
         }
     }
+
+    let mut by_db: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (target_db, target_table) in &outcome.touched_targets {
+        if target_db.trim().is_empty()
+            || target_table.trim().is_empty()
+            || target_table.starts_with('(')
+        {
+            continue;
+        }
+        by_db
+            .entry(target_db.clone())
+            .or_default()
+            .push(target_table.clone());
+    }
+    for (target_db, tables) in by_db {
+        crate::table_modified::record_local_change_owned(
+            app,
+            state,
+            connection_id,
+            &target_db,
+            &tables,
+        )
+        .await;
+    }
+
+    let mut payload = serde_json::json!({
+        "affectedRows": outcome.affected_rows,
+        "lastInsertId": outcome.last_insert_id,
+        "auditMode": outcome.mode.as_str(),
+        "auditedRows": all_audit_ids.len(),
+    });
+    if let Some(note) = outcome.note {
+        payload["auditNote"] = Value::String(note);
+    }
+    Ok(payload)
 }
 
 #[cfg(test)]

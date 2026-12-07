@@ -2248,8 +2248,8 @@ onBeforeUnmount(() => {
                 class="wb-thv-fallback-group"
               >
                 <header class="wb-thv-fallback-group-head">
-                  <span class="wb-thv-op-tag" data-op="DDL">
-                    {{ isRollbackEntry(item) ? t('tableHistory.source.rollback') : 'DDL' }}
+                  <span class="wb-thv-op-tag" :data-op="item.operation || 'DDL'">
+                    {{ isRollbackEntry(item) ? t('tableHistory.source.rollback') : (item.operation || 'DDL') }}
                   </span>
                   <span v-if="item.notes" class="wb-thv-row-notes">{{ item.notes }}</span>
                 </header>

@@ -256,7 +256,7 @@ dbTool(
 );
 writeTool(
   "run_write_query",
-  "执行单条 INSERT/UPDATE/DELETE/REPLACE，支持新增行、修改单元格、删除行和批量修改。必须先取得用户授权并明确目标库。沿用事务和操作审计；任意 SQL 不支持一键撤销。修改表结构请使用表设计预览和应用工具。执行后可用 refresh_table 更新已打开表。",
+  "执行单条 INSERT/UPDATE/DELETE/REPLACE，支持新增行、修改单元格、删除行和批量修改。必须先取得用户授权并明确目标库。带主键的常规表会自动记录逐行字段级前后对比并支持一键回滚；无主键表、含二进制/空间字段的表或超大批量语句会降级为需手动回滚的 SQL 审计。修改表结构请使用表设计预览和应用工具。执行后可用 refresh_table 更新已打开表。",
   z.object({ ...explicitContextFields, sql: z.string().min(1), confirmed: confirmedField })
 );
 writeTool(

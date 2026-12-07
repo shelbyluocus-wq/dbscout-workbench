@@ -1871,6 +1871,22 @@ mod tests {
         assert_eq!(normalize_sql_target("newsg_4cfg", "IF"), None);
     }
 
+    #[test]
+    fn resolves_sql_target_tables_with_backticks_and_tight_parens() {
+        assert_eq!(
+            resolve_sql_target_table("newsg_4cfg", "UPDATE `goodsprop` SET `name`='x' WHERE `id`=1"),
+            Some(("newsg_4cfg".into(), "goodsprop".into()))
+        );
+        assert_eq!(
+            resolve_sql_target_table("newsg_4cfg", "INSERT INTO `other_db`.`heroprop`(`id`) VALUES (1)"),
+            Some(("other_db".into(), "heroprop".into()))
+        );
+        assert_eq!(
+            resolve_sql_target_table("newsg_4cfg", "DELETE FROM `goodsprop` WHERE `id`=1"),
+            Some(("newsg_4cfg".into(), "goodsprop".into()))
+        );
+    }
+
     #[tokio::test]
     async fn fast_overlay_merges_persisted_timestamps_without_overwriting_newer_db_time() {
         let pool = memory_pool().await;

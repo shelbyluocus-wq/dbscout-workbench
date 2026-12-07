@@ -199,7 +199,7 @@ export function extractEntryChanges(entry) {
       changes: [],
       rowFields,
       ddlItems: [],
-      forwardSql: "",
+      forwardSql: rowFields.length ? "" : String(entry?.forwardSql || "").trim(),
     };
   }
 
