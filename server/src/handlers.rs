@@ -68,6 +68,9 @@ pub async fn register(
 ) -> Result<Json<AccountInfo>, (StatusCode, String)> {
     let username =
         trim_username(&req.username).ok_or((StatusCode::BAD_REQUEST, "用户名不能为空".into()))?;
+    if username.strip_prefix("self-").is_some_and(|id| Uuid::parse_str(id).is_ok()) {
+        return Err((StatusCode::BAD_REQUEST, "self- 前缀用于 MCP 自助账号".into()));
+    }
     let display_name = req
         .display_name
         .as_deref()
@@ -108,6 +111,7 @@ pub async fn login(
     let user = find_user_by_username(&state.pool, &username)
         .await
         .map_err(server_err)?
+        .filter(|user| !user.token.is_empty())
         .ok_or((StatusCode::NOT_FOUND, "用户不存在，请先注册".into()))?;
     Ok(Json(account_info(&user)))
 }

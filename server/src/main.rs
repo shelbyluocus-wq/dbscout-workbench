@@ -341,7 +341,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mcp_addr = mcp_listener.local_addr()?;
         let mcp_app = mcp::router(config_path.into(), pool, max_revisions_per_table);
         tokio::spawn(async move {
-            if let Err(error) = axum::serve(mcp_listener, mcp_app).await {
+            if let Err(error) = axum::serve(mcp_listener, mcp_app.into_make_service_with_connect_info::<SocketAddr>()).await {
                 tracing::error!("Blackcat MCP 监听退出: {error}");
             }
         });

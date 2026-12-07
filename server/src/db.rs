@@ -69,6 +69,31 @@ CREATE TABLE IF NOT EXISTS mcp_write_receipts (\
     audit_id TEXT PRIMARY KEY,\
     status TEXT NOT NULL\
 );\
+CREATE TABLE IF NOT EXISTS mcp_access_requests (\
+    request_id TEXT PRIMARY KEY,\
+    user_id TEXT NOT NULL REFERENCES users(id),\
+    client_id TEXT NOT NULL,\
+    svn_username TEXT NOT NULL,\
+    scope TEXT NOT NULL,\
+    permission TEXT NOT NULL,\
+    reason TEXT NOT NULL,\
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected'))\
+);\
+CREATE INDEX IF NOT EXISTS ix_mcp_requests_user ON mcp_access_requests(user_id, status);\
+CREATE UNIQUE INDEX IF NOT EXISTS ix_mcp_requests_pending \
+    ON mcp_access_requests(user_id, client_id, scope, permission) WHERE status = 'pending';\
+CREATE TABLE IF NOT EXISTS mcp_self_service_grants (\
+    user_id TEXT NOT NULL REFERENCES users(id), client_id TEXT NOT NULL,\
+    scope TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write')),\
+    request_id TEXT NOT NULL UNIQUE, granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\
+    PRIMARY KEY(user_id,client_id,scope,permission)\
+);\
+CREATE TABLE IF NOT EXISTS mcp_self_accounts (\
+    account_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,\
+    display_name TEXT NOT NULL, expires_at INTEGER NOT NULL, source_ip TEXT NOT NULL, created_at INTEGER NOT NULL\
+);\
+CREATE INDEX IF NOT EXISTS ix_mcp_self_expiry ON mcp_self_accounts(expires_at);\
 CREATE TABLE IF NOT EXISTS table_external_changes (\
     event_id TEXT PRIMARY KEY,\
     server_key TEXT,\
@@ -278,7 +303,7 @@ pub async fn find_user_by_username(
 }
 
 pub async fn find_user_by_token(pool: &SqlitePool, token: &str) -> Result<Option<UserRow>, String> {
-    let row = sqlx::query("SELECT id, username, display_name, token FROM users WHERE token = ?")
+    let row = sqlx::query("SELECT id, username, display_name, token FROM users WHERE token = ? AND token <> ''")
         .bind(token)
         .fetch_optional(pool)
         .await

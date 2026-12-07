@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::db::{self, UserRow};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Connection {
     pub id: String,
@@ -29,9 +29,28 @@ pub struct Connection {
     pub schema_writable: bool,
     #[serde(default, rename = "sharedConfig")]
     pub shared_config: bool,
+    #[serde(skip)]
+    pub discovered: bool,
 }
 
 impl Connection {
+    pub(crate) fn discovered(id: String, name: String, url: String, database: String, writable: bool) -> Self {
+        Self { id, name, url, database, tables: vec![], writable, schema_writable: false, shared_config: false, discovered: true }
+    }
+
+    pub(crate) async fn resolve_table(&self, table: &str) -> Result<Self, String> {
+        if !valid_identifier(table) {
+            return Err("表名无效".into());
+        }
+        let pool = self.pool().await?;
+        let actual: Option<String> = sqlx::query_scalar(
+            "SELECT CAST(TABLE_NAME AS CHAR CHARACTER SET utf8mb4) FROM information_schema.TABLES
+             WHERE BINARY TABLE_SCHEMA=? AND BINARY TABLE_NAME=? AND TABLE_TYPE='BASE TABLE' LIMIT 1",
+        ).bind(&self.database).bind(table).fetch_optional(&pool).await.map_err(|_| "核对实例业务表失败")?;
+        let mut resolved = self.clone();
+        resolved.tables.push(actual.ok_or("目标业务表不存在或不可访问")?);
+        Ok(resolved)
+    }
     fn options(&self) -> Result<MySqlConnectOptions, String> {
         MySqlConnectOptions::from_str(&self.url)
             .map(|options| options.database(&self.database))
@@ -180,9 +199,10 @@ pub async fn list_tables(connection: &Connection) -> Result<Value, String> {
     let pool = connection.pool().await?;
     let tables = sqlx::query_scalar::<_, String>(
         "SELECT CAST(TABLE_NAME AS CHAR CHARACTER SET utf8mb4) \
-         FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
+         FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND (?=0 OR TABLE_TYPE='BASE TABLE') ORDER BY TABLE_NAME",
     )
     .bind(&connection.database)
+    .bind(connection.discovered)
     .fetch_all(&pool)
     .await
     .map_err(|error| {
@@ -190,7 +210,7 @@ pub async fn list_tables(connection: &Connection) -> Result<Value, String> {
         "读取表列表失败"
     })?;
     Ok(json!({"database":connection.database,
-        "tables":tables.into_iter().filter(|table| connection.tables.contains(table)).collect::<Vec<_>>()
+        "tables":tables.into_iter().filter(|table| connection.discovered || connection.tables.contains(table)).collect::<Vec<_>>()
     }))
 }
 
@@ -279,7 +299,7 @@ pub struct Edit {
 pub struct AuditContext<'a> {
     pub pool: &'a SqlitePool,
     pub user: &'a UserRow,
-    pub svn_username: &'a str,
+    pub svn_username: Option<&'a str>,
     pub max_revisions_per_table: usize,
 }
 

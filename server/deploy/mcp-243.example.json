@@ -5,10 +5,20 @@
       "token": "<MCP_TOKEN_64_HEX>",
       "username": "<BLACKCAT_USERNAME>",
       "svnUsername": "<SVN_USERNAME>",
-      "connections": ["mysql-243-8306-test"],
+      "connections": [],
       "canWrite": false
     }
   ],
+  "instance": {
+    "id": "mysql243",
+    "name": "243:8306",
+    "url": "mysql://blackcat_schema_catalog:<MYSQL_PASSWORD>@127.0.0.1:8306"
+  },
+  "selfService": {
+    "read": ["mysql243", "mysql-243-8306-test"],
+    "write": ["mysql243", "mysql-243-8306-test"],
+    "instanceDataUrl": "mysql://blackcat_mcp_shared_cfg:<MYSQL_PASSWORD>@127.0.0.1:8306"
+  },
   "connections": [
     {
       "id": "mysql-243-8306-test",
@@ -16,7 +26,7 @@
       "url": "mysql://blackcat_mcp_8306_test:<MYSQL_PASSWORD>@192.168.1.243:8306",
       "database": "blackcat_mcp_test_8306",
       "tables": ["release_check"],
-      "writable": false
+      "writable": true
     }
   ]
 }

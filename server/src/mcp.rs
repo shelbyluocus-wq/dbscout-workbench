@@ -17,12 +17,19 @@ use sqlx::{Row, SqlitePool};
 
 use crate::{db, mcp_mysql, mcp_schema};
 
+mod access_requests;
+mod discovery;
+mod enrollment;
+
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Client {
     id: String,
+    #[serde(default)]
+    self_account_id: Option<String>,
+    #[serde(default)]
     token: String,
     username: String,
     svn_username: String,
@@ -31,6 +38,16 @@ struct Client {
     can_write: bool,
     #[serde(default)]
     schema_connections: Vec<String>,
+    #[serde(default)]
+    self_service_read: HashSet<String>,
+    #[serde(default)]
+    self_service_write: HashSet<String>,
+    #[serde(default)]
+    instance_data_url: Option<String>,
+    #[serde(skip)]
+    granted_read: HashSet<String>,
+    #[serde(skip)]
+    granted_write: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +55,51 @@ struct Client {
 struct Config {
     clients: Vec<Client>,
     connections: Vec<mcp_mysql::Connection>,
+    #[serde(default)]
+    instance: Option<discovery::Instance>,
+    #[serde(default, rename = "selfService")]
+    self_service: SelfService,
+    #[serde(skip)]
+    catalog: Vec<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SelfService {
+    #[serde(default)]
+    read: HashSet<String>,
+    #[serde(default)]
+    write: HashSet<String>,
+    #[serde(default)]
+    instance_data_url: Option<String>,
+}
+
+impl Client {
+    fn self_registered(account_id: &str) -> Self {
+        Self {
+            id: account_id.into(),
+            username: account_id.into(),
+            token: String::new(),
+            self_account_id: None,
+            svn_username: String::new(),
+            connections: Vec::new(),
+            can_write: false,
+            schema_connections: Vec::new(),
+            self_service_read: HashSet::new(),
+            self_service_write: HashSet::new(),
+            instance_data_url: None,
+            granted_read: HashSet::new(),
+            granted_write: HashSet::new(),
+        }
+    }
+
+    fn svn_user(&self) -> Option<&str> {
+        (!self.svn_username.is_empty()).then_some(self.svn_username.as_str())
+    }
+
+    fn inherits_shared_connection(&self, connection: &mcp_mysql::Connection) -> bool {
+        self.svn_user().is_some() && connection.shared_config
+    }
 }
 
 fn valid_token(token: &str) -> bool {
@@ -45,6 +107,7 @@ fn valid_token(token: &str) -> bool {
 }
 
 fn tokens_match(configured: &str, supplied: &str) -> bool {
+    if configured.len() != supplied.len() { return false; }
     configured
         .bytes()
         .zip(supplied.bytes())
@@ -60,19 +123,47 @@ impl Config {
         let config: Self = serde_json::from_slice(&bytes).map_err(|_| "MCP 配置格式错误")?;
         let mut connections = HashSet::new();
         for connection in &config.connections {
-            if !connection.valid() || !connections.insert(&connection.id) {
+            if !connection.valid() || connection.id.starts_with("instance/") || !connections.insert(&connection.id) {
                 return Err("MCP 连接 ID 或连接参数无效");
+            }
+        }
+        let valid_access_id = |id: &String| {
+            connections.contains(id)
+                || config.instance.as_ref().is_some_and(|instance| instance.id == *id)
+        };
+        if config.self_service.read.union(&config.self_service.write).any(|id| !valid_access_id(id)) {
+            return Err("公共自助范围引用了未配置的连接或实例");
+        }
+        if let Some(url) = &config.self_service.instance_data_url {
+            if !config.instance.as_ref().is_some_and(|instance| instance.accepts_data_url(url)) {
+                return Err("公共自助业务账号配置无效");
             }
         }
         let mut ids = HashSet::new();
         let mut tokens = HashSet::new();
+        let mut self_ids = HashSet::new();
         for client in &config.clients {
+            if let Some(url) = &client.instance_data_url {
+                if !config.instance.as_ref().is_some_and(|instance| instance.accepts_data_url(url)) {
+                    return Err("业务连接需要使用目录所在 MySQL 实例的业务账号");
+                }
+            }
+            if let Some(id) = &client.self_account_id {
+                if !id.strip_prefix("self-").and_then(|v| uuid::Uuid::parse_str(v).ok()).is_some_and(|uuid| format!("self-{uuid}") == *id) || !self_ids.insert(id) {
+                    return Err("自助账号绑定格式无效或重复");
+                }
+            }
+            if client.token.is_empty() && client.self_account_id.is_none() {
+                return Err("客户端缺少凭据或自助账号绑定");
+            }
+            if client.self_service_read.union(&client.self_service_write).any(|id| !valid_access_id(id)) {
+                return Err("自助授权引用了未配置的连接");
+            }
             if client.id.trim().is_empty()
                 || client.username.trim().is_empty()
                 || client.svn_username.trim().is_empty()
                 || !ids.insert(&client.id)
-                || !valid_token(&client.token)
-                || !tokens.insert(&client.token)
+                || (!client.token.is_empty() && (!valid_token(&client.token) || !tokens.insert(&client.token)))
                 || client
                     .connections
                     .iter()
@@ -85,21 +176,39 @@ impl Config {
                 return Err("MCP 客户端身份或连接授权无效");
             }
         }
+        if let Some(instance) = &config.instance {
+            if !instance.valid() || connections.contains(&instance.id) {
+                return Err("MCP 实例配置无效");
+            }
+        }
         Ok(config)
     }
 }
 
+impl SelfService {
+    fn apply_to(&self, client: &mut Client) {
+        client.self_service_read.extend(self.read.iter().cloned());
+        client.self_service_write.extend(self.write.iter().cloned());
+        if client.instance_data_url.is_none() {
+            client.instance_data_url.clone_from(&self.instance_data_url);
+        }
+    }
+}
+
 fn can_access_connection(client: &Client, connection: &mcp_mysql::Connection) -> bool {
-    connection.shared_config || client.connections.contains(&connection.id)
+    client.inherits_shared_connection(connection)
+        || client.connections.contains(&connection.id)
+        || client.granted_read.contains(&connection.id)
 }
 
 fn can_write_connection(client: &Client, connection: &mcp_mysql::Connection) -> bool {
-    connection.writable && (connection.shared_config || client.can_write)
+    let assigned_write = client.can_write && client.connections.contains(&connection.id);
+    connection.writable && (client.inherits_shared_connection(connection) || assigned_write || client.granted_write.contains(&connection.id))
 }
 
 fn can_change_schema(client: &Client, connection: &mcp_mysql::Connection) -> bool {
     connection.schema_writable
-        && (connection.shared_config || client.schema_connections.contains(&connection.id))
+        && (client.inherits_shared_connection(connection) || client.schema_connections.contains(&connection.id))
 }
 
 pub async fn client_headers(path: &str, id: &str) -> Result<Value, &'static str> {
@@ -109,6 +218,7 @@ pub async fn client_headers(path: &str, id: &str) -> Result<Value, &'static str>
         .iter()
         .find(|client| client.id == id)
         .ok_or("MCP 客户端未配置")?;
+    if client.token.is_empty() { return Err("自助账号凭据保存在使用者本机"); }
     Ok(json!({"Authorization": format!("Bearer {}", client.token)}))
 }
 
@@ -126,6 +236,7 @@ pub fn router(
 ) -> Router {
     Router::new()
         .route("/mcp", post(handle))
+        .route("/mcp/register", post(enrollment::bootstrap))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(McpState {
             config_path,
@@ -163,21 +274,48 @@ async fn handle(
     else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let config = match Config::read(&state.config_path).await {
+    let mut config = match Config::read(&state.config_path).await {
         Ok(config) => config,
         Err(message) => return (StatusCode::SERVICE_UNAVAILABLE, message).into_response(),
     };
-    let Some(client) = config
+    let configured = config
         .clients
         .iter()
-        .find(|client| tokens_match(&client.token, token))
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        .find(|client| tokens_match(&client.token, token));
+    let mut self_account = None;
+    let mut effective = if let Some(client) = configured {
+        client.clone()
+    } else {
+        let registered = match enrollment::lookup(&state.audit_pool, token).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+        if request.method == "tools/call" && request.params["name"] == "renew_self" {
+            return enrollment::renew(&state.audit_pool, token, request, registered).await;
+        }
+        let client = config.clients.iter()
+            .find(|c| c.self_account_id.as_deref() == Some(&registered.0))
+            .cloned()
+            .unwrap_or_else(|| Client::self_registered(&registered.0));
+        self_account = Some(registered);
+        client
     };
-    let user = match db::find_user_by_username(&state.audit_pool, &client.username).await {
-        Ok(Some(user)) => user,
-        Ok(None) => return (StatusCode::FORBIDDEN, "MCP 配置绑定的黑猫账号不存在").into_response(),
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let user = if effective.svn_user().is_some() {
+        match db::find_user_by_username(&state.audit_pool, &effective.username).await {
+            Ok(Some(user)) if !user.token.is_empty() => user,
+            Ok(_) => return (StatusCode::FORBIDDEN, "MCP 配置绑定的黑猫账号不存在").into_response(),
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else if let Some((account, display, _)) = &self_account {
+        db::UserRow {
+            id: account.clone(),
+            username: account.clone(),
+            display_name: display.clone(),
+            token: String::new(),
+        }
+    } else {
+        return StatusCode::FORBIDDEN.into_response();
     };
     if request.jsonrpc != "2.0" {
         return rpc_error(
@@ -186,10 +324,24 @@ async fn handle(
             "无效的 JSON-RPC 版本",
         );
     }
+    config.self_service.apply_to(&mut effective);
+    let discover = discovery::needed(&config, &effective, &request);
     let Some(id) = request.id else {
         // Notifications cannot invoke a database operation.
         return StatusCode::ACCEPTED.into_response();
     };
+    if discover {
+        if let Err(message) = discovery::expand(&mut config, &mut effective).await {
+            let result = json!({"isError":true,"content":[{"type":"text","text":message}]});
+            return Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response();
+        }
+    }
+    if matches!(request.method.as_str(), "tools/list" | "tools/call") {
+        if access_requests::load_grants(&state.audit_pool, &user.id, &config, &mut effective).await.is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
+    let client = &effective;
     let result = match request.method.as_str() {
         "initialize" => {
             let version = request.params["protocolVersion"]
@@ -203,7 +355,11 @@ async fn handle(
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools(&config, client)}),
+        "tools/list" => {
+            let mut visible=tools(&config, client);
+            if self_account.is_some() { visible.push(enrollment::renew_tool()); }
+            json!({"tools":visible})
+        }
         "tools/call" => {
             let Some(name) = request.params.get("name").and_then(Value::as_str) else {
                 return rpc_error(id, -32602, "缺少工具名称");
@@ -222,7 +378,18 @@ async fn handle(
                 Err("操作超时。若本次是写入，请用 requestId 核对审计和当前值。".into())
             });
             match result {
-                Ok(data) => json!({"content":[{"type":"text","text":data.to_string()}]}),
+                Ok(mut data) => {
+                    if name == "get_identity" {
+                        if let Some((id, _, expires_at)) = &self_account {
+                            data["selfAccountId"] = json!(id);
+                            if client.svn_user().is_none() {
+                                data["identityType"] = json!("selfRegistered");
+                                data["expiresAt"] = json!(expires_at);
+                            }
+                        }
+                    }
+                    json!({"content":[{"type":"text","text":data.to_string()}]})
+                }
                 Err(message) => json!({"isError":true,"content":[{"type":"text","text":message}]}),
             }
         }
@@ -247,9 +414,25 @@ fn tools(config: &Config, client: &Client) -> Vec<Value> {
         ),
         tool(
             "list_connections",
-            "列出本账号获准使用的服务端数据库连接。",
+            "列出已授权 connections 和实时发现的业务库 availableDatabases，包含各库可申请的读写范围。",
             &[],
             simple,
+            true,
+        ),
+        tool(
+            "request_database_access",
+            "为当前账号申请权限。read 和 write 即时登记并生效，databases 返回实际覆盖的已接入库。scope 填库名、all_cfg_actcfg 或 all_databases。schema 单独申请。",
+            &["scope", "permission", "reason"],
+            json!({"scope":{"type":"string","minLength":1,"maxLength":64},
+                "permission":{"enum":["read","write","schema"]},
+                "reason":{"type":"string","minLength":1,"maxLength":500}}),
+            false,
+        ),
+        tool(
+            "list_access_requests",
+            "查看当前调用者提交的数据库权限申请和审批状态。",
+            &[],
+            json!({}),
             true,
         ),
         tool(
@@ -282,8 +465,8 @@ fn tools(config: &Config, client: &Client) -> Vec<Value> {
             true,
         ),
     ];
-    if config.connections.iter().any(|connection| {
-        can_access_connection(client, connection) && can_write_connection(client, connection)
+    if config.instance.as_ref().is_some_and(|instance| client.self_service_write.contains(&instance.id)) || config.connections.iter().any(|connection| {
+        access_requests::eligible(client, connection, "write")
     }) {
         tools.push(tool(
             "update_cell", "经用户确认后修改一行中的一个非主键字段。需完整主键、读到的旧值和本次请求 UUID。",
@@ -356,16 +539,26 @@ async fn call_tool(
     match name {
         "get_identity" => {
             return Ok(json!({
-                "username":user.username,"displayName":user.display_name,"svnUsername":client.svn_username,
+                "username":user.username,"displayName":user.display_name,"svnUsername":client.svn_user(),
             }))
         }
         "list_connections" => {
-            return Ok(json!({"connections": config.connections.iter()
+            return Ok(json!({"availableDatabases":config.catalog,"connections": config.connections.iter()
             .filter(|connection| can_access_connection(client, connection))
             .map(|connection| json!({"connectionId":connection.id,"name":connection.name,
                 "database":connection.database,"canWrite":can_write_connection(client, connection),
                 "canChangeSchema":can_change_schema(client, connection)}))
             .collect::<Vec<_>>()}))
+        }
+        "request_database_access" => {
+            let request = serde_json::from_value(arguments).map_err(|_| "数据库权限申请参数无效")?;
+            return access_requests::submit(&state.audit_pool, config, user, client, request).await;
+        }
+        "list_access_requests" => {
+            if arguments != json!({}) {
+                return Err("查询本人的申请无需参数".into());
+            }
+            return access_requests::list(&state.audit_pool, user, client).await;
         }
         "list_operation_records" => {
             let limit = match arguments.get("limit") {
@@ -394,6 +587,13 @@ async fn call_tool(
             connection.id == connection_id && can_access_connection(client, connection)
         })
         .ok_or("该连接未授权")?;
+    let resolved;
+    let connection = if connection.discovered && matches!(name, "describe_table" | "read_table_page" | "update_cell") {
+        resolved = connection.resolve_table(arguments["table"].as_str().ok_or("缺少表名")?).await?;
+        &resolved
+    } else {
+        connection
+    };
     if name == "update_cell" {
         if !can_write_connection(client, connection) {
             return Err("该连接未授权写入".into());
@@ -402,7 +602,7 @@ async fn call_tool(
         let audit = mcp_mysql::AuditContext {
             pool: &state.audit_pool,
             user,
-            svn_username: &client.svn_username,
+            svn_username: client.svn_user(),
             max_revisions_per_table: state.max_revisions_per_table,
         };
         return mcp_mysql::update_cell(connection, edit, audit).await;
@@ -415,7 +615,7 @@ async fn call_tool(
         let audit = mcp_mysql::AuditContext {
             pool: &state.audit_pool,
             user,
-            svn_username: &client.svn_username,
+            svn_username: client.svn_user(),
             max_revisions_per_table: state.max_revisions_per_table,
         };
         return mcp_schema::change_schema(connection, request, audit, name == "apply_schema_change").await;
