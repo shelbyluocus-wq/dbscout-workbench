@@ -76,25 +76,25 @@ pub(super) async fn expand(config: &mut Config, client: &mut Client) -> Result<(
         }
         None => database_grants(&instance.url, false).await?.1,
     };
-    for (db, read, write) in databases {
-        add_database(config, client, db, read, write);
+    for (db, read, write, schema) in databases {
+        add_database(config, client, db, read, write, schema);
     }
     Ok(())
 }
 
 fn catalog_grants(
     names: Vec<String>,
-    grants: Vec<(String, bool, bool)>,
-) -> Vec<(String, bool, bool)> {
+    grants: Vec<(String, bool, bool, bool)>,
+) -> Vec<(String, bool, bool, bool)> {
     let by_name: HashMap<_, _> = grants
         .into_iter()
-        .map(|(database, read, write)| (database, (read, write)))
+        .map(|(database, read, write, schema)| (database, (read, write, schema)))
         .collect();
     names
         .into_iter()
         .map(|database| {
-            let (read, write) = by_name.get(&database).copied().unwrap_or_default();
-            (database, read, write)
+            let (read, write, schema) = by_name.get(&database).copied().unwrap_or_default();
+            (database, read, write, schema)
         })
         .collect()
 }
@@ -131,7 +131,7 @@ async fn catalog_names(url: &str) -> Result<(String, Vec<String>), String> {
 async fn database_grants(
     url: &str,
     check_server: bool,
-) -> Result<(Option<String>, Vec<(String, bool, bool)>), String> {
+) -> Result<(Option<String>, Vec<(String, bool, bool, bool)>), String> {
     let options = MySqlConnectOptions::from_str(url).map_err(|_| "业务连接地址无效")?;
     let (id,rows) = tokio::time::timeout(Duration::from_secs(6), async {
         let pool = MySqlPoolOptions::new().max_connections(1).connect_with(options).await?;
@@ -140,7 +140,9 @@ async fn database_grants(
         let rows=sqlx::query(
             r#"SELECT CAST(s.SCHEMA_NAME AS CHAR CHARACTER SET utf8mb4) AS db_name,
                       CAST(COUNT(CASE WHEN p.PRIVILEGE_TYPE='SELECT' THEN 1 END) AS SIGNED) AS select_count,
-                      CAST(COUNT(CASE WHEN p.PRIVILEGE_TYPE='UPDATE' THEN 1 END) AS SIGNED) AS update_count
+                      CAST(COUNT(CASE WHEN p.PRIVILEGE_TYPE='UPDATE' THEN 1 END) AS SIGNED) AS update_count,
+                      CAST(COUNT(CASE WHEN p.PRIVILEGE_TYPE='CREATE' THEN 1 END) AS SIGNED) AS create_count,
+                      CAST(COUNT(CASE WHEN p.PRIVILEGE_TYPE='ALTER' THEN 1 END) AS SIGNED) AS alter_count
                FROM information_schema.SCHEMATA s
                LEFT JOIN information_schema.SCHEMA_PRIVILEGES p
                  ON (BINARY s.SCHEMA_NAME=BINARY p.TABLE_SCHEMA
@@ -165,7 +167,15 @@ async fn database_grants(
             .try_get::<i64, _>("update_count")
             .map_err(|_| "UPDATE 权限无效")?
             > 0;
-        grants.push((database, read, write));
+        let schema = row
+            .try_get::<i64, _>("create_count")
+            .map_err(|_| "CREATE 权限无效")?
+            > 0
+            && row
+                .try_get::<i64, _>("alter_count")
+                .map_err(|_| "ALTER 权限无效")?
+                > 0;
+        grants.push((database, read, write, schema));
     }
     Ok((id, grants))
 }
@@ -176,6 +186,7 @@ fn add_database(
     database: String,
     read: bool,
     write: bool,
+    schema: bool,
 ) {
     let instance = config.instance.as_ref().expect("已配置实例");
     // 显式连接继续使用自身表白名单，即使实例账号的 SQL 权限更大。
@@ -186,9 +197,10 @@ fn add_database(
         .filter(|c| c.database.eq_ignore_ascii_case(&database))
         .collect();
     let dynamic = existing.is_empty();
-    let (can_read, can_write) = if dynamic {
+    let (can_read, can_write, can_schema) = if dynamic {
         let can_write = read && write && client.self_service_write.contains(&instance.id);
         let can_read = read && (client.self_service_read.contains(&instance.id) || can_write);
+        let can_schema = can_write && schema && client.svn_user().is_some();
         if can_read {
             let id = format!("instance/{}/{}", instance.id, database);
             client.self_service_read.insert(id.clone());
@@ -206,9 +218,10 @@ fn add_database(
                     .clone(),
                 database.clone(),
                 can_write,
+                can_schema,
             ));
         }
-        (can_read, can_write)
+        (can_read, can_write, can_schema)
     } else {
         (
             existing
@@ -217,10 +230,17 @@ fn add_database(
             existing
                 .iter()
                 .any(|c| access_requests::eligible(client, c, "write")),
+            existing
+                .iter()
+                .any(|c| access_requests::eligible(client, c, "schema")),
         )
     };
-    let mut entry =
-        json!({"database":database,"canRequestRead":can_read,"canRequestWrite":can_write});
+    let mut entry = json!({
+        "database":database,
+        "canRequestRead":can_read,
+        "canRequestWrite":can_write,
+        "canRequestSchema":can_schema
+    });
     if dynamic && !can_write {
         entry["writeBlockedBy"] = json!(if !client.self_service_write.contains(&instance.id) {
             "clientPolicy"
@@ -240,12 +260,12 @@ mod tests {
     #[test]
     fn separate_connection_projects_only_matching_database_grants() {
         let names = vec!["catalog_only".into(), "target".into()];
-        let grants = vec![("other".into(), true, true), ("target".into(), true, true)];
+        let grants = vec![("other".into(), true, true, true), ("target".into(), true, true, true)];
         assert_eq!(
             catalog_grants(names, grants),
             vec![
-                ("catalog_only".into(), false, false),
-                ("target".into(), true, true)
+                ("catalog_only".into(), false, false, false),
+                ("target".into(), true, true, true)
             ]
         );
     }
@@ -272,13 +292,13 @@ mod tests {
         }],"instance":{"id":"mysql243","name":"实例","url":"mysql://fixture@localhost"}})).unwrap();
         let mut client: Client = serde_json::from_value(json!({"id":"tester","token":"fixture","svnUsername":"u",
             "username":"u","connections":[],"selfServiceRead":["mysql243"],"selfServiceWrite":["mysql243"]})).unwrap();
-        for (name, r, w) in [
-            ("existing", true, true),
-            ("catalog_only", false, false),
-            ("readable", true, false),
-            ("editable", true, true),
+        for (name, r, w, s) in [
+            ("existing", true, true, true),
+            ("catalog_only", false, false, false),
+            ("readable", true, false, false),
+            ("editable", true, true, true),
         ] {
-            add_database(&mut config, &mut client, name.into(), r, w);
+            add_database(&mut config, &mut client, name.into(), r, w, s);
         }
         assert_eq!(config.connections.len(), 3);
         assert_eq!(config.catalog.len(), 4);
@@ -288,7 +308,10 @@ mod tests {
         assert_eq!(config.catalog[2]["canRequestWrite"], false);
         assert_eq!(config.catalog[2]["writeBlockedBy"], "mysqlUpdate");
         assert_eq!(config.catalog[3]["canRequestWrite"], true);
-        assert!(config.connections.iter().all(|c| !c.schema_writable));
+        assert_eq!(config.catalog[3]["canRequestSchema"], true);
+        assert!(!config.connections[0].schema_writable);
+        assert!(!config.connections[1].schema_writable);
+        assert!(config.connections[2].schema_writable);
         assert!(!super::super::can_access_connection(
             &client,
             &config.connections[2]

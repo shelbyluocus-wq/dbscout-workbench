@@ -85,7 +85,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_mcp_requests_pending \
     ON mcp_access_requests(user_id, client_id, scope, permission) WHERE status = 'pending';\
 CREATE TABLE IF NOT EXISTS mcp_self_service_grants (\
     user_id TEXT NOT NULL REFERENCES users(id), client_id TEXT NOT NULL,\
-    scope TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write')),\
+    scope TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write','schema')),\
     request_id TEXT NOT NULL UNIQUE, granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\
     PRIMARY KEY(user_id,client_id,scope,permission)\
 );\
@@ -248,6 +248,47 @@ pub async fn connect(db_path: &str) -> Result<SqlitePool, String> {
                 return Err(format!("迁移中心服务 {col} 列失败: {error}"));
             }
         }
+    }
+    let grants_ddl: Option<String> = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='mcp_self_service_grants'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| format!("检查 mcp_self_service_grants 结构失败: {e}"))?;
+    if grants_ddl.as_deref().is_some_and(|sql| !sql.contains("'schema'")) {
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|e| format!("开启 mcp_self_service_grants 迁移事务失败: {e}"))?;
+        sqlx::query(
+            "CREATE TABLE mcp_self_service_grants_new (
+                user_id TEXT NOT NULL REFERENCES users(id), client_id TEXT NOT NULL,
+                scope TEXT NOT NULL, permission TEXT NOT NULL CHECK(permission IN ('read','write','schema')),
+                request_id TEXT NOT NULL UNIQUE, granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(user_id,client_id,scope,permission)
+            )",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("创建 mcp_self_service_grants_new 失败: {e}"))?;
+        sqlx::query(
+            "INSERT INTO mcp_self_service_grants_new(user_id,client_id,scope,permission,request_id,granted_at)
+             SELECT user_id,client_id,scope,permission,request_id,granted_at FROM mcp_self_service_grants",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("迁移 mcp_self_service_grants 数据失败: {e}"))?;
+        sqlx::query("DROP TABLE mcp_self_service_grants")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("替换 mcp_self_service_grants 失败: {e}"))?;
+        sqlx::query("ALTER TABLE mcp_self_service_grants_new RENAME TO mcp_self_service_grants")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("重命名 mcp_self_service_grants 失败: {e}"))?;
+        tx.commit()
+            .await
+            .map_err(|e| format!("提交 mcp_self_service_grants 迁移失败: {e}"))?;
     }
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS ix_audit_server_db_ts ON audit_log(server_key, database, ts DESC)",

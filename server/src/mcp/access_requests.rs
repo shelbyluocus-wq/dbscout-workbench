@@ -59,30 +59,30 @@ pub(super) async fn submit(
     if request.permission == "schema" && client.svn_user().is_none() {
         return Err("表结构变更需要绑定业务账号".into());
     }
-    if request.permission != "schema" {
-        let targets: Vec<_> = config
-            .connections
-            .iter()
-            .filter(|c| matches_scope(scope, &c.database))
-            .filter(|c| eligible(client, c, &request.permission))
-            .map(|c| &c.database)
-            .collect();
-        if targets.is_empty() {
-            if request.permission == "write" {
-                let reason = config.catalog.iter().find(|entry| entry["database"] == scope)
-                    .and_then(|entry| entry["writeBlockedBy"].as_str());
-                match reason {
-                    Some("mysqlSelect") => return Err(format!("{scope} 业务连接缺少可识别的库级 SELECT 权限，写申请需要 SELECT 和 UPDATE")),
-                    Some("mysqlUpdate") => return Err(format!("{scope} 业务连接可读，缺少可识别的库级 UPDATE 权限")),
-                    Some("clientPolicy") => return Err(format!("当前客户端的自助写范围未包含 {scope} 所属实例")),
-                    _ => {}
-                }
-            }
-            return Err("此范围没有已接入且允许本账号申请该权限的连接".into());
-        }
+    let targets: Vec<_> = config
+        .connections
+        .iter()
+        .filter(|c| matches_scope(scope, &c.database))
+        .filter(|c| eligible(client, c, &request.permission))
+        .map(|c| &c.database)
+        .collect();
+    if !targets.is_empty() {
         let mut result = grant(pool, user, client, scope, &request.permission, reason).await?;
         result["databases"] = json!(targets);
         return Ok(result);
+    }
+    if request.permission != "schema" {
+        if request.permission == "write" {
+            let reason = config.catalog.iter().find(|entry| entry["database"] == scope)
+                .and_then(|entry| entry["writeBlockedBy"].as_str());
+            match reason {
+                Some("mysqlSelect") => return Err(format!("{scope} 业务连接缺少可识别的库级 SELECT 权限，写申请需要 SELECT 和 UPDATE")),
+                Some("mysqlUpdate") => return Err(format!("{scope} 业务连接可读，缺少可识别的库级 UPDATE 权限")),
+                Some("clientPolicy") => return Err(format!("当前客户端的自助写范围未包含 {scope} 所属实例")),
+                _ => {}
+            }
+        }
+        return Err("此范围没有已接入且允许本账号申请该权限的连接".into());
     }
     let db_error = |_| "保存 MCP 权限申请失败";
     let mut tx = pool.begin().await.map_err(db_error)?;
@@ -141,6 +141,11 @@ fn matches_scope(scope: &str, database: &str) -> bool {
 pub(super) fn eligible(client: &Client, conn: &Connection, permission: &str) -> bool {
     let shared = client.inherits_shared_connection(conn);
     let assigned = shared || client.connections.contains(&conn.id);
+    if permission == "schema" {
+        return client.svn_user().is_some()
+            && conn.schema_writable
+            && (shared || client.schema_connections.contains(&conn.id) || client.self_service_write.contains(&conn.id));
+    }
     if permission == "write" {
         let assigned_write = assigned && (shared || client.can_write);
         return conn.writable && (assigned_write || client.self_service_write.contains(&conn.id));
@@ -159,6 +164,7 @@ pub(super) async fn load_grants(
 ) -> Result<(), sqlx::Error> {
     client.granted_read.clear();
     client.granted_write.clear();
+    client.granted_schema.clear();
     if client.self_service_read.is_empty() && client.self_service_write.is_empty() {
         return Ok(());
     }
@@ -175,8 +181,11 @@ pub(super) async fn load_grants(
                 continue;
             }
             client.granted_read.insert(conn.id.clone());
-            if permission == "write" {
+            if permission == "write" || (permission == "schema" && conn.writable) {
                 client.granted_write.insert(conn.id.clone());
+            }
+            if permission == "schema" {
+                client.granted_schema.insert(conn.id.clone());
             }
         }
     }

@@ -34,8 +34,21 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn discovered(id: String, name: String, url: String, database: String, writable: bool) -> Self {
-        Self { id, name, url, database, tables: vec![], writable, schema_writable: false, shared_config: false, discovered: true }
+    pub(crate) fn discovered(id: String, name: String, url: String, database: String, writable: bool, schema_writable: bool) -> Self {
+        Self { id, name, url, database, tables: vec![], writable, schema_writable, shared_config: false, discovered: true }
+    }
+
+    pub(crate) fn resolve_new_table(&self, table: &str) -> Result<Self, String> {
+        let mut bytes = table.bytes();
+        if table.len() > 64
+            || !bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err("表名格式无效".into());
+        }
+        let mut resolved = self.clone();
+        resolved.tables.push(table.to_string());
+        Ok(resolved)
     }
 
     pub(crate) async fn resolve_table(&self, table: &str) -> Result<Self, String> {

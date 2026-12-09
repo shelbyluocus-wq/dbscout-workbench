@@ -48,6 +48,8 @@ struct Client {
     granted_read: HashSet<String>,
     #[serde(skip)]
     granted_write: HashSet<String>,
+    #[serde(skip)]
+    granted_schema: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +92,7 @@ impl Client {
             instance_data_url: None,
             granted_read: HashSet::new(),
             granted_write: HashSet::new(),
+            granted_schema: HashSet::new(),
         }
     }
 
@@ -208,7 +211,9 @@ fn can_write_connection(client: &Client, connection: &mcp_mysql::Connection) -> 
 
 fn can_change_schema(client: &Client, connection: &mcp_mysql::Connection) -> bool {
     connection.schema_writable
-        && (client.inherits_shared_connection(connection) || client.schema_connections.contains(&connection.id))
+        && (client.inherits_shared_connection(connection)
+            || client.schema_connections.contains(&connection.id)
+            || client.granted_schema.contains(&connection.id))
 }
 
 pub async fn client_headers(path: &str, id: &str) -> Result<Value, &'static str> {
@@ -476,7 +481,12 @@ fn tools(config: &Config, client: &Client) -> Vec<Value> {
                 "requestId":{"type":"string","format":"uuid"}}), false,
         ));
     }
-    if config.connections.iter().any(|connection| can_change_schema(client, connection)) {
+    if (client.svn_user().is_some()
+        && config.instance.as_ref().is_some_and(|instance| client.self_service_write.contains(&instance.id)))
+        || config.connections.iter().any(|connection| {
+            can_change_schema(client, connection) || access_requests::eligible(client, connection, "schema")
+        })
+    {
         let column = json!({
             "type":"object","additionalProperties":false,"required":["name","type","comment"],
             "properties":{"name":string,"type":{"enum":["tinyint","smallint","int","tinyintUnsigned",
@@ -588,8 +598,20 @@ async fn call_tool(
         })
         .ok_or("该连接未授权")?;
     let resolved;
-    let connection = if connection.discovered && matches!(name, "describe_table" | "read_table_page" | "update_cell") {
-        resolved = connection.resolve_table(arguments["table"].as_str().ok_or("缺少表名")?).await?;
+    let connection = if connection.discovered
+        && matches!(
+            name,
+            "describe_table" | "read_table_page" | "update_cell" | "preview_schema_change" | "apply_schema_change"
+        )
+    {
+        let table = arguments["table"].as_str().ok_or("缺少表名")?;
+        let creates = matches!(name, "preview_schema_change" | "apply_schema_change")
+            && arguments["change"]["kind"].as_str() == Some("createTable");
+        resolved = if creates {
+            connection.resolve_new_table(table)?
+        } else {
+            connection.resolve_table(table).await?
+        };
         &resolved
     } else {
         connection
