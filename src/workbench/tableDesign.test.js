@@ -354,3 +354,37 @@ test("validateTableDesignDraft and buildTableDesignPayload support secondary ind
     { originalName: "idx_email", name: "idx_email", indexType: "UNIQUE", columns: ["email"], comment: "邮箱唯一" },
   ]);
 });
+
+test("validateTableDesignDraft allows preserved existing unsupported columns when editing or dropping others", () => {
+  const draft = normalizeTableDesign({
+    tableName: "places",
+    columns: [
+      { columnName: "id", columnType: "int", dataType: "int", isNullable: false, isPrimaryKey: true, isSupported: true, isGenerated: false },
+      { columnName: "pos", columnType: "geometry", dataType: "geometry", isNullable: true, isPrimaryKey: false, isSupported: false, isGenerated: false },
+      { columnName: "extra_note", columnType: "varchar(64)", dataType: "varchar", length: 64, isNullable: true, isPrimaryKey: false, isSupported: true, isGenerated: false },
+    ],
+  });
+
+  // Dropping extra_note while keeping pos untouched passes frontend validation
+  draft.columns.splice(2, 1);
+  assert.equal(validateTableDesignDraft(draft).valid, true);
+
+  // Modifying pos to another unsupported type fails validation
+  const modifiedUnsupported = {
+    ...draft,
+    columns: draft.columns.map((col, idx) => (idx === 1 ? { ...col, type: "point" } : col)),
+  };
+  assert.equal(validateTableDesignDraft(modifiedUnsupported).valid, false);
+  assert.match(validateTableDesignDraft(modifiedUnsupported).columns[1].type, /暂不支持该字段类型/);
+
+  // Adding a new unsupported column fails validation
+  const newUnsupported = {
+    ...draft,
+    columns: [
+      ...draft.columns,
+      { originalName: "", name: "shape", type: "geometry", length: "", scale: "", unsigned: false, nullable: true, primaryKey: false, defaultMode: "none", defaultValue: "", comment: "" },
+    ],
+  };
+  assert.equal(validateTableDesignDraft(newUnsupported).valid, false);
+  assert.match(validateTableDesignDraft(newUnsupported).columns[2].type, /暂不支持该字段类型/);
+});

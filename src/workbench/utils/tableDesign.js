@@ -255,6 +255,14 @@ function normalizeColumn(column = {}, index = 0) {
     firstDefined(column.unsigned, parsedType.unsigned),
     false,
   );
+  const isSupported = normalizeBoolean(
+    firstDefined(column.is_supported, column.isSupported, true),
+    true,
+  );
+  const isGenerated = normalizeBoolean(
+    firstDefined(column.is_generated, column.isGenerated, false),
+    false,
+  );
 
   return {
     id: text(firstDefined(column.id, column.column_id, column.columnId, name || `column-${index + 1}`)),
@@ -272,6 +280,8 @@ function normalizeColumn(column = {}, index = 0) {
     defaultMode,
     defaultValue: defaultValue == null || defaultMode === "none" || defaultMode === "null" ? "" : String(defaultValue),
     comment: columnComment(column),
+    isSupported,
+    isGenerated,
   };
 }
 
@@ -435,9 +445,14 @@ export function validateTableDesignDraft(draft = {}) {
     const type = text(column.type).toLowerCase();
     const defaultMode = text(column.defaultMode || "none") || "none";
 
+    const isPreservedUnsupported = Boolean(text(column.originalName))
+      && column.isSupported === false
+      && Boolean(text(column.originalType))
+      && type === parseColumnType(column.originalType).type.toLowerCase();
+
     if (!type) {
       setColumnError(result, index, "type", "请选择字段类型");
-    } else if (!SUPPORTED_TYPES.has(type)) {
+    } else if (!SUPPORTED_TYPES.has(type) && !isPreservedUnsupported) {
       setColumnError(result, index, "type", "暂不支持该字段类型");
     }
 

@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{MySql, MySqlPool, Row, SqlitePool, Transaction};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize)]
@@ -1018,12 +1018,36 @@ async fn verify_history_restore_op_in_tx(
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CanonicalHistoryRestoreOp<'a> {
+    kind: &'a str,
+    row_identity: BTreeMap<&'a str, Option<&'a str>>,
+    expected_current: BTreeMap<&'a str, Option<&'a str>>,
+    target_values: BTreeMap<&'a str, Option<&'a str>>,
+}
+
+fn canonicalize_row_map(map: &RowIdentity) -> BTreeMap<&str, Option<&str>> {
+    map.iter()
+        .map(|(k, v)| (k.as_str(), v.as_deref()))
+        .collect()
+}
+
 fn summarize_history_restore(
     operations: &[HistoryRestoreOp],
     current_fingerprint: &str,
 ) -> Result<HistoryStateRestorePreview, String> {
+    let canonical_ops: Vec<CanonicalHistoryRestoreOp<'_>> = operations
+        .iter()
+        .map(|op| CanonicalHistoryRestoreOp {
+            kind: op.kind.as_str(),
+            row_identity: canonicalize_row_map(&op.row_identity),
+            expected_current: canonicalize_row_map(&op.expected_current),
+            target_values: canonicalize_row_map(&op.target_values),
+        })
+        .collect();
     let token = digest(
-        &serde_json::to_vec(&(current_fingerprint, operations)).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&(current_fingerprint, canonical_ops)).map_err(|e| e.to_string())?,
     );
     let inserted = operations.iter().filter(|op| op.kind == "insert").count();
     let updated = operations.iter().filter(|op| op.kind == "update").count();
@@ -1587,5 +1611,115 @@ mod tests {
         );
         assert!(fingerprint_fn.contains("mysql_text::optional_string(&row, i)"));
         assert!(fingerprint_fn.contains("mysql_text::string(&ddl_row, \"Create Table\")"));
+    }
+
+    #[test]
+    fn summarize_history_restore_token_is_deterministic_across_deserializations() {
+        let json_a = r#"[
+            {
+                "kind": "insert",
+                "rowIdentity": { "SeasonType": "2" },
+                "expectedCurrent": {},
+                "targetValues": {
+                    "SeasonType": "2",
+                    "SeasonName": "领土积分",
+                    "StageDays": "[7, 11, 3]",
+                    "StartTime": "2026-12-01",
+                    "EndTime": null
+                }
+            },
+            {
+                "kind": "update",
+                "rowIdentity": { "ServerId": "10", "SeasonType": "1" },
+                "expectedCurrent": {
+                    "SeasonName": "新名称",
+                    "StageDays": "[6, 7, 2]",
+                    "Remark": "new"
+                },
+                "targetValues": {
+                    "SeasonName": "核心争夺",
+                    "StageDays": "[5, 7, 2]",
+                    "Remark": null
+                }
+            },
+            {
+                "kind": "delete",
+                "rowIdentity": { "SeasonType": "104" },
+                "expectedCurrent": {
+                    "SeasonType": "104",
+                    "SeasonName": "临时",
+                    "StageDays": "[]",
+                    "Remark": "temp"
+                },
+                "targetValues": {}
+            }
+        ]"#;
+
+        let json_b = r#"[
+            {
+                "kind": "insert",
+                "rowIdentity": { "SeasonType": "2" },
+                "expectedCurrent": {},
+                "targetValues": {
+                    "EndTime": null,
+                    "StartTime": "2026-12-01",
+                    "StageDays": "[7, 11, 3]",
+                    "SeasonName": "领土积分",
+                    "SeasonType": "2"
+                }
+            },
+            {
+                "kind": "update",
+                "rowIdentity": { "SeasonType": "1", "ServerId": "10" },
+                "expectedCurrent": {
+                    "Remark": "new",
+                    "StageDays": "[6, 7, 2]",
+                    "SeasonName": "新名称"
+                },
+                "targetValues": {
+                    "Remark": null,
+                    "StageDays": "[5, 7, 2]",
+                    "SeasonName": "核心争夺"
+                }
+            },
+            {
+                "kind": "delete",
+                "rowIdentity": { "SeasonType": "104" },
+                "expectedCurrent": {
+                    "Remark": "temp",
+                    "StageDays": "[]",
+                    "SeasonName": "临时",
+                    "SeasonType": "104"
+                },
+                "targetValues": {}
+            }
+        ]"#;
+
+        let first_ops: Vec<HistoryRestoreOp> = serde_json::from_str(json_a).unwrap();
+        let baseline = summarize_history_restore(&first_ops, "fp-1").unwrap();
+        assert_eq!(baseline.inserted, 1);
+        assert_eq!(baseline.updated, 1);
+        assert_eq!(baseline.deleted, 1);
+        assert_eq!(baseline.total, 3);
+
+        for _ in 0..20 {
+            let ops: Vec<HistoryRestoreOp> = serde_json::from_str(json_a).unwrap();
+            let preview = summarize_history_restore(&ops, "fp-1").unwrap();
+            assert_eq!(preview.token, baseline.token);
+        }
+
+        let reversed_ops: Vec<HistoryRestoreOp> = serde_json::from_str(json_b).unwrap();
+        let reversed_preview = summarize_history_restore(&reversed_ops, "fp-1").unwrap();
+        assert_eq!(reversed_preview.token, baseline.token);
+
+        let changed_fp = summarize_history_restore(&first_ops, "fp-2").unwrap();
+        assert_ne!(changed_fp.token, baseline.token);
+
+        let mut modified_ops = first_ops.clone();
+        modified_ops[0]
+            .target_values
+            .insert("SeasonName".into(), Some("领土争夺".into()));
+        let changed_val = summarize_history_restore(&modified_ops, "fp-1").unwrap();
+        assert_ne!(changed_val.token, baseline.token);
     }
 }

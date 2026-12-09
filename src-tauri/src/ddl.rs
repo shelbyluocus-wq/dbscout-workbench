@@ -33,13 +33,14 @@ fn validate_identifier(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_expression(value: &str) -> Result<(), String> {
-    let normalized = value.trim().to_ascii_uppercase();
-    if normalized.is_empty() {
+fn format_expression_default(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
         return Err("default expression must not be empty".into());
     }
-    if !matches!(
-        normalized.as_str(),
+    let upper = trimmed.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
         "CURRENT_TIMESTAMP"
             | "CURRENT_TIMESTAMP()"
             | "CURRENT_DATE"
@@ -47,9 +48,29 @@ fn validate_expression(value: &str) -> Result<(), String> {
             | "CURRENT_TIME"
             | "CURRENT_TIME()"
     ) {
-        return Err("default expression is not allowed".into());
+        return Ok(trimmed.to_string());
     }
-    Ok(())
+    let unwrapped = trimmed
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    let unwrapped_upper = unwrapped.to_ascii_uppercase();
+    if matches!(
+        unwrapped_upper.as_str(),
+        "CURRENT_TIMESTAMP"
+            | "CURRENT_TIMESTAMP()"
+            | "CURRENT_DATE"
+            | "CURRENT_DATE()"
+            | "CURRENT_TIME"
+            | "CURRENT_TIME()"
+            | "JSON_ARRAY()"
+            | "JSON_OBJECT()"
+            | "UUID()"
+    ) {
+        return Ok(format!("({unwrapped})"));
+    }
+    Err("default expression is not allowed".into())
 }
 
 fn sql_string(value: &str) -> String {
@@ -208,8 +229,8 @@ fn default_sql(draft: &ColumnDesignDraft) -> Result<String, String> {
         )),
         "expression" => {
             let value = draft.default_value.as_deref().unwrap_or_default().trim();
-            validate_expression(value)?;
-            Ok(format!(" DEFAULT {value}"))
+            let formatted = format_expression_default(value)?;
+            Ok(format!(" DEFAULT {formatted}"))
         }
         other => Err(format!("unsupported default mode: {other}")),
     }
@@ -591,6 +612,9 @@ fn build_human_descriptions(
         else {
             continue;
         };
+        if current_column.is_generated || !current_column.is_supported {
+            continue;
+        }
         let col_name = &draft_column.name;
         let mut col_changes = Vec::new();
 
@@ -864,16 +888,6 @@ pub(crate) fn validate_draft_shape(current: &TableDesignMeta, draft: &TableDesig
             return Err(format!("unknown original column: {}", column.original_name));
         }
     }
-    for current_column in &current.columns {
-        if seen_originals.contains(&current_column.column_name.to_ascii_lowercase())
-            && (current_column.is_generated || !current_column.is_supported)
-        {
-            return Err(format!(
-                "unsupported column cannot be edited: {}",
-                current_column.column_name
-            ));
-        }
-    }
 
     if let Some(engine) = draft.engine.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         validate_engine(engine)?;
@@ -904,16 +918,42 @@ pub(crate) fn validate_draft_shape(current: &TableDesignMeta, draft: &TableDesig
         }
     }
 
+    let (existing_order_changed, current_predecessors, draft_predecessors) =
+        existing_order_diff(current, draft);
+
     let mut auto_increment_count = 0usize;
     for column in &draft.columns {
-        let effective = if column.original_name.trim().is_empty() {
-            // New column: no current metadata to inherit from.
-            effective_draft(&empty_column_meta(), column)
+        let current_column = if column.original_name.trim().is_empty() {
+            None
         } else {
-            let current_column = current_lookup
-                .get(&column.original_name.to_ascii_lowercase())
-                .ok_or_else(|| format!("unknown original column: {}", column.name))?;
-            effective_draft(current_column, column)
+            Some(
+                current_lookup
+                    .get(&column.original_name.to_ascii_lowercase())
+                    .copied()
+                    .ok_or_else(|| format!("unknown original column: {}", column.name))?,
+            )
+        };
+        let needs_position = current_column.is_some_and(|_| {
+            let original_key = column.original_name.to_ascii_lowercase();
+            existing_order_changed
+                && current_predecessors.get(&original_key) != draft_predecessors.get(&original_key)
+        });
+        if let Some(cur) = current_column {
+            if cur.is_generated || !cur.is_supported {
+                if unsupported_column_changed(cur, column) || needs_position {
+                    return Err(format!(
+                        "unsupported column cannot be edited: {}",
+                        cur.column_name
+                    ));
+                }
+                continue;
+            }
+        }
+
+        let effective = match current_column {
+            // New column: no current metadata to inherit from.
+            None => effective_draft(&empty_column_meta(), column),
+            Some(cur) => effective_draft(cur, column),
         };
         column_type_sql(&effective)?;
         if effective.primary_key && effective.nullable {
@@ -922,13 +962,6 @@ pub(crate) fn validate_draft_shape(current: &TableDesignMeta, draft: &TableDesig
                 effective.name
             ));
         }
-        let current_column = if column.original_name.trim().is_empty() {
-            None
-        } else {
-            current_lookup
-                .get(&column.original_name.to_ascii_lowercase())
-                .copied()
-        };
         let effective_type = normalize_data_type(&effective.data_type);
         if matches!(effective_type.as_str(), "enum" | "set")
             && current_column
@@ -977,7 +1010,13 @@ pub(crate) fn validate_draft_shape(current: &TableDesignMeta, draft: &TableDesig
                 ));
             }
         }
-        default_sql(&effective)?;
+        let should_validate_default = match current_column {
+            None => true,
+            Some(cur) => column_changed(cur, column)? || needs_position,
+        };
+        if should_validate_default {
+            default_sql(&effective)?;
+        }
     }
     Ok(())
 }
@@ -1058,6 +1097,9 @@ pub fn table_design_type_changes(
         let current_column = current_lookup
             .get(&draft_column.original_name.to_ascii_lowercase())
             .ok_or_else(|| format!("unknown original column: {}", draft_column.original_name))?;
+        if current_column.is_generated || !current_column.is_supported {
+            continue;
+        }
         let current_draft = current_as_draft(current_column);
         let effective = effective_draft(current_column, draft_column);
         if column_type_sql(&current_draft)? == column_type_sql(&effective)? {
@@ -1092,6 +1134,54 @@ pub fn table_design_type_changes(
     Ok(changes)
 }
 
+fn normalized_default_mode(mode: &str) -> String {
+    let lower = mode.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        "none".into()
+    } else {
+        lower
+    }
+}
+
+fn normalized_default_value<'a>(mode: &str, value: Option<&'a str>) -> Option<&'a str> {
+    match normalized_default_mode(mode).as_str() {
+        "none" | "null" => None,
+        _ => value,
+    }
+}
+
+fn unsupported_column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> bool {
+    let current_draft = current_as_draft(current);
+    let effective = effective_draft(current, draft);
+    let type_changed = if supports_table_design(&current_draft.data_type)
+        && supports_table_design(&effective.data_type)
+    {
+        column_type_sql(&current_draft).ok() != column_type_sql(&effective).ok()
+    } else {
+        (!effective
+            .data_type
+            .trim()
+            .eq_ignore_ascii_case(current_draft.data_type.trim())
+            && !effective
+                .data_type
+                .trim()
+                .eq_ignore_ascii_case(current.column_type.trim()))
+            || effective.length != current_draft.length
+            || effective.scale != current_draft.scale
+            || effective.unsigned.unwrap_or(false) != current_draft.unsigned.unwrap_or(false)
+    };
+    effective.name != current.column_name
+        || type_changed
+        || current.is_nullable != effective.nullable
+        || current.is_primary_key != effective.primary_key
+        || has_auto_increment_extra(&current.extra) != effective_auto_increment(current, &effective)
+        || normalized_default_mode(&current.default_mode)
+            != normalized_default_mode(&effective.default_mode)
+        || normalized_default_value(&current.default_mode, current.default_value.as_deref())
+            != normalized_default_value(&effective.default_mode, effective.default_value.as_deref())
+        || current.column_comment != effective.comment
+}
+
 fn column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> Result<bool, String> {
     let current_draft = current_as_draft(current);
     let effective = effective_draft(current, draft);
@@ -1100,8 +1190,10 @@ fn column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> Resu
         || current.is_nullable != effective.nullable
         || current.is_primary_key != effective.primary_key
         || has_auto_increment_extra(&current.extra) != effective_auto_increment(current, &effective)
-        || current.default_mode.to_ascii_lowercase() != effective.default_mode.to_ascii_lowercase()
-        || current.default_value != effective.default_value
+        || normalized_default_mode(&current.default_mode)
+            != normalized_default_mode(&effective.default_mode)
+        || normalized_default_value(&current.default_mode, current.default_value.as_deref())
+            != normalized_default_value(&effective.default_mode, effective.default_value.as_deref())
         || current.column_comment != effective.comment)
 }
 
@@ -1258,6 +1350,33 @@ fn position_clause(previous_final_name: Option<&str>) -> String {
     }
 }
 
+fn existing_order_diff(
+    current: &TableDesignMeta,
+    draft: &TableDesignDraft,
+) -> (
+    bool,
+    HashMap<String, Option<String>>,
+    HashMap<String, Option<String>>,
+) {
+    let retained_originals = draft
+        .columns
+        .iter()
+        .filter_map(|column| {
+            let original = column.original_name.trim();
+            (!original.is_empty()).then(|| original.to_ascii_lowercase())
+        })
+        .collect::<HashSet<_>>();
+    let current_order = current_existing_order(current)
+        .into_iter()
+        .filter(|name| retained_originals.contains(name))
+        .collect::<Vec<_>>();
+    let draft_order = draft_existing_order(draft);
+    let current_predecessors = predecessor_by_identity(&current_order);
+    let draft_predecessors = predecessor_by_identity(&draft_order);
+    let existing_order_changed = current_order != draft_order;
+    (existing_order_changed, current_predecessors, draft_predecessors)
+}
+
 pub fn build_table_design_statements(
     current: &TableDesignMeta,
     draft: &TableDesignDraft,
@@ -1291,14 +1410,8 @@ pub fn build_table_design_statements(
             (!original.is_empty()).then(|| original.to_ascii_lowercase())
         })
         .collect::<HashSet<_>>();
-    let current_order = current_existing_order(current)
-        .into_iter()
-        .filter(|name| retained_originals.contains(name))
-        .collect::<Vec<_>>();
-    let draft_order = draft_existing_order(draft);
-    let current_predecessors = predecessor_by_identity(&current_order);
-    let draft_predecessors = predecessor_by_identity(&draft_order);
-    let existing_order_changed = current_order != draft_order;
+    let (existing_order_changed, current_predecessors, draft_predecessors) =
+        existing_order_diff(current, draft);
 
     let old_pk_identity = primary_key_original_names_from_meta(current);
     let new_pk_identity = primary_key_original_names_from_draft(draft);
@@ -1314,6 +1427,10 @@ pub fn build_table_design_statements(
             }
             let original_key = draft_column.original_name.to_ascii_lowercase();
             if let Some(current_column) = current_lookup.get(&original_key) {
+                if current_column.is_generated || !current_column.is_supported {
+                    temp_prev = Some(current_column.column_name.clone());
+                    continue;
+                }
                 let effective = effective_draft(current_column, draft_column);
                 if has_auto_increment_extra(&current_column.extra)
                     && !effective_auto_increment(current_column, &effective)
@@ -1379,12 +1496,15 @@ pub fn build_table_design_statements(
         let current_column = current_lookup
             .get(&original_key)
             .ok_or_else(|| format!("unknown original column: {}", draft_column.original_name))?;
+        if current_column.is_generated || !current_column.is_supported {
+            previous_final_name = Some(current_column.column_name.clone());
+            continue;
+        }
         let effective = effective_draft(current_column, draft_column);
         if pre_drop_pk_columns.contains(&original_key) {
             previous_final_name = Some(effective.name);
             continue;
         }
-        let definition = column_definition_sql(&effective, current_column)?;
         let needs_position = existing_order_changed
             && current_predecessors.get(&original_key) != draft_predecessors.get(&original_key);
         let position_sql = if needs_position {
@@ -1393,6 +1513,7 @@ pub fn build_table_design_statements(
             String::new()
         };
         if column_changed(current_column, draft_column)? || needs_position {
+            let definition = column_definition_sql(&effective, current_column)?;
             if effective.name != current_column.column_name {
                 clauses.push(format!(
                     "CHANGE COLUMN `{}` `{}` {}{}",
@@ -2543,5 +2664,131 @@ mod tests {
         assert!(sql.contains("ADD INDEX `idx_user_nick` (`username`, `nickname`) COMMENT 'composite'"), "sql: {sql}");
         assert!(sql.contains("ENGINE = MyISAM"), "sql: {sql}");
         assert!(sql.contains("DEFAULT CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci"), "sql: {sql}");
+    }
+
+    #[test]
+    fn json_expression_defaults_emit_parenthesized_ddl_and_do_not_block_column_drop() {
+        let mut current = meta();
+        let mut grid_col = col("AcceptGridID", "json", false, false, "接取格子");
+        grid_col.default_mode = "expression".into();
+        grid_col.default_value = Some("json_array()".into());
+        grid_col.extra = "DEFAULT_GENERATED".into();
+        current.columns.push(grid_col);
+
+        let mut drop_draft = draft_from(&current);
+        drop_draft.columns.remove(2); // drop nickname
+        let dropped = preview(&current, &drop_draft);
+        assert_eq!(dropped.statements.len(), 1);
+        assert!(dropped.statements[0].contains("DROP COLUMN `nickname`"));
+        assert!(!dropped.statements[0].contains("AcceptGridID"));
+
+        let mut edit_json = draft_from(&current);
+        edit_json.columns[3].comment = "新备注".into();
+        let edited_array = preview(&current, &edit_json);
+        assert!(
+            edited_array.statements[0].contains("`AcceptGridID` json NOT NULL DEFAULT (json_array()) COMMENT '新备注'"),
+            "statements were {:?}",
+            edited_array.statements
+        );
+
+        edit_json.columns[3].default_value = Some("(json_array())".into());
+        assert!(preview(&current, &edit_json).statements[0].contains("DEFAULT (json_array())"));
+
+        edit_json.columns[3].default_value = Some("json_object()".into());
+        assert!(preview(&current, &edit_json).statements[0].contains("DEFAULT (json_object())"));
+
+        edit_json.columns[3].default_value = Some("uuid()".into());
+        assert!(preview(&current, &edit_json).statements[0].contains("DEFAULT (uuid())"));
+    }
+
+    #[test]
+    fn untouched_generated_and_unsupported_columns_do_not_block_other_changes() {
+        let mut current = meta();
+        let mut gen_col = col("computed", "int", false, false, "计算列");
+        gen_col.extra = "VIRTUAL GENERATED".into();
+        gen_col.generation_expression = Some("id + 1".into());
+        gen_col.is_generated = true;
+        gen_col.is_supported = false;
+        current.columns.push(gen_col);
+
+        let mut geo_col = col("pos", "geometry", true, false, "位置");
+        geo_col.is_supported = false;
+        current.columns.push(geo_col);
+
+        // Drop another column while keeping untouched generated & unsupported columns
+        let mut drop_other = draft_from(&current);
+        drop_other.columns.remove(2); // drop nickname
+        let res = preview(&current, &drop_other);
+        assert!(res.statements[0].contains("DROP COLUMN `nickname`"));
+        assert!(!res.statements[0].contains("computed"));
+        assert!(!res.statements[0].contains("pos"));
+
+        // Drop the generated and unsupported columns themselves
+        let mut drop_special = draft_from(&current);
+        drop_special.columns.retain(|c| c.original_name != "computed" && c.original_name != "pos");
+        let res_special = preview(&current, &drop_special);
+        assert!(res_special.statements[0].contains("DROP COLUMN `computed`"));
+        assert!(res_special.statements[0].contains("DROP COLUMN `pos`"));
+
+        // Edit and add other columns while keeping generated & unsupported columns
+        let mut edit_and_add = draft_from(&current);
+        edit_and_add.columns[1].comment = "新用户名".into();
+        edit_and_add.columns.push(ColumnDesignDraft {
+            original_name: String::new(),
+            name: "score".into(),
+            data_type: "int".into(),
+            unsigned: None,
+            auto_increment: None,
+            length: None,
+            scale: None,
+            nullable: false,
+            primary_key: false,
+            primary_key_ordinal: None,
+            default_mode: "none".into(),
+            default_value: None,
+            comment: String::new(),
+        });
+        let res_add = preview(&current, &edit_and_add);
+        assert!(res_add.statements[0].contains("MODIFY COLUMN `username`"));
+        assert!(res_add.statements[0].contains("ADD COLUMN `score`"));
+
+        // Editing or reordering generated/unsupported columns still fails
+        let mut edit_gen = draft_from(&current);
+        edit_gen.columns[3].comment = "改计算列".into();
+        assert!(preview_table_design_change(&current, &edit_gen)
+            .unwrap_err()
+            .contains("unsupported column cannot be edited: computed"));
+
+        let mut edit_geo = draft_from(&current);
+        edit_geo.columns[4].nullable = false;
+        assert!(preview_table_design_change(&current, &edit_geo)
+            .unwrap_err()
+            .contains("unsupported column cannot be edited: pos"));
+
+        let mut reorder_geo = draft_from(&current);
+        reorder_geo.columns.swap(2, 4);
+        assert!(preview_table_design_change(&current, &reorder_geo)
+            .unwrap_err()
+            .contains("unsupported column cannot be edited: pos"));
+    }
+
+    #[test]
+    fn untouched_custom_expression_default_does_not_block_other_column_changes() {
+        let mut current = meta();
+        let mut expr_col = col("slug", "varchar(64)", false, false, "别名");
+        expr_col.length = Some(64);
+        expr_col.default_mode = "expression".into();
+        expr_col.default_value = Some("concat('a','b')".into());
+        current.columns.push(expr_col);
+
+        let mut drop_other = draft_from(&current);
+        drop_other.columns.remove(2); // drop nickname
+        let res = preview(&current, &drop_other);
+        assert!(res.statements[0].contains("DROP COLUMN `nickname`"));
+
+        let mut edit_expr = draft_from(&current);
+        edit_expr.columns[3].comment = "修改".into();
+        let err = preview_table_design_change(&current, &edit_expr).unwrap_err();
+        assert!(err.contains("default expression is not allowed"), "err: {err}");
     }
 }

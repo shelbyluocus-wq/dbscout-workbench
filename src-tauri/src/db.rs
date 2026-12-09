@@ -1047,6 +1047,7 @@ fn column_meta_from_schema_row(row: &MySqlRow) -> Result<ColumnMeta, String> {
         &default_value,
         is_nullable,
         is_primary_key,
+        &extra,
     ));
     let normalized_data_type = data_type.clone().unwrap_or_default().to_ascii_lowercase();
     Ok(ColumnMeta {
@@ -1081,12 +1082,32 @@ fn column_meta_from_schema_row(row: &MySqlRow) -> Result<ColumnMeta, String> {
     })
 }
 
-fn infer_default_mode(default_value: &Option<String>, nullable: bool, primary_key: bool) -> String {
+fn has_default_generated_extra(extra: &str) -> bool {
+    extra
+        .replace(',', " ")
+        .split_whitespace()
+        .any(|part| part.eq_ignore_ascii_case("default_generated"))
+}
+
+fn is_generated_column_extra(extra: &str) -> bool {
+    let lower = extra.to_ascii_lowercase();
+    lower.contains("virtual generated")
+        || lower.contains("stored generated")
+        || lower.contains("persistent generated")
+}
+
+fn infer_default_mode(
+    default_value: &Option<String>,
+    nullable: bool,
+    primary_key: bool,
+    extra: &str,
+) -> String {
     match default_value.as_deref() {
         None => "none".into(),
         Some(value) if value.eq_ignore_ascii_case("NULL") && nullable && !primary_key => {
             "null".into()
         }
+        Some(_) if has_default_generated_extra(extra) => "expression".into(),
         Some(value)
             if value.contains('(')
                 || value.eq_ignore_ascii_case("CURRENT_TIMESTAMP")
@@ -1145,7 +1166,7 @@ fn column_support(
         .unwrap_or_default()
         .trim()
         .is_empty()
-        || extra.to_ascii_lowercase().contains("generated");
+        || is_generated_column_extra(extra);
     if generated {
         return (
             true,
@@ -1241,7 +1262,7 @@ pub async fn read_table_design(
                 .unwrap_or(None),
             is_nullable: nullable,
             is_primary_key: primary_key,
-            default_mode: infer_default_mode(&default_value, nullable, primary_key),
+            default_mode: infer_default_mode(&default_value, nullable, primary_key, &extra),
             default_value,
             column_comment: mysql_text::string(&row, "COLUMN_COMMENT").unwrap_or_default(),
             extra,
@@ -2831,5 +2852,51 @@ mod tests {
 
         assert!(preview.chars().count() <= 80);
         assert!(preview.to_lowercase().contains("abc21020"));
+    }
+
+    #[test]
+    fn default_generated_extra_is_supported_as_expression_default_not_generated_column() {
+        assert_eq!(
+            column_support("json", "DEFAULT_GENERATED", &None),
+            (false, true, None)
+        );
+        assert_eq!(
+            column_support(
+                "datetime",
+                "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+                &None
+            ),
+            (false, true, None)
+        );
+        for extra in ["VIRTUAL GENERATED", "STORED GENERATED", "PERSISTENT GENERATED"] {
+            let (generated, supported, reason) = column_support("int", extra, &None);
+            assert!(generated, "{extra} should be marked generated");
+            assert!(!supported, "{extra} should be unsupported for edit");
+            assert!(reason.is_some());
+        }
+        let (generated, supported, reason) =
+            column_support("int", "VIRTUAL GENERATED", &Some("a + 1".into()));
+        assert!(generated);
+        assert!(!supported);
+        assert!(reason.is_some());
+
+        assert_eq!(
+            infer_default_mode(
+                &Some("_utf8mb4'[]'".into()),
+                false,
+                false,
+                "DEFAULT_GENERATED"
+            ),
+            "expression"
+        );
+        assert_eq!(
+            infer_default_mode(
+                &Some("json_array()".into()),
+                false,
+                false,
+                "DEFAULT_GENERATED"
+            ),
+            "expression"
+        );
     }
 }
