@@ -75,16 +75,17 @@ pub fn save_config(app: &AppHandle, config: &SvnUpdateConfig) -> Result<(), Stri
 }
 
 pub async fn pick_directory(app: AppHandle) -> Result<Option<SvnUpdateConfig>, String> {
-    let folder = rfd::AsyncFileDialog::new()
-        .set_title("选择 SVN 更新目录")
-        .pick_folder()
-        .await;
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择 SVN 更新目录");
+    if let Some(start) = picker_start_directory_from_path(load_config(&app).directory.as_deref()) {
+        dialog = dialog.set_directory(start);
+    }
+    let folder = dialog.pick_folder().await;
     let Some(folder) = folder else {
         return Ok(None);
     };
-    validate_directory_name(folder.path())?;
+    let resolved = resolve_picked_directory(folder.path())?;
     let config = SvnUpdateConfig {
-        directory: Some(folder.path().to_string_lossy().to_string()),
+        directory: Some(resolved.to_string_lossy().to_string()),
     };
     save_config(&app, &config)?;
     Ok(Some(config))
@@ -240,6 +241,26 @@ pub(crate) fn svn_not_found_message() -> String {
     }
 }
 
+pub(crate) fn decode_svn_output(bytes: &[u8]) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        decode_utf8_or_gbk(bytes)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn decode_utf8_or_gbk(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let (text, _, _) = encoding_rs::GBK.decode(bytes);
+    text.into_owned()
+}
+
 async fn run_svn_command(
     svn: &mut crate::svn_client::SvnClient,
     operation: &str,
@@ -253,8 +274,8 @@ async fn run_svn_command(
     if output.status.success() {
         return Ok(());
     }
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = decode_svn_output(&output.stdout).trim().to_string();
+    let stderr = decode_svn_output(&output.stderr).trim().to_string();
     let details = [stdout, stderr]
         .into_iter()
         .filter(|value| !value.is_empty())
@@ -328,6 +349,102 @@ fn pick_newest_update_dir(dirs: Vec<PathBuf>) -> Option<PathBuf> {
     })
 }
 
+fn should_skip_discover_dir(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return true;
+    };
+    if name.starts_with('.') || name.starts_with('$') {
+        return true;
+    }
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "system volume information"
+            | "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "appdata"
+            | "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | "library"
+            | "temp"
+            | "local"
+            | "packages"
+            | "recovery"
+            | "perflogs"
+    )
+}
+
+fn direct_navicat_subdirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+            let path = entry.path();
+            (is_dir && validate_directory_name(&path).is_ok()).then_some(path)
+        })
+        .collect()
+}
+
+fn picker_start_directory_from_path(configured: Option<&str>) -> Option<PathBuf> {
+    let trimmed = configured?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if path.is_dir() {
+        return Some(
+            path.parent()
+                .filter(|parent| parent.is_dir())
+                .unwrap_or(path)
+                .to_path_buf(),
+        );
+    }
+    path.ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.is_dir())
+        .map(Path::to_path_buf)
+}
+
+fn resolve_picked_directory(picked: &Path) -> Result<PathBuf, String> {
+    if validate_directory_name(picked).is_ok() {
+        return Ok(picked.to_path_buf());
+    }
+
+    let mut found = Vec::new();
+    for path in direct_navicat_subdirs(picked) {
+        if is_valid_update_dir(&path) {
+            push_unique(&mut found, path);
+        }
+    }
+    collect_update_dirs_from_root(picked, &mut found);
+    if !found.is_empty() {
+        if let Some(best) = pick_newest_update_dir(found) {
+            return Ok(best);
+        }
+    }
+
+    let preferred = picked.join("Navicat Pro");
+    if preferred.is_dir() {
+        return Ok(preferred);
+    }
+    let direct = direct_navicat_subdirs(picked);
+    if direct.len() == 1 {
+        return Ok(direct.into_iter().next().unwrap());
+    }
+    let nested_preferred = join_rel(picked, &["开发工具", "Navicat Pro"]);
+    if nested_preferred.is_dir() {
+        return Ok(nested_preferred);
+    }
+
+    validate_directory_name(picked).map(|()| picked.to_path_buf())
+}
+
 fn discover_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
     let mut found = Vec::new();
     for root in roots {
@@ -339,9 +456,26 @@ fn discover_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
             continue;
         };
         for entry in entries.flatten() {
+            if !entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
-                collect_update_dirs_from_root(&path, &mut found);
+            if should_skip_discover_dir(&path) {
+                continue;
+            }
+            collect_update_dirs_from_root(&path, &mut found);
+            let Ok(children) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for child_entry in children.flatten() {
+                if !child_entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                let child = child_entry.path();
+                if should_skip_discover_dir(&child) {
+                    continue;
+                }
+                collect_update_dirs_from_root(&child, &mut found);
             }
         }
     }
@@ -825,5 +959,81 @@ mod tests {
             explorer_directory_arg(Path::new(r"\\?\UNC\server\share\updates")),
             r"\\server\share\updates"
         );
+    }
+
+    #[test]
+    fn discovers_navicat_pro_two_levels_under_drive_root() {
+        let temp = TestTempDir::create("svn-update-depth2");
+        let wanted = temp
+            .path()
+            .join("juesheng2")
+            .join("策划")
+            .join("开发工具")
+            .join("Navicat Pro");
+        write_latest_json_version(&wanted, "0.1.86");
+        let hidden = temp
+            .path()
+            .join(".svn")
+            .join("策划")
+            .join("开发工具")
+            .join("Navicat Pro");
+        write_latest_json_version(&hidden, "9.9.9");
+
+        let found = discover_in_roots(&[temp.path().to_path_buf()]).expect("should find depth-2 Navicat Pro");
+        assert_eq!(found, wanted);
+    }
+
+    #[test]
+    fn resolve_picked_directory_accepts_navicat_parent_and_planner_folders() {
+        let temp = TestTempDir::create("svn-update-resolve-picked");
+        let planner = temp.path().join("策划");
+        let tools = planner.join("开发工具");
+        let navicat = tools.join("Navicat Pro");
+        write_latest_json(&navicat);
+
+        assert_eq!(resolve_picked_directory(&navicat).unwrap(), navicat);
+        assert_eq!(resolve_picked_directory(&tools).unwrap(), navicat);
+        assert_eq!(resolve_picked_directory(&planner).unwrap(), navicat);
+
+        let fresh_planner = temp.path().join("fresh").join("策划");
+        let fresh_tools = fresh_planner.join("开发工具");
+        let fresh_navicat = fresh_tools.join("Navicat Pro");
+        std::fs::create_dir_all(&fresh_navicat).unwrap();
+        assert_eq!(resolve_picked_directory(&fresh_tools).unwrap(), fresh_navicat);
+        assert_eq!(resolve_picked_directory(&fresh_planner).unwrap(), fresh_navicat);
+
+        let unrelated = temp.path().join("unrelated");
+        std::fs::create_dir_all(&unrelated).unwrap();
+        assert!(resolve_picked_directory(&unrelated).is_err());
+    }
+
+    #[test]
+    fn picker_start_directory_uses_parent_of_existing_dir_and_falls_back_for_missing_dir() {
+        let temp = TestTempDir::create("svn-update-picker-start");
+        let parent = temp.path().join("开发工具");
+        let navicat = parent.join("Navicat Pro");
+        std::fs::create_dir_all(&navicat).unwrap();
+
+        assert_eq!(
+            picker_start_directory_from_path(Some(&navicat.to_string_lossy())),
+            Some(parent.clone())
+        );
+        let missing = parent.join("missing").join("Navicat Pro");
+        assert_eq!(
+            picker_start_directory_from_path(Some(&missing.to_string_lossy())),
+            Some(parent)
+        );
+        assert_eq!(picker_start_directory_from_path(Some("   ")), None);
+        assert_eq!(picker_start_directory_from_path(None), None);
+    }
+
+    #[test]
+    fn decode_utf8_or_gbk_decodes_utf8_and_chinese_gbk_error_output() {
+        let message = "Updating 'D:\\js2\\策划\\开发工具\\Navicat Pro':\nsvn: E731001: 不知道这样的主机。";
+        assert_eq!(decode_utf8_or_gbk(message.as_bytes()), message);
+
+        let (gbk_bytes, _, had_errors) = encoding_rs::GBK.encode(message);
+        assert!(!had_errors);
+        assert_eq!(decode_utf8_or_gbk(gbk_bytes.as_ref()), message);
     }
 }

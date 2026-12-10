@@ -37,6 +37,7 @@ export function useUpdater(initialAdapter = null) {
   const contentLength = ref(null);
   const lastCheckedAt = ref("");
   const errorMessage = ref("");
+  const updateDirectory = ref("");
   const isDialogOpen = ref(false);
   const isNoticeVisible = ref(false);
   let adapterPromise = null;
@@ -61,8 +62,27 @@ export function useUpdater(initialAdapter = null) {
     return adapter.value;
   }
 
+  function setUpdateDirectory(directory) {
+    if (typeof directory === "string" && directory.trim()) {
+      updateDirectory.value = directory.trim();
+    }
+  }
+
+  async function refreshUpdateDirectory(updaterInstance = null) {
+    try {
+      const updater = updaterInstance || (await ensureAdapter());
+      const config = await updater?.getConfig?.();
+      if (typeof config?.directory === "string" && config.directory.trim()) {
+        setUpdateDirectory(config.directory);
+      }
+    } catch {
+      // Ignore config read errors so update UI remains usable.
+    }
+  }
+
   function openDialog() {
     isDialogOpen.value = true;
+    void refreshUpdateDirectory();
   }
 
   function closeDialog() {
@@ -76,6 +96,7 @@ export function useUpdater(initialAdapter = null) {
   function applyAvailableUpdate(result) {
     currentVersion.value = result.currentVersion || currentVersion.value;
     availableUpdate.value = result;
+    setUpdateDirectory(result?.directory);
     errorMessage.value = "";
     status.value = "available";
     isNoticeVisible.value = true;
@@ -84,6 +105,7 @@ export function useUpdater(initialAdapter = null) {
   function applyCheckResult(result) {
     lastCheckResult.value = result;
     agentRuntimeUpdate.value = result?.agentRuntimeUpdate || null;
+    setUpdateDirectory(result?.directory);
     if (result?.available) {
       applyAvailableUpdate(result);
       return;
@@ -138,6 +160,7 @@ export function useUpdater(initialAdapter = null) {
       }
 
       if (result.needsDirectory) {
+        updateDirectory.value = "";
         if (silent) return result;
         availableUpdate.value = null;
         status.value = "unavailable";
@@ -156,6 +179,7 @@ export function useUpdater(initialAdapter = null) {
 
       availableUpdate.value = null;
       lastCheckResult.value = result;
+      setUpdateDirectory(result.directory);
       agentRuntimeUpdate.value = result.agentRuntimeUpdate || null;
       isNoticeVisible.value = false;
       status.value = "current";
@@ -166,6 +190,7 @@ export function useUpdater(initialAdapter = null) {
         errorMessage.value = previousError;
         return null;
       }
+      await refreshUpdateDirectory(updater);
       status.value = "error";
       errorMessage.value = messageFromError(error);
       if (openOnError) openDialog();
@@ -242,6 +267,9 @@ export function useUpdater(initialAdapter = null) {
     const updater = await ensureAdapter();
     try {
       const result = await updater.pickDirectory();
+      if (result?.directory) {
+        setUpdateDirectory(result.directory);
+      }
       if (result) {
         await checkForUpdates({ openOnAvailable: true, openOnError: true });
       }
@@ -279,6 +307,7 @@ export function useUpdater(initialAdapter = null) {
     downloadPercent,
     lastCheckedAt,
     errorMessage,
+    updateDirectory,
     isDialogOpen,
     isNoticeVisible,
     isBusy,

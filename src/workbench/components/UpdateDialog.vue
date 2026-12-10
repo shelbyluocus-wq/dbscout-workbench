@@ -21,6 +21,12 @@ const dialogRef = ref(null);
 useEscClose(() => true, () => emit("close"), () => props.updater.isBusy.value, { dialogRef });
 
 const update = computed(() => props.updater.availableUpdate.value);
+const sourceDirectory = computed(() =>
+  props.updater.updateDirectory?.value
+  || update.value?.directory
+  || props.updater.lastCheckResult?.value?.directory
+  || ""
+);
 const agentUpdate = computed(() => props.updater.agentRuntimeUpdate.value);
 const hasAppUpdate = computed(() => props.updater.status.value === "available");
 const notes = computed(() => parseUpdateNotes(update.value?.body));
@@ -114,7 +120,7 @@ const progressStyle = computed(() => ({
 
         <p v-if="agentUpdate?.available" class="wb-update-agent-runtime"> {{ t('m_a7dc2f668bb0') }}{{ agentUpdate.version }}{{ t('m_0d8697e8c40f') }} {{ agentUpdateSize }}{{ t('m_69df77d7ed81') }} </p>
 
-        <p v-if="hasAppUpdate && update?.directory" class="wb-update-source">{{ t('m_2243955f7737') }}<span class="wb-update-source-path">{{ update.directory }}</span></p>
+        <p v-if="sourceDirectory" class="wb-update-source">{{ t('m_2243955f7737') }}<span class="wb-update-source-path">{{ sourceDirectory }}</span></p>
       </div>
 
       <footer class="wb-dialog-actions wb-update-actions">

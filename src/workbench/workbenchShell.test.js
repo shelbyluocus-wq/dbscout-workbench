@@ -3317,6 +3317,8 @@ test("workbench exposes an in-app updater entry and dialog", () => {
   assert.match(dialog, /downloadPercent/);
   assert.match(dialog, /downloadAndInstall/);
   assert.match(dialog, /SVN 更新目录/);
+  assert.match(dialog, /sourceDirectory/);
+  assert.doesNotMatch(dialog, /v-if="hasAppUpdate && update\?\.directory"/);
   assert.match(dialog, /安装更新/);
   assert.match(dialog, /unavailable/);
   assert.match(dialog, /立即重启/);

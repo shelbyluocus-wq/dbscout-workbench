@@ -279,5 +279,73 @@ test("pickUpdateDirectory rechecks after the user selects a folder", async () =>
 
   assert.equal(updater.status.value, "available");
   assert.equal(updater.availableUpdate.value.version, "0.2.0");
+  assert.equal(updater.updateDirectory.value, "E:/updates");
   assert.equal(checks, 2);
+});
+
+test("updateDirectory tracks configured directory across open, current, error, pick, and needsDirectory", async () => {
+  let currentConfig = { directory: "D:/js2/old/Navicat Pro" };
+  let mode = "error";
+  let resolveSecondCheck = null;
+  const updater = useUpdater({
+    isDesktop: true,
+    supportsDirectoryPicker: true,
+    currentVersion: "0.1.0",
+    async getConfig() {
+      return currentConfig;
+    },
+    async checkForUpdate() {
+      if (mode === "error") {
+        throw new Error("svn connection failed");
+      }
+      if (mode === "current") {
+        return {
+          available: false,
+          currentVersion: "0.1.0",
+          directory: currentConfig.directory,
+        };
+      }
+      if (mode === "needsDirectory") {
+        return {
+          available: false,
+          currentVersion: "0.1.0",
+          needsDirectory: true,
+        };
+      }
+      return new Promise((resolve) => {
+        resolveSecondCheck = resolve;
+      });
+    },
+    async pickDirectory() {
+      currentConfig = { directory: "D:/juesheng2/策划/开发工具/Navicat Pro" };
+      return currentConfig;
+    },
+  });
+
+  updater.openDialog();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(updater.updateDirectory.value, "D:/js2/old/Navicat Pro");
+
+  await updater.checkForUpdates({ openOnError: true });
+  assert.equal(updater.status.value, "error");
+  assert.equal(updater.updateDirectory.value, "D:/js2/old/Navicat Pro");
+
+  mode = "pending";
+  const pickPromise = updater.pickUpdateDirectory();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(updater.updateDirectory.value, "D:/juesheng2/策划/开发工具/Navicat Pro");
+
+  resolveSecondCheck({
+    available: false,
+    currentVersion: "0.1.0",
+    directory: "D:/juesheng2/策划/开发工具/Navicat Pro",
+  });
+  await pickPromise;
+  assert.equal(updater.status.value, "current");
+  assert.equal(updater.updateDirectory.value, "D:/juesheng2/策划/开发工具/Navicat Pro");
+
+  mode = "needsDirectory";
+  await updater.checkForUpdates();
+  assert.equal(updater.updateDirectory.value, "");
 });

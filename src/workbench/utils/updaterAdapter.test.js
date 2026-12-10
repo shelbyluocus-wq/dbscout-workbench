@@ -70,7 +70,7 @@ test("normalizes an independently versioned AI runtime update", () => {
   });
 });
 
-test("adapter delegates checks, folder selection, install, folder open, and relaunch", async () => {
+test("adapter delegates checks, config, folder selection, install, folder open, and relaunch", async () => {
   const events = [];
   const calls = [];
   let relaunched = false;
@@ -82,6 +82,7 @@ test("adapter delegates checks, folder selection, install, folder open, and rela
       currentVersion: "0.1.0",
       installerPath: "E:/updates/blackcat_0.2.0_x64-setup.exe",
     }),
+    getConfig: async () => ({ directory: "E:/updates" }),
     pickDirectory: async () => ({ directory: "E:/updates" }),
     install: async (installerPath) => calls.push(["install", installerPath]),
     openDirectory: async (directory) => calls.push(["open", directory]),
@@ -91,6 +92,7 @@ test("adapter delegates checks, folder selection, install, folder open, and rela
   });
 
   const update = await adapter.checkForUpdate();
+  const config = await adapter.getConfig();
   const picked = await adapter.pickDirectory();
   await adapter.downloadAndInstall(update, (event) => events.push(event.event));
   await adapter.openDirectory("E:/updates");
@@ -99,6 +101,7 @@ test("adapter delegates checks, folder selection, install, folder open, and rela
   assert.equal(adapter.isDesktop, true);
   assert.equal(adapter.supportsDirectoryPicker, true);
   assert.equal(update.version, "0.2.0");
+  assert.equal(config.directory, "E:/updates");
   assert.equal(picked.directory, "E:/updates");
   assert.deepEqual(events, ["Started", "Progress", "Finished"]);
   assert.deepEqual(calls, [
@@ -106,6 +109,17 @@ test("adapter delegates checks, folder selection, install, folder open, and rela
     ["open", "E:/updates"],
   ]);
   assert.equal(relaunched, true);
+});
+
+test("adapter getConfig returns null directory when unsupported", async () => {
+  const browser = createBrowserUpdaterAdapter("not in Tauri");
+  const desktop = createUpdaterAdapter({
+    check: async () => ({ available: false, currentVersion: "0.1.0" }),
+    relaunch: async () => {},
+  });
+
+  assert.deepEqual(await browser.getConfig(), { directory: null });
+  assert.deepEqual(await desktop.getConfig(), { directory: null });
 });
 
 test("adapter normalizes background update events", async () => {

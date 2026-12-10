@@ -186,7 +186,7 @@ impl SvnClient {
                 .map_err(|error| {
                     format!(
                         "{error}\n首次 SVN 错误：{}",
-                        String::from_utf8_lossy(&first_error)
+                        crate::svn_updater::decode_svn_output(&first_error)
                     )
                 })?;
             if !output.status.success() {

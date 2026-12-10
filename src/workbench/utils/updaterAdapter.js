@@ -48,6 +48,9 @@ export function createBrowserUpdaterAdapter(message = BROWSER_UPDATER_MESSAGE) {
     async subscribeToAvailableUpdates() {
       return () => {};
     },
+    async getConfig() {
+      return { directory: null };
+    },
     async pickDirectory() {
       throw new Error(message);
     },
@@ -66,6 +69,7 @@ export function createBrowserUpdaterAdapter(message = BROWSER_UPDATER_MESSAGE) {
 export function createUpdaterAdapter({
   check,
   subscribe,
+  getConfig,
   pickDirectory,
   install,
   openDirectory,
@@ -86,6 +90,11 @@ export function createUpdaterAdapter({
     async subscribeToAvailableUpdates(handler) {
       if (typeof subscribe !== "function") return () => {};
       return subscribe((update) => handler(normalizeUpdate(update, currentVersion)));
+    },
+    async getConfig() {
+      if (typeof getConfig !== "function") return { directory: null };
+      const config = await getConfig();
+      return { directory: config?.directory || null };
     },
     async pickDirectory() {
       if (typeof pickDirectory !== "function") {
@@ -129,6 +138,7 @@ export async function createTauriUpdaterAdapter() {
     return createUpdaterAdapter({
       check: () => invoke("svn_update_check"),
       subscribe: (handler) => listen("svn-update-available", (event) => handler(event.payload)),
+      getConfig: () => invoke("svn_update_get_config"),
       pickDirectory: () => invoke("svn_update_pick_directory"),
       install: (installerPath) => invoke("svn_update_install", { installerPath }),
       openDirectory: (path) => invoke("svn_update_open_directory", { path }),
