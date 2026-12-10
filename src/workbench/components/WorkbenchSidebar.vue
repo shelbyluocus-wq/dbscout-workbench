@@ -36,6 +36,14 @@ import { createSidebarSearchState } from "../sidebarSearchState.js";
 import { createSidebarRowFollower, revealSidebarSearchResults } from "../sidebarScroll.js";
 import { previewDragOrder, resolvePreviewDropTarget, sameDragTarget } from "../sidebarDragPreview.js";
 import {
+  SIDEBAR_DRAG_THRESHOLD,
+  SIDEBAR_GROUP_SPRING_MS,
+  computeEdgeAutoScrollVelocity,
+  normalizeWheelDeltaY,
+  planConnectionDropCommit,
+  resolveSidebarPointerDropTarget,
+} from "../sidebarConnectionDrag.js";
+import {
   CONNECTION_GROUP_NAME_MAX_LENGTH,
   buildConnectionTree,
   useConnectionGroupStore,
@@ -188,7 +196,16 @@ const treeState = reactive(createSidebarTreeState());
 const fallbackSearchState = reactive(createSidebarSearchState());
 // `targetGroupId` is the group a dragged connection would join ("" = none,
 // null = unchanged).
-const dragState = reactive({ kind: "", connectionId: "", sourceId: "", targetId: "", targetPosition: "before", targetGroupId: null });
+const dragState = reactive({
+  kind: "",
+  connectionId: "",
+  sourceId: "",
+  targetId: "",
+  targetPosition: "before",
+  targetGroupId: null,
+  dropIntoGroupId: "",
+  listEnd: false,
+});
 const treeNavRef = ref(null);
 const tableScrollRef = ref(null);
 const tableListRef = ref(null);
@@ -373,15 +390,7 @@ function setTheme(nextTheme) {
   emit("set-theme", nextTheme);
 }
 
-const previewConnections = computed(() => {
-  if (dragState.kind === "connection" && dragState.sourceId && dragState.targetId) {
-    return previewDragOrder(props.connections, dragState.sourceId, dragState.targetId, {
-      position: dragState.targetPosition,
-      getKey: (connection) => connection.id,
-    });
-  }
-  return props.connections;
-});
+const previewConnections = computed(() => props.connections);
 
 // ── Connection groups ────────────────────────────────────────────────────
 const groupStore = useConnectionGroupStore();
@@ -393,23 +402,6 @@ function connectionGroupId(connection) {
 
 const previewGroupState = computed(() => {
   const { groups, members } = groupStore.state.value;
-  if (dragState.kind === "group" && dragState.sourceId && dragState.targetId) {
-    return {
-      members,
-      groups: previewDragOrder(groups, dragState.sourceId, dragState.targetId, {
-        position: dragState.targetPosition,
-        getKey: (group) => group.id,
-      }),
-    };
-  }
-  if (dragState.kind === "connection" && dragState.targetGroupId !== null) {
-    const key = connectionIdentityKey(props.connections.find((connection) => connection.id === dragState.sourceId));
-    if (!key) return { groups, members };
-    const next = { ...members };
-    if (dragState.targetGroupId) next[key] = dragState.targetGroupId;
-    else delete next[key];
-    return { groups, members: next };
-  }
   return { groups, members };
 });
 
@@ -418,11 +410,13 @@ const connectionTree = computed(() => buildConnectionTree(previewConnections.val
   identityOf: connectionIdentityKey,
 }));
 
-// While a connection is dragged every group stays open, so the dragged row is
-// never unmounted mid-drag; while a group is dragged they all fold.
+const dragExpandedGroupIds = reactive(new Set());
+
+// Keep collapsed groups collapsed at drag start; a collapsed group opens only
+// when hovered past the spring-load delay. While dragging a group, all fold.
 function isGroupOpen(group) {
   if (dragState.kind === "group") return false;
-  if (dragState.kind === "connection") return true;
+  if (dragState.kind === "connection") return !group.collapsed || dragExpandedGroupIds.has(group.id);
   return !group.collapsed;
 }
 
@@ -463,6 +457,7 @@ function revealConnectionGroup(connectionId) {
 }
 
 function toggleGroup(group) {
+  if (consumePointerDragClick()) return;
   if (groupRename.id === group.id) return;
   groupStore.setCollapsed(group.id, !group.collapsed);
 }
@@ -689,6 +684,7 @@ watch(
   (closedIds, previousIds = []) => {
     const previous = new Set(previousIds);
     closedIds.filter((id) => !previous.has(id)).forEach((id) => {
+      if (pendingRevealRequest.value?.connectionId === id) pendingRevealRequest.value = null;
       if (connectionFetchError(id) || isConnectionLoading(id)) return;
       treeState.collapsedConnectionIds.add(id);
       treeState.expandedConnectionIds?.delete(id);
@@ -1024,6 +1020,7 @@ watch(
       revealConnectionGroup(connectionId);
     }
     settleDatabaseExpansion(treeState, connectionId, database);
+    if (!connectionId && !database) pendingRevealRequest.value = null;
     if (!connectionId || !database) return;
     if (connectionId === previousConnectionId && database === previousDatabase) return;
     const key = databaseRowKey(connectionId, database);
@@ -1097,6 +1094,8 @@ onMounted(() => {
   treeVisibilityObserver.observe(treeNavRef.value);
 });
 onBeforeUnmount(() => {
+  cleanupPointerDrag();
+  stopEdgeAutoScroll();
   treeVisibilityObserver?.disconnect();
   selectedDatabaseFollower.stop();
   databaseRowRefs.clear();
@@ -1151,6 +1150,7 @@ function openConnectionRow(connectionId) {
 }
 
 function onConnectionClick(connectionId) {
+  if (consumePointerDragClick()) return;
   const connection = props.connections.find((item) => item.id === connectionId);
   const activeConnId = effectiveActiveConnectionId.value;
   if (connection?.closed) {
@@ -1403,6 +1403,383 @@ function startTableDrag(connectionId, database, table, event) {
   writeTableDrag(event, { connectionId, database, tableNames: names });
 }
 
+const pointerDrag = {
+  phase: "idle",
+  kind: "",
+  sourceId: "",
+  sourceGroupId: "",
+  pointerId: null,
+  startX: 0,
+  startY: 0,
+  lastClientX: 0,
+  lastClientY: 0,
+  grabOffsetY: 0,
+  sourceLeft: 0,
+  sourceEl: null,
+  ghostEl: null,
+};
+let suppressPointerClick = false;
+let suppressPointerClickTimer = 0;
+let springGroupId = "";
+let springTimer = 0;
+let autoScrollRaf = 0;
+let autoScrollLastTs = 0;
+let autoScrollRemainder = 0;
+let lastAutoScrollClientY = NaN;
+
+function clearSpringTimer() {
+  if (springTimer) {
+    clearTimeout(springTimer);
+    springTimer = 0;
+  }
+  springGroupId = "";
+}
+
+function stopEdgeAutoScroll() {
+  if (autoScrollRaf && typeof globalThis.cancelAnimationFrame === "function") {
+    globalThis.cancelAnimationFrame(autoScrollRaf);
+  }
+  autoScrollRaf = 0;
+  autoScrollLastTs = 0;
+  autoScrollRemainder = 0;
+  lastAutoScrollClientY = NaN;
+}
+
+function stepEdgeAutoScroll(now) {
+  autoScrollRaf = 0;
+  const activePointer = pointerDrag.phase === "dragging";
+  const activeDbDrag = dragState.kind === "database";
+  if (!activePointer && !activeDbDrag) {
+    stopEdgeAutoScroll();
+    return;
+  }
+  const container = treeNavRef.value;
+  if (container && Number.isFinite(lastAutoScrollClientY)) {
+    const dt = autoScrollLastTs ? Math.min(0.05, Math.max(0, (now - autoScrollLastTs) / 1000)) : 0.016;
+    const velocity = computeEdgeAutoScrollVelocity(lastAutoScrollClientY, container.getBoundingClientRect());
+    if (velocity !== 0) {
+      autoScrollRemainder += velocity * dt;
+      const step = Math.trunc(autoScrollRemainder);
+      if (step !== 0) {
+        autoScrollRemainder -= step;
+        const previousTop = container.scrollTop;
+        container.scrollTop += step;
+        if (activePointer && container.scrollTop !== previousTop) {
+          updatePointerDragTarget();
+        }
+      }
+    } else {
+      autoScrollRemainder = 0;
+    }
+  }
+  autoScrollLastTs = now;
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    autoScrollRaf = globalThis.requestAnimationFrame(stepEdgeAutoScroll);
+  }
+}
+
+function startEdgeAutoScroll() {
+  if (autoScrollRaf || typeof globalThis.requestAnimationFrame !== "function") return;
+  autoScrollLastTs = 0;
+  autoScrollRemainder = 0;
+  autoScrollRaf = globalThis.requestAnimationFrame(stepEdgeAutoScroll);
+}
+
+function consumePointerDragClick() {
+  if (!suppressPointerClick) return false;
+  suppressPointerClick = false;
+  if (suppressPointerClickTimer) {
+    clearTimeout(suppressPointerClickTimer);
+    suppressPointerClickTimer = 0;
+  }
+  return true;
+}
+
+function positionPointerGhost(clientX, clientY) {
+  const ghost = pointerDrag.ghostEl;
+  if (!ghost) return;
+  const dx = Math.max(-16, Math.min(16, clientX - pointerDrag.startX));
+  const x = pointerDrag.sourceLeft + dx;
+  const y = clientY - pointerDrag.grabOffsetY;
+  ghost.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+}
+
+function measureSidebarDragRows() {
+  const list = treeNavRef.value?.querySelector?.(".wb-source-connection-list");
+  if (!list) return [];
+  const rows = [];
+  for (const section of list.children) {
+    if (!section || typeof section.querySelector !== "function") continue;
+    const row = section.querySelector(":scope > .wb-tree-row");
+    if (!row) continue;
+    const rect = row.getBoundingClientRect();
+    const groupIdAttr = section.dataset?.connectionGroupId;
+    if (groupIdAttr) {
+      rows.push({
+        kind: "group",
+        id: groupIdAttr,
+        groupId: groupIdAttr,
+        top: rect.top,
+        bottom: rect.bottom,
+        height: rect.height,
+      });
+      continue;
+    }
+    const connectionId = section.dataset?.connectionId;
+    if (connectionId) {
+      rows.push({
+        kind: "connection",
+        id: connectionId,
+        groupId: section.dataset?.sidebarGroupId || "",
+        top: rect.top,
+        bottom: rect.bottom,
+        height: rect.height,
+      });
+    }
+  }
+  return rows;
+}
+
+function syncSpringLoadedGroup(groupId) {
+  if (dragState.kind !== "connection" || !groupId) {
+    clearSpringTimer();
+    return;
+  }
+  const group = groupStore.getGroup(groupId);
+  if (!group || !group.collapsed || dragExpandedGroupIds.has(groupId)) {
+    clearSpringTimer();
+    return;
+  }
+  if (springGroupId === groupId && springTimer) return;
+  clearSpringTimer();
+  springGroupId = groupId;
+  springTimer = setTimeout(() => {
+    springTimer = 0;
+    springGroupId = "";
+    if (pointerDrag.phase !== "dragging") return;
+    dragExpandedGroupIds.add(groupId);
+    nextTick(() => {
+      if (pointerDrag.phase === "dragging") updatePointerDragTarget();
+    });
+  }, SIDEBAR_GROUP_SPRING_MS);
+}
+
+function updatePointerDragTarget() {
+  if (pointerDrag.phase !== "dragging") return;
+  const target = resolveSidebarPointerDropTarget({
+    kind: dragState.kind,
+    sourceId: dragState.sourceId,
+    sourceGroupId: pointerDrag.sourceGroupId,
+    clientY: pointerDrag.lastClientY,
+    rows: measureSidebarDragRows(),
+  });
+  dragState.targetId = target.targetId;
+  dragState.targetPosition = target.targetPosition;
+  dragState.targetGroupId = target.targetGroupId;
+  dragState.dropIntoGroupId = target.dropIntoGroupId;
+  dragState.listEnd = target.listEnd;
+  syncSpringLoadedGroup(target.dropIntoGroupId);
+}
+
+function handlePointerDragWheel(event) {
+  if (pointerDrag.phase !== "dragging") return;
+  const container = treeNavRef.value;
+  if (!container) return;
+  const deltaY = normalizeWheelDeltaY(event, container.clientHeight);
+  if (deltaY === 0) return;
+  event.preventDefault();
+  container.scrollTop += deltaY;
+  updatePointerDragTarget();
+}
+
+function removePointerDragListeners() {
+  globalThis.removeEventListener?.("pointermove", handlePointerDragMove);
+  globalThis.removeEventListener?.("pointerup", handlePointerDragUp);
+  globalThis.removeEventListener?.("pointercancel", handlePointerDragCancel);
+  globalThis.removeEventListener?.("keydown", handlePointerDragKeydown, true);
+  globalThis.removeEventListener?.("blur", handlePointerDragWindowBlur);
+  globalThis.removeEventListener?.("wheel", handlePointerDragWheel, true);
+  treeNavRef.value?.removeEventListener?.("scroll", updatePointerDragTarget);
+}
+
+function cleanupPointerDrag() {
+  removePointerDragListeners();
+  clearSpringTimer();
+  stopEdgeAutoScroll();
+  if (pointerDrag.ghostEl) {
+    pointerDrag.ghostEl.remove();
+    pointerDrag.ghostEl = null;
+  }
+  pointerDrag.phase = "idle";
+  pointerDrag.kind = "";
+  pointerDrag.sourceId = "";
+  pointerDrag.sourceGroupId = "";
+  pointerDrag.pointerId = null;
+  pointerDrag.sourceEl = null;
+  dragExpandedGroupIds.clear();
+  clearSidebarDrag();
+}
+
+function beginPointerDrag(event) {
+  const sourceEl = pointerDrag.sourceEl;
+  if (!sourceEl || !sourceEl.isConnected) {
+    cleanupPointerDrag();
+    return false;
+  }
+  closeConnectionMenu();
+  const rect = sourceEl.getBoundingClientRect();
+  pointerDrag.grabOffsetY = Math.max(0, Math.min(rect.height, pointerDrag.startY - rect.top));
+  pointerDrag.sourceLeft = rect.left;
+
+  const ghost = sourceEl.cloneNode(true);
+  ghost.classList.remove("is-dragging-source", "active");
+  ghost.classList.add("wb-sidebar-drag-image", "is-pointer-ghost", "wb-floating-themed");
+  ghost.dataset.theme = currentTheme.value;
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.tabIndex = -1;
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.height = `${rect.height}px`;
+  const host = treeNavRef.value?.closest?.(".mysql-workbench") || document.body;
+  host.appendChild(ghost);
+  pointerDrag.ghostEl = ghost;
+  pointerDrag.phase = "dragging";
+
+  dragState.kind = pointerDrag.kind;
+  dragState.connectionId = "";
+  dragState.sourceId = pointerDrag.sourceId;
+  dragState.targetId = "";
+  dragState.targetPosition = "before";
+  dragState.targetGroupId = null;
+  dragState.dropIntoGroupId = "";
+  dragState.listEnd = false;
+
+  positionPointerGhost(event.clientX, event.clientY);
+  globalThis.addEventListener?.("wheel", handlePointerDragWheel, { passive: false, capture: true });
+  treeNavRef.value?.addEventListener?.("scroll", updatePointerDragTarget);
+  lastAutoScrollClientY = event.clientY;
+  startEdgeAutoScroll();
+
+  nextTick(() => {
+    if (pointerDrag.phase !== "dragging") return;
+    const container = treeNavRef.value;
+    if (container && sourceEl.isConnected) {
+      const nextRect = sourceEl.getBoundingClientRect();
+      const delta = nextRect.top - rect.top;
+      if (Math.abs(delta) > 1) container.scrollTop += delta;
+    }
+    updatePointerDragTarget();
+  });
+  return true;
+}
+
+function handlePointerDragMove(event) {
+  if (event.pointerId !== pointerDrag.pointerId) return;
+  pointerDrag.lastClientX = event.clientX;
+  pointerDrag.lastClientY = event.clientY;
+  lastAutoScrollClientY = event.clientY;
+  if (pointerDrag.phase === "pending") {
+    if (Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY) < SIDEBAR_DRAG_THRESHOLD) {
+      return;
+    }
+    beginPointerDrag(event);
+    return;
+  }
+  if (pointerDrag.phase !== "dragging") return;
+  event.preventDefault?.();
+  positionPointerGhost(event.clientX, event.clientY);
+  updatePointerDragTarget();
+}
+
+function finishPointerDrag(commit) {
+  if (pointerDrag.phase === "dragging" && commit) {
+    if (dragState.kind === "connection" && dragState.sourceId) {
+      const targetGroup = dragState.dropIntoGroupId
+        ? connectionTree.value.groups.find((group) => group.id === dragState.dropIntoGroupId)
+        : null;
+      const groupMemberIds = targetGroup ? targetGroup.connections.map((item) => item.id) : [];
+      const plan = planConnectionDropCommit({
+        sourceId: dragState.sourceId,
+        sourceGroupId: pointerDrag.sourceGroupId,
+        dropTarget: {
+          targetId: dragState.targetId,
+          targetPosition: dragState.targetPosition,
+          targetGroupId: dragState.targetGroupId,
+          dropIntoGroupId: dragState.dropIntoGroupId,
+          listEnd: dragState.listEnd,
+        },
+        groupMemberIds,
+      });
+      if (plan.reorder) {
+        emit("reorder-connections", plan.reorder.sourceId, plan.reorder.targetId, { position: plan.reorder.position });
+      }
+      if (plan.assignGroupId !== null) {
+        moveConnectionToGroup(dragState.sourceId, plan.assignGroupId);
+      }
+    } else if (dragState.kind === "group" && dragState.sourceId && dragState.targetId && dragState.sourceId !== dragState.targetId) {
+      groupStore.moveGroup(dragState.sourceId, dragState.targetId, dragState.targetPosition);
+    }
+  }
+  cleanupPointerDrag();
+}
+
+function handlePointerDragUp(event) {
+  if (event.pointerId !== pointerDrag.pointerId) return;
+  if (pointerDrag.phase === "pending") {
+    cleanupPointerDrag();
+    return;
+  }
+  if (pointerDrag.phase !== "dragging") return;
+  suppressPointerClick = true;
+  if (suppressPointerClickTimer) clearTimeout(suppressPointerClickTimer);
+  suppressPointerClickTimer = setTimeout(() => {
+    suppressPointerClick = false;
+    suppressPointerClickTimer = 0;
+  }, 0);
+  finishPointerDrag(true);
+}
+
+function handlePointerDragCancel(event) {
+  if (event.pointerId !== pointerDrag.pointerId) return;
+  if (pointerDrag.phase === "dragging") finishPointerDrag(false);
+  else cleanupPointerDrag();
+}
+
+function handlePointerDragKeydown(event) {
+  if (event.key !== "Escape" || pointerDrag.phase === "idle") return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (pointerDrag.phase === "dragging") finishPointerDrag(false);
+  else cleanupPointerDrag();
+}
+
+function handlePointerDragWindowBlur() {
+  if (pointerDrag.phase === "dragging") finishPointerDrag(false);
+  else cleanupPointerDrag();
+}
+
+function onPointerDragStart(kind, id, event) {
+  if (pointerDrag.phase !== "idle" || event.button !== 0 || event.isPrimary === false) return;
+  if (groupRename.id || event.target?.closest?.("input, textarea, select")) return;
+  const sourceGroupId = kind === "connection"
+    ? connectionGroupId(props.connections.find((item) => item.id === id))
+    : "";
+  pointerDrag.phase = "pending";
+  pointerDrag.kind = kind;
+  pointerDrag.sourceId = id;
+  pointerDrag.sourceGroupId = sourceGroupId;
+  pointerDrag.pointerId = event.pointerId;
+  pointerDrag.startX = event.clientX;
+  pointerDrag.startY = event.clientY;
+  pointerDrag.lastClientX = event.clientX;
+  pointerDrag.lastClientY = event.clientY;
+  pointerDrag.sourceEl = event.currentTarget || null;
+  globalThis.addEventListener?.("pointermove", handlePointerDragMove);
+  globalThis.addEventListener?.("pointerup", handlePointerDragUp);
+  globalThis.addEventListener?.("pointercancel", handlePointerDragCancel);
+  globalThis.addEventListener?.("keydown", handlePointerDragKeydown, true);
+  globalThis.addEventListener?.("blur", handlePointerDragWindowBlur);
+}
+
 function startSidebarDrag(kind, id, event, connectionId = "") {
   closeConnectionMenu();
   dragState.kind = kind;
@@ -1411,8 +1788,14 @@ function startSidebarDrag(kind, id, event, connectionId = "") {
   dragState.targetId = "";
   dragState.targetPosition = "before";
   dragState.targetGroupId = null;
+  dragState.dropIntoGroupId = "";
+  dragState.listEnd = false;
   setDragPayload(event, kind, id);
-  if (kind === "database") beginDatabaseDrag(event, { connectionId, database: id });
+  if (kind === "database") {
+    beginDatabaseDrag(event, { connectionId, database: id });
+    lastAutoScrollClientY = Number.isFinite(event?.clientY) ? event.clientY : NaN;
+    startEdgeAutoScroll();
+  }
 }
 
 function clearSidebarDrag() {
@@ -1422,6 +1805,9 @@ function clearSidebarDrag() {
   dragState.targetId = "";
   dragState.targetPosition = "before";
   dragState.targetGroupId = null;
+  dragState.dropIntoGroupId = "";
+  dragState.listEnd = false;
+  stopEdgeAutoScroll();
   endDatabaseDrag();
 }
 
@@ -1467,11 +1853,18 @@ function dragRowClass(kind, id, connectionId = "") {
 function markDragTarget(kind, id, event, connectionId = "") {
   if (dragState.kind !== kind || dragState.sourceId === id) return;
   if (kind === "database" && dragState.connectionId && dragState.connectionId !== connectionId) return;
+  if (kind === "database" && Number.isFinite(event?.clientY)) lastAutoScrollClientY = event.clientY;
   const position = dropPosition(event);
   if (event?.dataTransfer) event.dataTransfer.dropEffect = "move";
   if (sameDragTarget({ kind: dragState.kind, id: dragState.targetId, position: dragState.targetPosition }, kind, id, position)) return;
   dragState.targetId = id;
   dragState.targetPosition = position;
+}
+
+function onTreeDragOver(event) {
+  if (dragState.kind === "database" && Number.isFinite(event?.clientY)) {
+    lastAutoScrollClientY = event.clientY;
+  }
 }
 
 function dropPosition(event) {
@@ -1480,90 +1873,8 @@ function dropPosition(event) {
   return event.clientY > rect.top + rect.height / 2 ? "after" : "before";
 }
 
-// Over a connection row, the dragged connection takes that row's place and
-// its group; over a group header it joins the group; below the list it
-// leaves its group and goes last.
-function markConnectionDragTarget(connectionId, groupId, event) {
-  if (dragState.kind === "group") {
-    if (event?.dataTransfer) event.dataTransfer.dropEffect = "none";
-    return;
-  }
-  markDragTarget("connection", connectionId, event);
-  if (dragState.kind === "connection") dragState.targetGroupId = groupId;
-}
-
-function markGroupDragTarget(group, event) {
-  if (dragState.kind === "group") {
-    markDragTarget("group", group.id, event);
-    return;
-  }
-  if (dragState.kind !== "connection") return;
-  if (event?.dataTransfer) event.dataTransfer.dropEffect = "move";
-  dragState.targetId = "";
-  dragState.targetGroupId = group.id;
-}
-
-// Only the space below the last row counts: the gaps between rows belong to
-// the row targets around them.
-function isBelowLastRow(event) {
-  const rows = event?.currentTarget?.children;
-  const last = rows?.[rows.length - 1];
-  const rect = last?.getBoundingClientRect?.();
-  return Boolean(rect && event.clientY > rect.bottom);
-}
-
-function markListEndDragTarget(event) {
-  if (dragState.kind !== "connection") return;
-  event.preventDefault();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-  if (!isBelowLastRow(event)) return;
-  const last = connectionTree.value.ungrouped.filter((connection) => connection.id !== dragState.sourceId).at(-1);
-  dragState.targetId = last?.id || "";
-  dragState.targetPosition = "after";
-  dragState.targetGroupId = "";
-}
-
 function isGroupDropTarget(group) {
-  return dragState.kind === "connection" && !dragState.targetId && dragState.targetGroupId === group.id;
-}
-
-function commitConnectionDrop(fallbackTargetId = "", fallbackPosition = "before") {
-  if (dragState.kind !== "connection" || !dragState.sourceId) return;
-  const sourceId = dragState.sourceId;
-  const groupId = dragState.targetGroupId;
-  const target = resolvePreviewDropTarget(dragState, fallbackTargetId, fallbackPosition);
-  if (target.targetId && sourceId !== target.targetId) {
-    emit("reorder-connections", sourceId, target.targetId, { position: target.position });
-  }
-  if (groupId !== null) moveConnectionToGroup(sourceId, groupId);
-}
-
-function dropConnection(connectionId, event) {
-  if (dragState.kind === "connection" && dragState.sourceId) {
-    const fallbackPosition = dragState.targetId === connectionId ? dragState.targetPosition : dropPosition(event);
-    commitConnectionDrop(connectionId, fallbackPosition);
-  }
-  clearSidebarDrag();
-}
-
-function dropOnGroup(group, event) {
-  if (dragState.kind === "group" && dragState.sourceId) {
-    const fallbackPosition = dragState.targetId === group.id ? dragState.targetPosition : dropPosition(event);
-    const target = resolvePreviewDropTarget(dragState, group.id, fallbackPosition);
-    if (dragState.sourceId !== target.targetId) groupStore.moveGroup(dragState.sourceId, target.targetId, target.position);
-  } else if (dragState.kind === "connection" && dragState.sourceId) {
-    dragState.targetId = "";
-    dragState.targetGroupId = group.id;
-    commitConnectionDrop();
-  }
-  clearSidebarDrag();
-}
-
-function dropOnListEnd(event) {
-  if (dragState.kind !== "connection") return;
-  event.preventDefault();
-  commitConnectionDrop();
-  clearSidebarDrag();
+  return dragState.kind === "connection" && dragState.dropIntoGroupId === group.id;
 }
 
 function dropDatabase(connectionId, database, event) {
@@ -1660,14 +1971,16 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
       :class="{ 'is-dragging': Boolean(dragState.kind) }"
       :style="{ '--wb-tree-table-min-h': tableBranchMinHeight }"
       :aria-label="t('m_46770f47d1a3')"
+      @dragover="onTreeDragOver"
     >
       <TransitionGroup
         name="wb-tree-reorder"
         tag="div"
         class="wb-source-connection-list"
-        :class="{ 'is-reordering': dragState.kind === 'connection' || dragState.kind === 'group' }"
-        @dragover="markListEndDragTarget"
-        @drop="dropOnListEnd"
+        :class="{
+          'is-reordering': dragState.kind === 'connection' || dragState.kind === 'group',
+          'is-drop-at-list-end': dragState.kind === 'connection' && dragState.listEnd,
+        }"
       >
         <section
           v-for="{ key, kind: itemKind, group, connection, groupId: itemGroupId, groupEnd } in treeItems"
@@ -1681,7 +1994,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               isGroupOpen(group),
               groupRename.id === group.id ? `${groupRename.draft}\u001f${groupRename.error}` : '',
               dragState.kind === 'group' || dragState.kind === 'connection'
-                ? `${dragState.kind}|${dragState.sourceId}|${dragState.targetId}|${dragState.targetPosition}|${isGroupDropTarget(group)}`
+                ? `${dragState.kind}|${dragState.sourceId}|${dragState.targetId}|${dragState.targetPosition}|${dragState.dropIntoGroupId}|${isGroupDropTarget(group)}`
                 : '',
             ]
             : [
@@ -1702,7 +2015,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               connection.id === expandedDatabaseConnectionId ? activeTableBranchMemo : 0,
               dragState.kind === 'connection' || dragState.kind === 'group'
                 || (dragState.kind === 'database' && (!dragState.connectionId || dragState.connectionId === connection.id))
-                ? `${dragState.kind}|${dragState.sourceId}|${dragState.targetId}|${dragState.targetPosition}|${dragState.targetGroupId}`
+                ? `${dragState.kind}|${dragState.sourceId}|${dragState.targetId}|${dragState.targetPosition}|${dragState.targetGroupId}|${dragState.dropIntoGroupId}|${dragState.listEnd}`
                 : '',
               connectionAliases,
               isConnectionBranchShown(connection) ? databaseAliases : null,
@@ -1710,6 +2023,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             ]"
           :data-connection-id="connection?.id"
           :data-connection-group-id="group?.id"
+          :data-sidebar-group-id="itemGroupId"
           :class="itemKind === 'group'
             ? ['wb-source-group', dragNodeClass('group', group.id), { 'is-open': isGroupOpen(group) }]
             : ['wb-source-connection', dragNodeClass('connection', connection.id), {
@@ -1742,11 +2056,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               :class="[dragRowClass('group', group.id), { 'is-drop-into': isGroupDropTarget(group) }]"
               :title="group.name"
               :aria-expanded="isGroupOpen(group) ? 'true' : 'false'"
-              draggable="true"
-              @dragstart.stop="startSidebarDrag('group', group.id, $event)"
-              @dragover.prevent.stop="markGroupDragTarget(group, $event)"
-              @drop.prevent.stop="dropOnGroup(group, $event)"
-              @dragend="clearSidebarDrag"
+              @pointerdown="onPointerDragStart('group', group.id, $event)"
               @click="toggleGroup(group)"
               @keydown="handleGroupKeydown($event, group)"
               @contextmenu.prevent.stop="openGroupMenu($event, group)"
@@ -1774,11 +2084,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             ]"
             :title="connectionTooltip(connection)"
             :aria-expanded="isConnectionExpanded(treeState, connection.id, effectiveActiveConnectionId) && isConnectionBranchShown(connection)"
-            draggable="true"
-            @dragstart.stop="startSidebarDrag('connection', connection.id, $event)"
-            @dragover.prevent.stop="markConnectionDragTarget(connection.id, itemGroupId, $event)"
-            @drop.prevent.stop="dropConnection(connection.id, $event)"
-            @dragend="clearSidebarDrag"
+            @pointerdown="onPointerDragStart('connection', connection.id, $event)"
             @click="onConnectionClick(connection.id)"
             @keydown="handleConnectionKeydown($event, connection.id)"
             @contextmenu.prevent.stop="openConnectionMenu($event, connection)"

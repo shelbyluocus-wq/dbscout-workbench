@@ -141,3 +141,55 @@ test("closing the only open connection leaves no selection, and a failed open ke
   assert.match(conn.databaseFetchErrors["mysql-1"].message, /连接 MySQL 失败/);
   assert.equal(conn.loadingConnectionIds.has("mysql-1"), false);
 });
+
+test("closing the selected connection without a fallback clears selection instead of auto-opening another open connection", async () => {
+  installLocalStorage({
+    dbscout_connections: SAVED,
+    dbscout_workspace: JSON.stringify({ version: 2, connectionId: "mysql-1", database: "analytics", tabs: [] }),
+  });
+  const { calls, invoke } = backend();
+  const conn = useConnection(createWorkspaceState(), invoke);
+  await conn.loadConnections();
+  await conn.whenConnectionsRestored();
+  assert.equal(conn.selectedConnectionId.value, "mysql-1");
+  assert.equal(conn.selectedDatabase.value, "analytics");
+
+  const before = calls.length;
+  assert.equal(await conn.closeConnection("mysql-1"), true);
+
+  assert.equal(conn.selectedConnectionId.value, "");
+  assert.equal(conn.selectedDatabase.value, "");
+  assert.deepEqual(conn.databases.value, []);
+  assert.equal(
+    calls.slice(before).some((call) => (
+      call.payload?.connectionId === "mysql-2"
+      && ["list_databases", "select_database", "open_connection"].includes(call.command)
+    )),
+    false,
+    "must not fetch or switch into another connection when closing",
+  );
+});
+
+test("closing the selected connection with a closed fallback clears selection and never opens the closed fallback", async () => {
+  installLocalStorage({
+    dbscout_connections: SAVED,
+    dbscout_closed_connections: JSON.stringify(["mysql:10.0.0.2:3306:root"]),
+    dbscout_workspace: JSON.stringify({ version: 2, connectionId: "mysql-1", database: "analytics", tabs: [] }),
+  });
+  const { calls, invoke } = backend();
+  const conn = useConnection(createWorkspaceState(), invoke);
+  await conn.loadConnections();
+  await conn.whenConnectionsRestored();
+  assert.equal(conn.selectedConnectionId.value, "mysql-1");
+
+  const before = calls.length;
+  assert.equal(await conn.closeConnection("mysql-1", { fallback: { connectionId: "mysql-2", database: "billing" } }), true);
+
+  assert.equal(conn.selectedConnectionId.value, "");
+  assert.equal(conn.selectedDatabase.value, "");
+  assert.equal(
+    calls.slice(before).some((call) => call.command === "open_connection"),
+    false,
+    "must not open a closed fallback connection",
+  );
+});

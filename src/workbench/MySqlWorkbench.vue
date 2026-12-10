@@ -2055,9 +2055,9 @@ async function closeSidebarConnections({ connectionIds = [] } = {}) {
     });
     if (!confirmed || !(await guardTabDepartures(tabs))) return;
     resetGridState();
-    ids.forEach((connectionId) => closeConnectionTabs(workspace, { connectionId }).forEach(clearTabCellErrors));
-    pruneEmptyPanesInLayout(workspace);
   }
+  ids.forEach((connectionId) => closeConnectionTabs(workspace, { connectionId, includeHome: true }).forEach(clearTabCellErrors));
+  pruneEmptyPanesInLayout(workspace);
   const active = activeTab.value;
   const fallback = active?.database && !ids.has(String(active.connectionId || ""))
     ? { connectionId: active.connectionId, database: active.database }
@@ -4675,6 +4675,26 @@ const contextMenuCanManageDatabase = computed(() => {
     && connectionCapability(connectionId, "tableDesign");
 });
 
+const contextMenuCloseConnectionId = computed(() => {
+  if (contextMenu.surface !== "sidebar") return "";
+  if (!["database", "table", "general"].includes(contextMenu.kind)) return "";
+  return String(contextMenu.connectionId || selectedConnectionId.value || "");
+});
+
+const contextMenuCanCloseConnection = computed(() => {
+  const connectionId = contextMenuCloseConnectionId.value;
+  if (!connectionId) return false;
+  const connection = connections.value.find((item) => item.id === connectionId);
+  return Boolean(connection && !connection.closed && !connection.sampleData);
+});
+
+function closeConnectionFromContextMenu() {
+  const connectionId = contextMenuCloseConnectionId.value;
+  closeContextMenu();
+  if (!connectionId) return;
+  void closeSidebarConnections({ connectionIds: [connectionId] });
+}
+
 const contextMenuCanShowDdl = computed(() => {
   const connectionId = String(contextMenu.connectionId || selectedConnectionId.value || "");
   const connection = connections.value.find((item) => item.id === connectionId);
@@ -6956,8 +6976,10 @@ onBeforeUnmount(() => {
       :can-manage-database="contextMenuCanManageDatabase"
       :can-show-ddl="contextMenuCanShowDdl"
       :can-truncate-tables="contextMenuCanTruncateTables"
+      :can-close-connection="contextMenuCanCloseConnection"
       :database-on-rail="isRailDatabase(contextMenu.connectionId, contextMenu.database)"
       @close="closeContextMenu"
+      @close-connection="closeConnectionFromContextMenu"
       @toggle-database-rail="toggleRailDatabaseFromContext"
       @open-tables="openTablesFromContextMenu"
       @delete-tables="deleteTablesFromContextMenu"

@@ -1128,7 +1128,7 @@ export function closeTableObjectTabs(state, { connectionId = "", database = "", 
   return closed;
 }
 
-export function closeConnectionTabs(state, { connectionId = "" } = {}) {
+export function closeConnectionTabs(state, { connectionId = "", includeHome = false } = {}) {
   if (!state || !connectionId) return [];
   const safeConnectionId = String(connectionId || "");
   const closed = [];
@@ -1137,7 +1137,7 @@ export function closeConnectionTabs(state, { connectionId = "" } = {}) {
   let activeWasClosed = false;
 
   state.tabs.forEach((tab, index) => {
-    const isMatch = !isPinnedTab(tab) && String(tab.connectionId || "") === safeConnectionId;
+    const isMatch = (includeHome || !isPinnedTab(tab)) && String(tab.connectionId || "") === safeConnectionId;
     if (isMatch) {
       if (firstClosedIndex < 0) firstClosedIndex = index;
       if (state.activeTabId === tab.id) activeWasClosed = true;

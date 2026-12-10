@@ -1097,6 +1097,21 @@ test("closeConnectionTabs removes tabs across all databases for a connection", (
   assert.equal(state.activeTabId, other.id);
 });
 
+test("closeConnectionTabs with includeHome closes pinned home tabs for that connection only", () => {
+  const state = createWorkspaceState({ connectionId: "mysql-1", database: "dev_game" });
+  const home1 = openDatabaseHomeTab(state, { connectionId: "mysql-1", database: "dev_game" }, { paneId: "pane-1" });
+  const tab1 = openTableTab(state, { connectionId: "mysql-1", database: "dev_game", tableName: "hero" }, { paneId: "pane-1" });
+  const home2 = openDatabaseHomeTab(state, { connectionId: "mysql-2", database: "live_game" }, { paneId: "pane-2" });
+  const tab2 = openTableTab(state, { connectionId: "mysql-2", database: "live_game", tableName: "users" }, { paneId: "pane-2" });
+  state.focusedPaneId = "pane-1";
+  state.activeTabId = tab1.id;
+
+  const closed = closeConnectionTabs(state, { connectionId: "mysql-1", includeHome: true });
+
+  assert.deepEqual(closed.map((tab) => tab.id).sort(), [home1.id, tab1.id].sort());
+  assert.deepEqual(state.tabs.map((tab) => tab.id), [home2.id, tab2.id]);
+});
+
 test("replaceTabPage updates and clears comments but preserves them when omitted", () => {
   const state = createWorkspaceState();
   const tab = openTableTab(state, { tableName: "items", tableComment: "Original" });

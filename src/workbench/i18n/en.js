@@ -1671,6 +1671,7 @@ export default Object.freeze({
   "connectionGroup.connectionMenuLabel": "Actions for connection {name}",
   "connectionGroup.openConnection": "Open connection",
   "connectionGroup.closeConnection": "Close connection",
+  "connectionGroup.closeCurrentConnection": "Close current connection",
   "connectionGroup.closedState": "(closed)",
   "connectionGroup.openAll": "Open all connections in group",
   "connectionGroup.closeAll": "Close all connections in group",

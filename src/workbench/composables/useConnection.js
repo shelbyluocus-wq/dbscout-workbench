@@ -1948,7 +1948,15 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     forgetConnectionCaches(connectionId);
     if (selectedConnectionId.value === connectionId) {
       schemaMetadata.cancelSource({ connectionId, database: selectedDatabase.value });
-      await selectFallbackSource({ ...(fallback || {}), excludeId: connectionId });
+      const preferredId = fallback?.connectionId && fallback.connectionId !== connectionId
+        ? fallback.connectionId
+        : "";
+      const preferred = preferredId ? connectionById(preferredId) : null;
+      if (preferred && !preferred.closed) {
+        await selectConnection(preferred.id, { preferredDatabase: fallback?.database || "" });
+      } else {
+        clearSelectedSource();
+      }
     }
     statusText.value = `已关闭连接 ${connectionLabel(connectionId, connection.label || connectionId)}`;
     return true;

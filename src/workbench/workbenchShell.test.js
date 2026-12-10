@@ -3943,3 +3943,17 @@ test("clearing relation or match-only filters resumes full-table search across r
     /async function toggleGridSearchFilter\(tab,\s*rawQuery\)[\s\S]*?await resumeCurrentSearchResults\(\{\s*select:\s*true\s*\}\)/,
   );
 });
+
+test("sidebar database, table, and blank context menus expose close current connection", () => {
+  const menu = read("./components/ContextMenu.vue");
+  const orchestrator = read("./MySqlWorkbench.vue");
+
+  assert.match(menu, /canCloseConnection/);
+  assert.match(menu, /emit\('close-connection'\)/);
+  assert.match(menu, /connectionGroup\.closeCurrentConnection/);
+  assert.match(orchestrator, /contextMenuCanCloseConnection/);
+  assert.match(orchestrator, /function closeConnectionFromContextMenu\(/);
+  assert.match(orchestrator, /closeSidebarConnections\(\{\s*connectionIds:\s*\[connectionId\]\s*\}\)/);
+  assert.match(orchestrator, /:can-close-connection="contextMenuCanCloseConnection"/);
+  assert.match(orchestrator, /@close-connection="closeConnectionFromContextMenu"/);
+});

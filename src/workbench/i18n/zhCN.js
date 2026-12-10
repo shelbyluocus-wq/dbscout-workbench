@@ -1671,6 +1671,7 @@ export default Object.freeze({
   "connectionGroup.connectionMenuLabel": "连接「{name}」的操作",
   "connectionGroup.openConnection": "打开连接",
   "connectionGroup.closeConnection": "关闭连接",
+  "connectionGroup.closeCurrentConnection": "关闭当前连接",
   "connectionGroup.closedState": "（已关闭）",
   "connectionGroup.openAll": "打开组内全部连接",
   "connectionGroup.closeAll": "关闭组内全部连接",
