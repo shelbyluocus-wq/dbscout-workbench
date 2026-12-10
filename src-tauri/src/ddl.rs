@@ -73,7 +73,7 @@ fn format_expression_default(value: &str) -> Result<String, String> {
     Err("default expression is not allowed".into())
 }
 
-fn sql_string(value: &str) -> String {
+pub(crate) fn sql_string(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }
 
@@ -92,10 +92,8 @@ fn supports_scale(data_type: &str) -> bool {
 }
 
 fn has_type_modifier(column_type: &str, modifier: &str) -> bool {
-    column_type
-        .to_ascii_lowercase()
-        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
-        .any(|part| part == modifier)
+    let suffix = column_type.rsplit_once(')').map_or(column_type, |(_, rest)| rest);
+    suffix.split_whitespace().any(|part| part.eq_ignore_ascii_case(modifier))
 }
 
 fn supports_unsigned_modifier(data_type: &str) -> bool {
@@ -335,10 +333,10 @@ pub fn create_index_definition_sql(
         "FULLTEXT" => "FULLTEXT KEY",
         _ => "KEY",
     };
-    let comment_sql = if index.comment.trim().is_empty() {
+    let comment_sql = if index.comment.is_empty() {
         String::new()
     } else {
-        format!(" COMMENT {}", sql_string(index.comment.trim()))
+        format!(" COMMENT {}", sql_string(&index.comment))
     };
     Ok(format!(
         "{prefix} `{}` ({cols_sql}){comment_sql}",
@@ -350,6 +348,11 @@ pub fn column_definition_sql(
     draft: &ColumnDesignDraft,
     current: &ColumnDesignMeta,
 ) -> Result<String, String> {
+    if let Some(definition) = current.live_definition.as_deref() {
+        if !column_attributes_changed(current, draft)? {
+            return crate::schema_comment::replace_comment(definition, &draft.comment);
+        }
+    }
     let column_type = column_type_definition_sql(draft, current)?;
     let nullable_sql = if draft.primary_key || !draft.nullable {
         "NOT NULL"
@@ -1014,7 +1017,11 @@ pub(crate) fn validate_draft_shape(current: &TableDesignMeta, draft: &TableDesig
             None => true,
             Some(cur) => column_changed(cur, column)? || needs_position,
         };
-        if should_validate_default {
+        let preserving_definition = match current_column {
+            Some(cur) if cur.live_definition.is_some() => !column_attributes_changed(cur, column)?,
+            _ => false,
+        };
+        if should_validate_default && !preserving_definition {
             default_sql(&effective)?;
         }
     }
@@ -1039,13 +1046,14 @@ pub(crate) fn empty_column_meta() -> ColumnDesignMeta {
         column_comment: String::new(),
         extra: String::new(),
         generation_expression: None,
+        live_definition: None,
         is_generated: false,
         is_supported: true,
         unsupported_reason: None,
     }
 }
 
-fn current_as_draft(column: &ColumnDesignMeta) -> ColumnDesignDraft {
+pub(crate) fn current_as_draft(column: &ColumnDesignMeta) -> ColumnDesignDraft {
     let (parsed_data_type, parsed_length, parsed_scale) = parse_type_parts(&column.column_type);
     ColumnDesignDraft {
         original_name: column.column_name.clone(),
@@ -1183,6 +1191,10 @@ fn unsupported_column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDr
 }
 
 fn column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> Result<bool, String> {
+    Ok(current.column_comment != draft.comment || column_attributes_changed(current, draft)?)
+}
+
+pub(crate) fn column_attributes_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> Result<bool, String> {
     let current_draft = current_as_draft(current);
     let effective = effective_draft(current, draft);
     Ok(effective.name != current.column_name
@@ -1193,8 +1205,7 @@ fn column_changed(current: &ColumnDesignMeta, draft: &ColumnDesignDraft) -> Resu
         || normalized_default_mode(&current.default_mode)
             != normalized_default_mode(&effective.default_mode)
         || normalized_default_value(&current.default_mode, current.default_value.as_deref())
-            != normalized_default_value(&effective.default_mode, effective.default_value.as_deref())
-        || current.column_comment != effective.comment)
+            != normalized_default_value(&effective.default_mode, effective.default_value.as_deref()))
 }
 
 fn diff_indexes<'a>(
@@ -1229,7 +1240,7 @@ fn diff_indexes<'a>(
             cur.name == draft_idx.name.trim()
                 && cur.index_type.eq_ignore_ascii_case(norm_type)
                 && cur_cols == next_cols
-                && cur.comment == draft_idx.comment.trim()
+                && cur.comment == draft_idx.comment
         } else {
             false
         };
@@ -1561,10 +1572,10 @@ pub fn build_table_design_statements(
                 "FULLTEXT" => "ADD FULLTEXT INDEX",
                 _ => "ADD INDEX",
             };
-            let comment_sql = if idx.comment.trim().is_empty() {
+            let comment_sql = if idx.comment.is_empty() {
                 String::new()
             } else {
-                format!(" COMMENT {}", sql_string(idx.comment.trim()))
+                format!(" COMMENT {}", sql_string(&idx.comment))
             };
             clauses.push(format!(
                 "{prefix} `{}` ({cols_sql}){comment_sql}",
@@ -1634,6 +1645,13 @@ pub fn preview_table_design_change(
     })
 }
 
+pub(crate) fn preview_edit(current: &TableDesignMeta, edit: &TableDesignEdit) -> Result<TableDesignPreview, String> {
+    match edit {
+        TableDesignEdit::Design(draft) => preview_table_design_change(current, draft),
+        TableDesignEdit::Comment(edit) => crate::schema_comment::preview(current, edit),
+    }
+}
+
 pub fn verify_table_design_apply(
     current: &TableDesignMeta,
     request: &ApplyTableDesignRequest,
@@ -1653,7 +1671,7 @@ pub fn verify_table_design_apply(
     else {
         return Err("preview signature is required before applying table design".into());
     };
-    let preview = preview_table_design_change(current, &request.draft)?;
+    let preview = preview_edit(current, &request.draft)?;
     let provided_schema_signature = request
         .schema_signature
         .as_deref()
@@ -1706,6 +1724,7 @@ mod tests {
             column_comment: comment.into(),
             extra: String::new(),
             generation_expression: None,
+            live_definition: None,
             is_generated: false,
             is_supported: true,
             unsupported_reason: None,
@@ -1960,7 +1979,7 @@ mod tests {
                 connection_id: current.source.connection_id.clone(),
                 database: current.source.database.clone(),
                 table_name: current.table_name.clone(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(result.schema_signature),
                 source_signature: Some(result.source_signature),
                 preview_signature: Some(result.preview_signature),
@@ -1983,12 +2002,13 @@ mod tests {
             connection_id: current.source.connection_id.clone(),
             database: current.source.database.clone(),
             table_name: current.table_name.clone(),
-            draft,
+            draft: draft.into(),
             schema_signature: Some(result.schema_signature),
             source_signature: Some(result.source_signature),
             preview_signature: Some(result.preview_signature),
         };
-        request.draft.columns[0].unsigned = Some(false);
+        let TableDesignEdit::Design(draft) = &mut request.draft else { unreachable!() };
+        draft.columns[0].unsigned = Some(false);
         assert!(verify_table_design_apply(&current, &request).unwrap_err().contains("preview signature mismatch"));
     }
 
@@ -2491,7 +2511,7 @@ mod tests {
             connection_id: "mysql-1".into(),
             database: "game_db".into(),
             table_name: "player".into(),
-            draft,
+            draft: draft.into(),
             schema_signature: Some(result.schema_signature),
             source_signature: None,
             preview_signature: Some("wrong-preview".into()),
@@ -2527,7 +2547,7 @@ mod tests {
             connection_id: "mysql-1".into(),
             database: "game_db".into(),
             table_name: "player".into(),
-            draft,
+            draft: draft.into(),
             schema_signature: Some(result.schema_signature),
             source_signature: None,
             preview_signature: Some(result.preview_signature),
@@ -2790,5 +2810,10 @@ mod tests {
         edit_expr.columns[3].comment = "修改".into();
         let err = preview_table_design_change(&current, &edit_expr).unwrap_err();
         assert!(err.contains("default expression is not allowed"), "err: {err}");
+
+        current.columns[3].live_definition = Some("varchar(64) NOT NULL DEFAULT (concat('a','b')) COMMENT '别名'".into());
+        assert!(preview(&current, &edit_expr).statements[0].contains("DEFAULT (concat('a','b')) COMMENT '修改'"));
+        edit_expr.columns[3].default_value = Some("concat('a','c')".into());
+        assert!(preview_table_design_change(&current, &edit_expr).unwrap_err().contains("default expression is not allowed"));
     }
 }

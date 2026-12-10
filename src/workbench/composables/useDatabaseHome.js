@@ -22,7 +22,7 @@ function tableNameOf(table) {
 }
 
 function tableCommentOf(table) {
-  return String(table?.tableComment || table?.table_comment || table?.comment || "").trim();
+  return String(table?.tableComment ?? table?.table_comment ?? table?.comment ?? "");
 }
 
 function numericCount(value) {

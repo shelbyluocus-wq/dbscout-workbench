@@ -821,6 +821,36 @@ function previewSignatureFor(source, schemaSignature, draft) {
   return `mock-preview:${JSON.stringify(source)}:${schemaSignature}:${JSON.stringify(draft || {})}`;
 }
 
+function previewMockEdit(table, draft, source) {
+  if (!Object.hasOwn(draft, "expectedComment")) {
+    const rows = getOrInitRows(source.connectionId, source.database, source.tableName);
+    return previewDesignChange(table, draft, source, rows);
+  }
+  const nextTable = cloneTable(table);
+  const { columnName: name, expectedComment, comment } = draft;
+  const column = name == null ? null : nextTable.columns.find((c) => columnName(c).toLowerCase() === name.toLowerCase());
+  if (name != null && !column) throw new Error("schema-comment:missing-column");
+  const old = column ? column.column_comment ?? "" : table.table_comment ?? "";
+  const statements = [];
+  const humanDescriptions = [];
+  if (old !== comment) {
+    if (old !== expectedComment) throw new Error("schema-comment:stale");
+    const qualified = `${sqlIdent(source.database)}.${sqlIdent(table.table_name)}`;
+    if (column) {
+      column.column_comment = column.columnComment = comment;
+      statements.push(`ALTER TABLE ${qualified} MODIFY COLUMN ${sqlIdent(columnName(column))} ${columnSql(column)}`);
+    } else {
+      nextTable.table_comment = nextTable.tableComment = comment;
+      statements.push(`ALTER TABLE ${qualified} COMMENT = ${sqlString(comment)}`);
+    }
+    humanDescriptions.push(`修改${column ? `字段「${columnName(column)}」` : "表"}备注：${old} → ${comment}`);
+  }
+  const schemaSignature = schemaSignatureFor(source, table);
+  const previewSignature = previewSignatureFor(source, schemaSignature, draft);
+  return { schemaSignature, sourceSignature: schemaSignature, previewSignature, signature: previewSignature,
+    statements, hasChanges: statements.length > 0, nextTable, humanDescriptions, conflicts: [], warnings: [] };
+}
+
 function primaryKeyOrdinal(column = {}) {
   const value = column.primary_key_ordinal ?? column.primaryKeyOrdinal ?? null;
   if (value == null || value === "") return null;
@@ -2041,8 +2071,7 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
     if (isMockConnectionReadOnly(connectionId)) throw new Error("只读连接不能打开表设计");
     const tableName = payload.tableName || payload.table_name;
     const table = resolvedTable(connectionId, database, tableName);
-    const rows = getOrInitRows(connectionId, database, tableName);
-    const preview = previewDesignChange(table, payload.draft || {}, { connectionId, database, tableName }, rows);
+    const preview = previewMockEdit(table, payload.draft || {}, { connectionId, database, tableName });
     const { nextTable, ...result } = preview;
     return result;
   }
@@ -2058,17 +2087,19 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
       throw new Error("Mock apply_table_design_change requires previewSignature and schemaSignature from preview_table_design_change");
     }
     const table = resolvedTable(connectionId, database, tableName);
-    const rows = getOrInitRows(connectionId, database, tableName);
-    const preview = previewDesignChange(table, payload.draft || {}, { connectionId, database, tableName }, rows);
+    const preview = previewMockEdit(table, payload.draft || {}, { connectionId, database, tableName });
     const expectedPreviewSignature = payload.previewSignature || payload.signature;
     const expectedSchemaSignature = payload.schemaSignature || payload.sourceSignature;
     if (expectedPreviewSignature !== preview.previewSignature || expectedSchemaSignature !== preview.schemaSignature) {
+      if (Object.hasOwn(payload.draft || {}, "expectedComment")) throw new Error("schema-comment:stale");
       throw new Error("Mock table design preview signature is stale; preview the design again before applying");
     }
     if (preview.conflicts.length) {
       throw new Error(`发现现有字段值与目标类型不兼容，表结构未修改。请先修正这些数据，再重新预览：${preview.conflicts.join("；")}`);
     }
-    migrateRowKeysForDesign(connectionId, database, table.table_name, table.columns, preview.nextTable.columns);
+    if (!Object.hasOwn(payload.draft || {}, "expectedComment")) {
+      migrateRowKeysForDesign(connectionId, database, table.table_name, table.columns, preview.nextTable.columns);
+    }
     const appliedTable = appliedDesignBaseline(preview.nextTable);
     schemaOverrides.set(sourceKey(connectionId, database, table.table_name), appliedTable);
     recordMockDdlAudit({ connectionId, database, tableName, preview });

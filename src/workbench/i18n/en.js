@@ -972,6 +972,8 @@ export default Object.freeze({
   "m_ec5bb7c806fe": "Updated the comment for field {name}",
   "m_d5c2d177c93e": "Updated the comment for table {name}",
   "m_c89b88df082b": "Field {name} was not found. The comment was not saved.",
+  "commentEdit.stale": "The schema or comment changed while you were editing. Copy your text, refresh the table and try again.",
+  "commentEdit.invalidPreview": "The comment change could not be verified. Refresh the table and try again.",
   "m_510ce8f45357": "Table Transfer (export client props)",
   "m_200516ae1204": "Run the conversion script, update the game project through SVN, then copy the generated configuration into assets.",
   "m_3da29c4a3338": "Close Table Transfer",

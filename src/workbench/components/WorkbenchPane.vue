@@ -1534,7 +1534,7 @@ const selectedCellContext = computed(() => {
   const cell = selectedCell.value;
   if (!tab || !cell || cell.tabId !== tab.id) return null;
   const colMeta = activeColumnMeta.value.find((meta) => meta.name === cell.column);
-  const comment = String(colMeta?.comment || "").trim();
+  const comment = String(colMeta?.comment || "");
   if (cell.kind === "fieldComment") {
     return { rowNumber: null, column: cell.column, comment, isFieldComment: true };
   }

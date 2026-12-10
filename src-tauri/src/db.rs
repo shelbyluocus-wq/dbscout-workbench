@@ -1045,8 +1045,7 @@ fn column_meta_from_schema_row(row: &MySqlRow) -> Result<ColumnMeta, String> {
     let default_value = mysql_text::optional_string(row, "COLUMN_DEFAULT").unwrap_or(None);
     let default_mode = Some(infer_default_mode(
         &default_value,
-        is_nullable,
-        is_primary_key,
+        data_type.as_deref().unwrap_or(""),
         &extra,
     ));
     let normalized_data_type = data_type.clone().unwrap_or_default().to_ascii_lowercase();
@@ -1096,24 +1095,20 @@ fn is_generated_column_extra(extra: &str) -> bool {
         || lower.contains("persistent generated")
 }
 
-fn infer_default_mode(
-    default_value: &Option<String>,
-    nullable: bool,
-    primary_key: bool,
-    extra: &str,
-) -> String {
+fn is_timestamp_default(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    matches!(upper.as_str(), "CURRENT_TIMESTAMP" | "CURRENT_TIMESTAMP()")
+        || upper.strip_prefix("CURRENT_TIMESTAMP(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|precision| matches!(precision.as_bytes(), [b'0'..=b'6']))
+}
+
+fn infer_default_mode(default_value: &Option<String>, data_type: &str, extra: &str) -> String {
     match default_value.as_deref() {
         None => "none".into(),
-        Some(value) if value.eq_ignore_ascii_case("NULL") && nullable && !primary_key => {
-            "null".into()
-        }
         Some(_) if has_default_generated_extra(extra) => "expression".into(),
-        Some(value)
-            if value.contains('(')
-                || value.eq_ignore_ascii_case("CURRENT_TIMESTAMP")
-                || value.eq_ignore_ascii_case("CURRENT_DATE")
-                || value.eq_ignore_ascii_case("CURRENT_TIME") =>
-        {
+        // Older MySQL versions return CURRENT_TIMESTAMP without DEFAULT_GENERATED.
+        Some(value) if matches!(data_type, "timestamp" | "datetime") && is_timestamp_default(value) => {
             "expression".into()
         }
         Some(_) => "value".into(),
@@ -1249,6 +1244,7 @@ pub async fn read_table_design(
             column_name,
             column_type: mysql_text::string(&row, "COLUMN_TYPE")
                 .map_err(|error| error.to_string())?,
+            default_mode: infer_default_mode(&default_value, &data_type, &extra),
             data_type,
             length: row
                 .try_get::<Option<u64>, _>("CHARACTER_MAXIMUM_LENGTH")
@@ -1262,11 +1258,11 @@ pub async fn read_table_design(
                 .unwrap_or(None),
             is_nullable: nullable,
             is_primary_key: primary_key,
-            default_mode: infer_default_mode(&default_value, nullable, primary_key, &extra),
             default_value,
             column_comment: mysql_text::string(&row, "COLUMN_COMMENT").unwrap_or_default(),
             extra,
             generation_expression,
+            live_definition: None,
             is_generated,
             is_supported,
             unsupported_reason,
@@ -2883,8 +2879,7 @@ mod tests {
         assert_eq!(
             infer_default_mode(
                 &Some("_utf8mb4'[]'".into()),
-                false,
-                false,
+                "json",
                 "DEFAULT_GENERATED"
             ),
             "expression"
@@ -2892,11 +2887,21 @@ mod tests {
         assert_eq!(
             infer_default_mode(
                 &Some("json_array()".into()),
-                false,
-                false,
+                "json",
                 "DEFAULT_GENERATED"
             ),
             "expression"
         );
+    }
+
+    #[test]
+    fn mysql_string_defaults_are_literal_even_when_they_look_like_expressions() {
+        for value in ["score(2)", "CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP(6)", "NULL", "uuid()", ""] {
+            assert_eq!(infer_default_mode(&Some(value.into()), "varchar", ""), "value", "{value}");
+        }
+        for value in ["current_timestamp", "CURRENT_TIMESTAMP()", "CURRENT_TIMESTAMP(6)"] {
+            assert_eq!(infer_default_mode(&Some(value.into()), "datetime", ""), "expression");
+        }
+        assert_eq!(infer_default_mode(&None, "varchar", ""), "none");
     }
 }

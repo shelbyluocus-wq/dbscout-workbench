@@ -964,6 +964,8 @@ export default Object.freeze({
   "m_2d22af42a79f": "编辑备注",
   "commentEdit.placeholder": "输入备注…",
   "commentEdit.quickSave": "快捷保存",
+  "commentEdit.stale": "编辑期间表结构或备注已变更。请复制当前内容，刷新表后重新编辑。",
+  "commentEdit.invalidPreview": "未能验证本次备注修改。请刷新表后重试。",
   "m_ea9008f9e495": "编辑 (支持 Markdown)",
   "m_5d8a2f9fc808": "输入备注内容，支持 Markdown 格式…",
   "m_a76fdaad7519": "实时预览",

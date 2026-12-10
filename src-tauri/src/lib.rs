@@ -38,6 +38,7 @@ mod release_paths;
 mod replace;
 pub mod runtime_resources;
 pub mod schema_cache;
+mod schema_comment;
 mod sql_console;
 mod sql_history;
 mod svn_updater;

@@ -965,6 +965,8 @@ export default Object.freeze({
   "m_2d22af42a79f": "編輯備註",
   "commentEdit.placeholder": "輸入備註…",
   "commentEdit.quickSave": "快速儲存",
+  "commentEdit.stale": "編輯期間資料表結構或備註已變更。請複製目前內容，重新整理資料表後再編輯。",
+  "commentEdit.invalidPreview": "無法驗證這次備註修改。請重新整理資料表後再試一次。",
   "m_ea9008f9e495": "編輯 (支援 Markdown)",
   "m_5d8a2f9fc808": "輸入備註內容，支援 Markdown 格式…",
   "m_a76fdaad7519": "實時預覽",

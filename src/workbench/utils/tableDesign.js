@@ -139,6 +139,10 @@ function normalizeTypeName(value) {
 
 export function parseColumnType(value) {
   const originalType = text(value);
+  const valueList = originalType.match(/^(enum|set)\s*\([\s\S]*\)$/i);
+  if (valueList) {
+    return { type: valueList[1].toLowerCase(), length: "", scale: "", unsigned: false, originalType };
+  }
   const unsigned = /\bunsigned\b/i.test(originalType);
   if (!originalType) {
     return { type: "", length: "", scale: "", unsigned: false, originalType: "" };
@@ -186,7 +190,7 @@ export function displayColumnType(column = {}) {
 }
 
 function columnComment(column) {
-  return text(firstDefined(column.column_comment, column.columnComment, column.comment, ""));
+  return String(column.column_comment ?? column.columnComment ?? column.comment ?? "");
 }
 
 function columnDefaultValue(column) {
@@ -218,11 +222,11 @@ function columnRawType(column) {
   return base;
 }
 
-function normalizeDefaultMode(column, defaultValue, nullable, primaryKey) {
+function normalizeDefaultMode(column, defaultValue) {
   const explicit = text(firstDefined(column.default_mode, column.defaultMode, ""));
   if (DEFAULT_MODES.has(explicit)) return explicit;
   if (defaultValue === undefined || defaultValue === null) return "none";
-  if (text(defaultValue).toUpperCase() === "NULL" && nullable && !primaryKey) return "null";
+  if (/\bDEFAULT_GENERATED\b/i.test(column.extra || "")) return "expression";
   return "value";
 }
 
@@ -237,7 +241,7 @@ function normalizeColumn(column = {}, index = 0) {
     ? false
     : normalizeBoolean(firstDefined(column.is_nullable, column.isNullable, column.nullable, true), true);
   const defaultValue = columnDefaultValue(column);
-  const defaultMode = normalizeDefaultMode(column, defaultValue, nullable, primaryKey);
+  const defaultMode = normalizeDefaultMode(column, defaultValue);
   const explicitPrimaryKeyOrdinal = finiteInteger(firstDefined(
     column.primary_key_ordinal,
     column.primaryKeyOrdinal,
@@ -299,7 +303,7 @@ function normalizeIndex(index = {}, idx = 0) {
     name,
     indexType,
     columns,
-    comment: text(firstDefined(index.comment, index.index_comment, index.indexComment, "")),
+    comment: String(index.comment ?? index.index_comment ?? index.indexComment ?? ""),
   };
 }
 
@@ -324,7 +328,7 @@ export function normalizeTableDesign(meta = {}) {
   const indexes = Array.isArray(meta.indexes) ? meta.indexes.map(normalizeIndex) : [];
   return {
     tableName: text(firstDefined(meta.table_name, meta.tableName, meta.name, "")),
-    tableComment: text(firstDefined(meta.table_comment, meta.tableComment, meta.comment, "")),
+    tableComment: String(meta.table_comment ?? meta.tableComment ?? meta.comment ?? ""),
     engine: text(firstDefined(meta.engine, meta.table_engine, "")),
     charset: text(firstDefined(meta.charset, meta.table_charset, "")),
     collation: text(firstDefined(meta.collation, meta.table_collation, "")),
@@ -589,7 +593,7 @@ export function buildTableDesignPayload(source = {}, draft = {}) {
   return {
     ...identity,
     draft: {
-      tableComment: text(draft.tableComment),
+      tableComment: String(draft.tableComment ?? ""),
       ...(engine ? { engine } : {}),
       ...(charset ? { charset } : {}),
       ...(collation ? { collation } : {}),
@@ -609,7 +613,7 @@ export function buildTableDesignPayload(source = {}, draft = {}) {
           primaryKeyOrdinal: column.primaryKey ? finiteInteger(column.primaryKeyOrdinal) : null,
           defaultMode,
           defaultValue: defaultMode === "none" || defaultMode === "null" ? null : String(column.defaultValue ?? ""),
-          comment: text(column.comment),
+          comment: String(column.comment ?? ""),
         };
       }),
       ...(Array.isArray(draft.indexes)
@@ -619,7 +623,7 @@ export function buildTableDesignPayload(source = {}, draft = {}) {
               name: text(idx.name),
               indexType: text(idx.indexType || idx.index_type || "INDEX").toUpperCase(),
               columns: Array.isArray(idx.columns) ? idx.columns.map((c) => text(c)).filter(Boolean) : [],
-              comment: text(idx.comment),
+              comment: String(idx.comment ?? ""),
             })),
           }
         : {}),

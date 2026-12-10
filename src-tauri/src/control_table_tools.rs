@@ -134,7 +134,7 @@ pub async fn run(app: &AppHandle, func: &str, args: Value) -> Result<Value, Stri
             let draft: TableDesignDraft = serde_json::from_value(args["draft"].clone())
                 .map_err(|error| format!("无效的表设计草稿: {error}"))?;
             serialize(commands::preview_table_design_change(
-                Some(TableDesignPreviewRequest { connection_id, database, table_name: table, draft, validation_id: None }),
+                Some(TableDesignPreviewRequest { connection_id, database, table_name: table, draft: draft.into(), validation_id: None }),
                 None, None, None, None, None, state,
             ).await?)
         }
@@ -143,7 +143,7 @@ pub async fn run(app: &AppHandle, func: &str, args: Value) -> Result<Value, Stri
                 .map_err(|error| format!("无效的表设计草稿: {error}"))?;
             serialize(commands::apply_table_design_change(
                 Some(ApplyTableDesignRequest {
-                    connection_id, database, table_name: table, draft,
+                    connection_id, database, table_name: table, draft: draft.into(),
                     schema_signature: Some(required_string(&args, "schemaSignature")?),
                     source_signature: Some(required_string(&args, "sourceSignature")?),
                     preview_signature: Some(required_string(&args, "previewSignature")?),

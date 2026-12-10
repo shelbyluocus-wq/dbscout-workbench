@@ -767,6 +767,9 @@ pub struct ColumnDesignMeta {
     pub column_comment: String,
     pub extra: String,
     pub generation_expression: Option<String>,
+    /// A definition read from SHOW CREATE TABLE for this preview/apply only.
+    #[serde(skip)]
+    pub(crate) live_definition: Option<String>,
     pub is_generated: bool,
     pub is_supported: bool,
     pub unsupported_reason: Option<String>,
@@ -855,12 +858,34 @@ pub struct TableDesignDraft {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchemaCommentEdit {
+    /// None selects the table itself.
+    pub column_name: Option<String>,
+    pub expected_comment: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum TableDesignEdit {
+    Comment(SchemaCommentEdit),
+    Design(TableDesignDraft),
+}
+
+impl From<TableDesignDraft> for TableDesignEdit {
+    fn from(draft: TableDesignDraft) -> Self {
+        Self::Design(draft)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TableDesignPreviewRequest {
     pub connection_id: String,
     pub database: String,
     pub table_name: String,
-    pub draft: TableDesignDraft,
+    pub draft: TableDesignEdit,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_id: Option<String>,
 }
@@ -887,7 +912,7 @@ pub struct ApplyTableDesignRequest {
     pub connection_id: String,
     pub database: String,
     pub table_name: String,
-    pub draft: TableDesignDraft,
+    pub draft: TableDesignEdit,
     #[serde(default)]
     pub schema_signature: Option<String>,
     #[serde(default)]
@@ -905,6 +930,19 @@ pub struct ApplyTableDesignResult {
     pub warnings: Vec<String>,
     pub preview_signature: String,
     pub schema_signature: String,
+}
+
+impl ApplyTableDesignResult {
+    pub(crate) fn from_preview(schema: TableDesignMeta, preview: TableDesignPreview) -> Self {
+        Self {
+            applied: preview.has_changes,
+            schema,
+            statements: preview.statements,
+            warnings: preview.warnings,
+            preview_signature: preview.preview_signature,
+            schema_signature: preview.schema_signature,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

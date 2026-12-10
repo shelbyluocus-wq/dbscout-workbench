@@ -1066,7 +1066,7 @@ fn build_table_design_preview_request(
     connection_id: Option<String>,
     database: Option<String>,
     table_name: Option<String>,
-    draft: Option<TableDesignDraft>,
+    draft: Option<TableDesignEdit>,
     validation_id: Option<String>,
 ) -> Result<TableDesignPreviewRequest, String> {
     if let Some(request) = request {
@@ -1086,7 +1086,7 @@ fn build_apply_table_design_request(
     connection_id: Option<String>,
     database: Option<String>,
     table_name: Option<String>,
-    draft: Option<TableDesignDraft>,
+    draft: Option<TableDesignEdit>,
     schema_signature: Option<String>,
     source_signature: Option<String>,
     preview_signature: Option<String>,
@@ -3167,11 +3167,12 @@ fn demo_column_design(
         is_nullable: column.is_nullable,
         is_primary_key: column.is_primary_key,
         primary_key_ordinal,
-        default_mode: "none".into(),
-        default_value: None,
+        default_mode: column.default_mode.clone().unwrap_or_else(|| "none".into()),
+        default_value: column.default_value.clone(),
         column_comment: column.column_comment.clone(),
-        extra: String::new(),
+        extra: if column.is_auto_increment { "auto_increment".into() } else { String::new() },
         generation_expression: None,
+        live_definition: None,
         is_generated: false,
         is_supported,
         unsupported_reason: if is_supported {
@@ -3300,13 +3301,30 @@ fn apply_demo_table_design_change(
     request: ApplyTableDesignRequest,
     demo_profile: Option<DemoProfile>,
 ) -> Result<ApplyTableDesignResult, String> {
-    let current = demo_table_design_from_schema(
+    let mut current = demo_table_design_from_schema(
         &request.connection_id,
         &request.database,
         &request.table_name,
         schema,
     )?;
+    crate::schema_comment::prepare_demo_edit(&mut current, &request.draft)?;
     let mut preview = crate::ddl::verify_table_design_apply(&current, &request)?;
+    let draft = match &request.draft {
+        TableDesignEdit::Design(draft) => draft,
+        TableDesignEdit::Comment(edit) => {
+            let table = schema.iter_mut().find(|table| table.table_name == current.table_name)
+                .ok_or_else(|| format!("表不存在: {}", request.table_name))?;
+            if let Some(name) = &edit.column_name {
+                let column = table.columns.iter_mut().find(|c| c.column_name.eq_ignore_ascii_case(name))
+                    .ok_or(crate::schema_comment::MISSING_COLUMN)?;
+                column.column_comment.clone_from(&edit.comment);
+            } else {
+                table.table_comment.clone_from(&edit.comment);
+            }
+            let schema = demo_table_design_from_schema(&request.connection_id, &request.database, &request.table_name, schema)?;
+            return Ok(ApplyTableDesignResult::from_preview(schema, preview));
+        }
+    };
     let row_key = demo_row_key(&request.database, &request.table_name);
     let generated_rows = if rows.contains_key(&row_key) {
         None
@@ -3326,7 +3344,7 @@ fn apply_demo_table_design_change(
         .or(generated_rows.as_deref());
     let conflicts = crate::table_design_validation::validate_optional_materialized_rows(
         &current,
-        &request.draft,
+        draft,
         row_snapshot,
     )?;
     if !conflicts.is_empty() {
@@ -3342,14 +3360,13 @@ fn apply_demo_table_design_change(
         .find(|table| table.table_name.eq_ignore_ascii_case(&request.table_name))
         .ok_or_else(|| format!("表不存在: {}", request.table_name))?;
     let table_before_apply = table.clone();
-    table.table_comment = request.draft.table_comment.clone();
+    table.table_comment = draft.table_comment.clone();
     let existing_columns = table
         .columns
         .iter()
         .map(|column| (column.column_name.to_ascii_lowercase(), column.clone()))
         .collect::<HashMap<_, _>>();
-    let retained_originals = request
-        .draft
+    let retained_originals = draft
         .columns
         .iter()
         .filter_map(|column| {
@@ -3363,8 +3380,8 @@ fn apply_demo_table_design_change(
         .filter(|column| !retained_originals.contains(&column.column_name.to_ascii_lowercase()))
         .map(|column| column.column_name.clone())
         .collect::<Vec<_>>();
-    let mut next_columns = Vec::with_capacity(request.draft.columns.len());
-    for draft in &request.draft.columns {
+    let mut next_columns = Vec::with_capacity(draft.columns.len());
+    for draft in &draft.columns {
         if draft.original_name.trim().is_empty() {
             added_columns.push((draft.name.clone(), demo_row_default_value(draft)));
             next_columns.push(demo_column_from_draft(draft)?);
@@ -3432,14 +3449,7 @@ fn apply_demo_table_design_change(
         &request.table_name,
         schema,
     )?;
-    Ok(ApplyTableDesignResult {
-        applied: preview.has_changes,
-        schema: schema_design,
-        statements: preview.statements,
-        warnings: preview.warnings,
-        preview_signature: preview.preview_signature,
-        schema_signature: preview.schema_signature,
-    })
+    Ok(ApplyTableDesignResult::from_preview(schema_design, preview))
 }
 
 #[tauri::command]
@@ -3507,7 +3517,7 @@ pub async fn preview_table_design_change(
     connection_id: Option<String>,
     database: Option<String>,
     table_name: Option<String>,
-    draft: Option<TableDesignDraft>,
+    draft: Option<TableDesignEdit>,
     validation_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<TableDesignPreview, String> {
@@ -3546,23 +3556,22 @@ pub async fn preview_table_design_change(
             &PerfContext::default(),
         )
         .await?;
-        let current = read_table_design(
+        let (current, _) = crate::schema_comment::prepare_mysql_edit(
             &pool,
             &request.database,
             &request.table_name,
             &request.connection_id,
-        )
-        .await?;
-        let mut preview = crate::ddl::preview_table_design_change(&current, &request.draft)?;
-        let validation = crate::table_design_validation::validate_mysql_rows(
-            &pool,
-            &current,
             &request.draft,
-            request.validation_id.as_deref(),
         )
         .await?;
-        preview.conflicts = validation.conflicts;
-        preview.warnings.extend(validation.warnings);
+        let mut preview = crate::ddl::preview_edit(&current, &request.draft)?;
+        if let TableDesignEdit::Design(draft) = &request.draft {
+            let validation = crate::table_design_validation::validate_mysql_rows(
+                &pool, &current, draft, request.validation_id.as_deref(),
+            ).await?;
+            preview.conflicts = validation.conflicts;
+            preview.warnings.extend(validation.warnings);
+        }
         return Ok(preview);
     }
 
@@ -3573,12 +3582,15 @@ pub async fn preview_table_design_change(
         &selected_database,
         &schema,
     );
-    let current = demo_table_design_from_schema(
+    let mut current = demo_table_design_from_schema(
         &request.connection_id,
         &request.database,
         &request.table_name,
         &schema,
     )?;
+    crate::schema_comment::prepare_demo_edit(&mut current, &request.draft)?;
+    let mut preview = crate::ddl::preview_edit(&current, &request.draft)?;
+    let TableDesignEdit::Design(draft) = &request.draft else { return Ok(preview); };
     let (row_snapshot, fallback_rows) = {
         let rt = state.runtime.lock().await;
         let row_snapshot = rt
@@ -3595,10 +3607,9 @@ pub async fn preview_table_design_change(
         };
         (row_snapshot, fallback_rows)
     };
-    let mut preview = crate::ddl::preview_table_design_change(&current, &request.draft)?;
     preview.conflicts = crate::table_design_validation::validate_optional_materialized_rows(
         &current,
-        &request.draft,
+        draft,
         row_snapshot.as_deref().or(fallback_rows.as_deref()),
     )?;
     Ok(preview)
@@ -3618,7 +3629,7 @@ pub async fn apply_table_design_change(
     connection_id: Option<String>,
     database: Option<String>,
     table_name: Option<String>,
-    draft: Option<TableDesignDraft>,
+    draft: Option<TableDesignEdit>,
     schema_signature: Option<String>,
     source_signature: Option<String>,
     preview_signature: Option<String>,
@@ -3656,11 +3667,12 @@ pub async fn apply_table_design_change(
             &PerfContext::default(),
         )
         .await?;
-        let current = read_table_design(
+        let (current, definition_session) = crate::schema_comment::prepare_mysql_edit(
             &pool,
             &request.database,
             &request.table_name,
             &request.connection_id,
+            &request.draft,
         )
         .await?;
         let preview = crate::ddl::verify_table_design_apply(&current, &request)?;
@@ -3699,7 +3711,7 @@ pub async fn apply_table_design_change(
         )
         .await;
         if let Err(error) =
-            crate::table_design_validation::execute_mysql_ddl_strict(&pool, &preview.statements)
+            crate::table_design_validation::execute_mysql_ddl_strict(&pool, definition_session, &preview.statements)
                 .await
         {
             mark_audit(&app, &state, &perf_context, audit_id, false).await;
@@ -3735,14 +3747,7 @@ pub async fn apply_table_design_change(
             )
             .await;
         }
-        return Ok(ApplyTableDesignResult {
-            applied: preview.has_changes,
-            schema,
-            statements: preview.statements,
-            warnings: preview.warnings,
-            preview_signature: preview.preview_signature,
-            schema_signature: preview.schema_signature,
-        });
+        return Ok(ApplyTableDesignResult::from_preview(schema, preview));
     }
 
     let mut rt = state.runtime.lock().await;
@@ -8894,7 +8899,7 @@ mod tests {
             draft.columns[0].comment = format!("{unsigned:?}");
             let preview = crate::ddl::preview_table_design_change(&current, &draft).unwrap();
             apply_demo_table_design_change(&mut schema, &mut rows, ApplyTableDesignRequest {
-                connection_id: "demo".into(), database: "game_db".into(), table_name: "scores".into(), draft,
+                connection_id: "demo".into(), database: "game_db".into(), table_name: "scores".into(), draft: draft.into(),
                 schema_signature: Some(preview.schema_signature), source_signature: Some(preview.source_signature),
                 preview_signature: Some(preview.preview_signature),
             }, None).unwrap();
@@ -8936,7 +8941,7 @@ mod tests {
                 connection_id: "demo".into(),
                 database: "game_db".into(),
                 table_name: "player".into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9001,7 +9006,7 @@ mod tests {
                 connection_id: "demo".into(),
                 database: "game_db".into(),
                 table_name: "player".into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9054,7 +9059,7 @@ mod tests {
                 connection_id: "demo".into(),
                 database: "game_db".into(),
                 table_name: "player".into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9116,7 +9121,7 @@ mod tests {
                 connection_id: "demo".into(),
                 database: "game_db".into(),
                 table_name: "player".into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9166,7 +9171,7 @@ mod tests {
                 connection_id: "demo".into(),
                 database: "game_db".into(),
                 table_name: "player".into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9212,7 +9217,7 @@ mod tests {
                 connection_id: crate::demo::stress_connection_id().into(),
                 database: "game_db_01".into(),
                 table_name: table_name.into(),
-                draft,
+                draft: draft.into(),
                 schema_signature: Some(preview.schema_signature.clone()),
                 source_signature: None,
                 preview_signature: Some(preview.preview_signature.clone()),
@@ -9349,7 +9354,7 @@ mod tests {
             connection_id: "demo".into(),
             database: "game_db".into(),
             table_name: "player".into(),
-            draft: draft.clone(),
+            draft: draft.clone().into(),
             schema_signature: Some(preview.schema_signature.clone()),
             source_signature: None,
             preview_signature: None,
@@ -9365,7 +9370,7 @@ mod tests {
             connection_id: "demo".into(),
             database: "game_db".into(),
             table_name: "player".into(),
-            draft,
+            draft: draft.into(),
             schema_signature: Some(preview.schema_signature),
             source_signature: None,
             preview_signature: Some("wrong-preview".into()),

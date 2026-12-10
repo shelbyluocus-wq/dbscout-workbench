@@ -24,11 +24,13 @@ test("right-click comment save refreshes both relation views and all open tabs w
   let opens = 0;
   const schema = () => ({ table_name: source.tableName, columns: [{ column_name: "OpenCond", column_type: "text", column_comment: comment, is_nullable: true }] });
   const invoke = async (command, payload) => {
-    if (command === "get_table_design") return schema();
-    if (command === "preview_table_design_change") return { statements: ["ALTER TABLE"], previewSignature: "p", schemaSignature: "s" };
+    if (command === "preview_table_design_change") {
+      assert.deepEqual(payload.draft, { columnName: "OpenCond", expectedComment: comment, comment: "conditionopencondprop" });
+      return { statements: ["ALTER TABLE"], previewSignature: "p", schemaSignature: "s" };
+    }
     if (command === "apply_table_design_change") {
       writes++;
-      comment = payload.draft.columns[0].comment;
+      comment = payload.draft.comment;
       return { schema: schema() };
     }
     if (command === "config_relations_overview") return { revision };
@@ -53,7 +55,7 @@ test("right-click comment save refreshes both relation views and all open tabs w
     await relations.relationGraph(source);
     await session.openTable(source);
     await session.openTable(source, { duplicate: true });
-    const commentEdit = reactive({ ...source, open: true, saving: false, kind: "column", columnName: "OpenCond", error: "" });
+    const commentEdit = reactive({ ...source, open: true, saving: false, kind: "column", columnName: "OpenCond", value: comment, error: "" });
     const context = {
       commentEdit, applySchemaComment, invokeWorkbench: invoke,
       designAppliedSource: () => source, findTableDataTabs, workspace,

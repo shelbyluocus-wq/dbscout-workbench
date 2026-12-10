@@ -331,19 +331,49 @@ fn strict_sql_mode(current: &str) -> String {
     modes.join(",")
 }
 
-pub(crate) async fn configure_strict_session(connection: &mut MySqlConnection) -> Result<(), String> {
+async fn configure_session(connection: &mut MySqlConnection, for_ddl: bool) -> Result<(), String> {
     let row = sqlx::query("SELECT @@SESSION.sql_mode AS sql_mode")
         .fetch_one(&mut *connection)
         .await
         .map_err(|error| format!("读取 MySQL 严格模式失败：{error}"))?;
     let current_mode = mysql_text::string(&row, "sql_mode")
         .map_err(|error| format!("读取 MySQL 严格模式失败：{error}"))?;
-    sqlx::query("SET SESSION sql_mode = ?")
-        .bind(strict_sql_mode(&current_mode))
+    let mut mode = strict_sql_mode(&current_mode);
+    if for_ddl {
+        // SHOW CREATE must emit the same MySQL identifier/string syntax as the
+        // generated ALTER, including when the server defaults to ANSI quoting.
+        mode = mode
+            .split(',')
+            .filter(|m| !matches!(m.to_ascii_uppercase().as_str(),
+                "ANSI" | "ANSI_QUOTES" | "NO_BACKSLASH_ESCAPES" |
+                // MySQL 5.7 compatibility modes can hide column attributes in SHOW CREATE.
+                "DB2" | "MAXDB" | "MSSQL" | "MYSQL323" | "MYSQL40" | "ORACLE" | "POSTGRESQL" |
+                "NO_FIELD_OPTIONS" | "NO_KEY_OPTIONS" | "NO_TABLE_OPTIONS"))
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+    let configure = if for_ddl {
+        "SET SESSION sql_mode = ?, SESSION sql_quote_show_create = 1"
+    } else {
+        "SET SESSION sql_mode = ?"
+    };
+    sqlx::query(configure)
+        .bind(mode)
         .execute(&mut *connection)
         .await
         .map_err(|error| format!("启用 MySQL 严格模式失败：{error}"))?;
     crate::sync::set_session_lock_wait_limits(connection).await
+}
+
+pub(crate) async fn configure_strict_session(connection: &mut MySqlConnection) -> Result<(), String> {
+    configure_session(connection, false).await
+}
+
+pub(crate) async fn ddl_connection(pool: &MySqlPool) -> Result<sqlx::pool::PoolConnection<sqlx::MySql>, String> {
+    let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+    connection.close_on_drop();
+    configure_session(&mut connection, true).await?;
+    Ok(connection)
 }
 
 fn scratch_table_name() -> String {
@@ -706,17 +736,16 @@ pub async fn validate_mysql_rows(
 /// make ALTER fail, but cannot be silently truncated by a permissive session.
 pub async fn execute_mysql_ddl_strict(
     pool: &MySqlPool,
+    definition_session: Option<sqlx::pool::PoolConnection<sqlx::MySql>>,
     statements: &[String],
 ) -> Result<(), String> {
     if statements.is_empty() {
         return Ok(());
     }
-    let mut connection = pool
-        .acquire()
-        .await
-        .map_err(|error| format!("连接数据库应用表设计失败：{error}"))?;
-    connection.close_on_drop();
-    configure_strict_session(&mut connection).await?;
+    let mut connection = match definition_session {
+        Some(session) => session,
+        None => ddl_connection(pool).await?,
+    };
     for statement in statements {
         sqlx::query(statement)
             .execute(&mut *connection)
@@ -812,6 +841,7 @@ mod tests {
                 column_comment: String::new(),
                 extra: String::new(),
                 generation_expression: None,
+                live_definition: None,
                 is_generated: false,
                 is_supported: true,
                 unsupported_reason: None,

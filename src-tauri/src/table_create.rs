@@ -201,17 +201,7 @@ fn ensure_demo_absent(schema: &[TableMeta], name: &str) -> Result<(), String> {
 }
 
 async fn execute_create(pool: &MySqlPool, statements: &[String]) -> Result<(), String> {
-    let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
-    connection.close_on_drop();
-    crate::table_design_validation::configure_strict_session(&mut connection).await?;
-    let row = sqlx::query("SELECT @@SESSION.sql_mode AS sql_mode")
-        .fetch_one(&mut *connection).await.map_err(|error| error.to_string())?;
-    let mode = crate::mysql_text::string(&row, "sql_mode").map_err(|error| error.to_string())?;
-    let mode = mode.split(',')
-        .filter(|mode| !mode.eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
-        .collect::<Vec<_>>().join(",");
-    sqlx::query("SET SESSION sql_mode = ?").bind(mode)
-        .execute(&mut *connection).await.map_err(|error| error.to_string())?;
+    let mut connection = crate::table_design_validation::ddl_connection(pool).await?;
     for statement in statements {
         sqlx::query(statement).execute(&mut *connection).await.map_err(|error| error.to_string())?;
     }

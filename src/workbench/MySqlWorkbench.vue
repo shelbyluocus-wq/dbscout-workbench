@@ -5268,7 +5268,7 @@ async function saveCommentEdit(nextValue) {
     database: commentEdit.database,
     tableName: commentEdit.tableName,
   };
-  const target = { kind: commentEdit.kind, columnName: commentEdit.columnName };
+  const target = { kind: commentEdit.kind, columnName: commentEdit.columnName, comment: commentEdit.value };
   commentEdit.saving = true;
   commentEdit.error = "";
   try {
@@ -5282,7 +5282,11 @@ async function saveCommentEdit(nextValue) {
       commentEdit.error = t("m_c89b88df082b", { name: outcome.columnName || commentEdit.columnName });
       return;
     }
-    if (outcome.status === "invalid" || outcome.status === "conflict") {
+    if (outcome.status === "stale" || outcome.status === "invalid-preview") {
+      commentEdit.error = t(outcome.status === "stale" ? "commentEdit.stale" : "commentEdit.invalidPreview");
+      return;
+    }
+    if (outcome.status === "conflict") {
       commentEdit.error = outcome.message || t("m_d5079872e308");
       return;
     }

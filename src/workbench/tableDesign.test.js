@@ -9,6 +9,26 @@ import {
   validateTableDesignDraft,
 } from "./utils/tableDesign.js";
 
+test("comment edits round-trip existing enum values, literal NULL text and neighbouring comments verbatim", () => {
+  const design = normalizeTableDesign({
+    tableName: "config", tableComment: " table ",
+    columns: [
+      { columnName: "label", columnType: "enum('unsigned','a,b')", columnComment: " keep \n", defaultValue: "unsigned" },
+      { columnName: "formula", columnType: "varchar(40)", defaultValue: "NULL" },
+    ],
+    indexes: [{ name: "idx_label", columns: ["label"], comment: " index " }],
+  });
+  design.columns[1].comment = "score(2)";
+  assert.equal(validateTableDesignDraft(design).valid, true);
+  const { draft } = buildTableDesignPayload({}, design);
+  assert.equal(draft.tableComment, " table ");
+  assert.equal(draft.columns[0].comment, " keep \n");
+  assert.equal(draft.columns[0].type, "enum");
+  assert.equal(draft.columns[1].defaultMode, "value");
+  assert.equal(draft.columns[1].defaultValue, "NULL");
+  assert.equal(draft.indexes[0].comment, " index ");
+});
+
 test("type changes reject inherited literal defaults for text, blob and JSON", () => {
   for (const type of ["tinytext", "text", "mediumtext", "longtext", "tinyblob", "blob", "mediumblob", "longblob", "json"]) {
     const draft = normalizeTableDesign({
