@@ -1,6 +1,6 @@
 [package]
 name = "dbscout-workbench"
-version = "0.1.89"
+version = "0.1.90"
 description = "Blackcat - a desktop database workbench"
 edition = "2021"
 
