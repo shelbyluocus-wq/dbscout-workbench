@@ -202,8 +202,19 @@ function urlHasEmbeddedPassword(rawUrl) {
 function hasSavedCredentials(saved) {
   if (!saved) return false;
   const kind = normalizeConnectionKind(saved.kind, saved.url);
-  if (kind === CONNECTION_KINDS.mongodb.kind || kind === CONNECTION_KINDS.clickhouse.kind) {
+  if (
+    kind === CONNECTION_KINDS.mongodb.kind
+    || kind === CONNECTION_KINDS.clickhouse.kind
+    || kind === CONNECTION_KINDS.redis.kind
+  ) {
     return true;
+  }
+  if (kind === CONNECTION_KINDS.ssh.kind) {
+    return Boolean(
+      String(saved.password ?? "").length > 0
+      || String(saved.sshPrivateKey ?? "").trim().length > 0
+      || urlHasEmbeddedPassword(saved.url),
+    );
   }
   return Boolean(String(saved.password ?? "").length > 0 || urlHasEmbeddedPassword(saved.url));
 }
@@ -299,6 +310,13 @@ function applySavedMetadata(connection, saved) {
   connection.port = saved.port;
   connection.username = username;
   connection.url = saved.url || connection.url;
+  if (kind === CONNECTION_KINDS.redis.kind) {
+    connection.redisMode = saved.redisMode === "single" ? "single" : "cluster";
+  }
+  if (kind === CONNECTION_KINDS.ssh.kind) {
+    connection.sshAuthType = saved.sshAuthType === "privateKey" ? "privateKey" : "password";
+    connection.sshCharset = saved.sshCharset === "gbk" ? "gbk" : "utf8";
+  }
   connection.saved = true;
   return connection;
 }
@@ -464,6 +482,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     port: CONNECTION_KINDS.mysql.defaultPort,
     username: CONNECTION_KINDS.mysql.defaultUser,
     password: "",
+    redisMode: "cluster",
+    sshAuthType: "password",
+    sshPrivateKey: "",
+    sshPassphrase: "",
+    sshCharset: "utf8",
     importedDatabase: "",
     reconnectPlaceholderId: "",
     reconnectConnectionId: "",
@@ -1468,6 +1491,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     connDialog.port = String(connection.port || defaults.defaultPort);
     connDialog.username = connection.username || defaults.defaultUser;
     connDialog.password = "";
+    connDialog.redisMode = connection.redisMode === "single" ? "single" : "cluster";
+    connDialog.sshAuthType = connection.sshAuthType === "privateKey" ? "privateKey" : "password";
+    connDialog.sshPrivateKey = "";
+    connDialog.sshPassphrase = "";
+    connDialog.sshCharset = connection.sshCharset === "gbk" ? "gbk" : "utf8";
     connDialog.importedDatabase = String(connection.database || "").trim();
     connDialog.reconnectPlaceholderId = isPlaceholderConnectionId(id) ? id : "";
     connDialog.reconnectConnectionId = id && !isPlaceholderConnectionId(id) ? id : "";
@@ -1492,6 +1520,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     connDialog.port = String(connection.port || saved?.port || defaults.defaultPort);
     connDialog.username = connection.username ?? saved?.username ?? defaults.defaultUser;
     connDialog.password = String(saved?.password ?? "");
+    connDialog.redisMode = (connection.redisMode || saved?.redisMode) === "single" ? "single" : "cluster";
+    connDialog.sshAuthType = (connection.sshAuthType || saved?.sshAuthType) === "privateKey" ? "privateKey" : "password";
+    connDialog.sshPrivateKey = String(saved?.sshPrivateKey ?? "");
+    connDialog.sshPassphrase = String(saved?.sshPassphrase ?? "");
+    connDialog.sshCharset = (connection.sshCharset || saved?.sshCharset) === "gbk" ? "gbk" : "utf8";
     connDialog.importedDatabase = "";
     connDialog.reconnectPlaceholderId = isPlaceholderConnectionId(id) ? id : "";
     connDialog.reconnectConnectionId = id && !isPlaceholderConnectionId(id) ? id : "";
@@ -1824,13 +1857,22 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
 
   async function testConnDialog() {
     if (!isConnFormComplete(connDialog)) {
-      connDialog.error = normalizeConnectionKind(connDialog.kind) === CONNECTION_KINDS.mongodb.kind
-        ? "请填写主机和端口，或粘贴 MongoDB 连接串"
-        : "请填写主机、端口和用户名";
+      const normalized = normalizeConnectionKind(connDialog.kind);
+      if (normalized === CONNECTION_KINDS.mongodb.kind) {
+        connDialog.error = "请填写主机和端口，或粘贴 MongoDB 连接串";
+      } else if (normalized === CONNECTION_KINDS.redis.kind) {
+        connDialog.error = t("ops.conn.redisMissing");
+      } else if (normalized === CONNECTION_KINDS.ssh.kind && connDialog.sshAuthType === "privateKey" && !String(connDialog.sshPrivateKey || "").trim()) {
+        connDialog.error = t("ops.conn.sshMissingKey");
+      } else {
+        connDialog.error = "请填写主机、端口和用户名";
+      }
       return;
     }
     if (!isConnTestReady(connDialog)) {
-      connDialog.error = "请输入密码后再测试连接";
+      connDialog.error = normalizeConnectionKind(connDialog.kind) === CONNECTION_KINDS.ssh.kind
+        ? t("ops.conn.sshMissingAuth")
+        : "请输入密码后再测试连接";
       return;
     }
     const normalizedKind = normalizeConnectionKind(connDialog.kind);
@@ -2023,9 +2065,16 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
   async function submitConnDialog() {
     const { kind, host, port, username, password } = connDialog;
     if (!isConnFormComplete(connDialog)) {
-      connDialog.error = normalizeConnectionKind(kind) === CONNECTION_KINDS.mongodb.kind
-        ? "请填写主机和端口，或粘贴 MongoDB 连接串"
-        : "请填写主机、端口和用户名";
+      const normalized = normalizeConnectionKind(kind);
+      if (normalized === CONNECTION_KINDS.mongodb.kind) {
+        connDialog.error = "请填写主机和端口，或粘贴 MongoDB 连接串";
+      } else if (normalized === CONNECTION_KINDS.redis.kind) {
+        connDialog.error = t("ops.conn.redisMissing");
+      } else if (normalized === CONNECTION_KINDS.ssh.kind && connDialog.sshAuthType === "privateKey" && !String(connDialog.sshPrivateKey || "").trim()) {
+        connDialog.error = t("ops.conn.sshMissingKey");
+      } else {
+        connDialog.error = "请填写主机、端口和用户名";
+      }
       return;
     }
     const normalizedKind = normalizeConnectionKind(kind);
@@ -2079,6 +2128,9 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
           kind: normalizedKind,
           readOnly: isReadOnlyKind(normalizedKind),
           url,
+          redisMode: normalizedKind === CONNECTION_KINDS.redis.kind ? connDialog.redisMode : undefined,
+          sshAuthType: normalizedKind === CONNECTION_KINDS.ssh.kind ? connDialog.sshAuthType : undefined,
+          sshCharset: normalizedKind === CONNECTION_KINDS.ssh.kind ? connDialog.sshCharset : undefined,
         });
         migratePlaceholderAlias(reconnectPlaceholderId, newConnection.id, reconnectAlias);
         newConnection.connected = true;
@@ -2100,6 +2152,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       writeSavedConnection({
         ...nextSavedIdentity,
         password: connDialog.password,
+        redisMode: normalizedKind === CONNECTION_KINDS.redis.kind ? connDialog.redisMode : undefined,
+        sshAuthType: normalizedKind === CONNECTION_KINDS.ssh.kind ? connDialog.sshAuthType : undefined,
+        sshPrivateKey: normalizedKind === CONNECTION_KINDS.ssh.kind && connDialog.sshAuthType === "privateKey" ? connDialog.sshPrivateKey : undefined,
+        sshPassphrase: normalizedKind === CONNECTION_KINDS.ssh.kind && connDialog.sshAuthType === "privateKey" ? connDialog.sshPassphrase : undefined,
+        sshCharset: normalizedKind === CONNECTION_KINDS.ssh.kind ? connDialog.sshCharset : undefined,
         alias: reconnectAlias || undefined,
         readOnly: isReadOnlyKind(normalizedKind),
         url,

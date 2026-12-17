@@ -66,6 +66,10 @@ const mockConnections = [
   { id: "demo-staging", kind: "mysql", label: "Staging Server", host: "staging.local", port: 3306, username: "dev", database: "game_db", connected: true, readOnly: false },
   { id: "demo-test", kind: "mysql", label: "Test Server", host: "test.local", port: 3307, username: "tester", database: "game_db", connected: true, readOnly: false },
   { id: "demo-mongo", kind: "mongodb", label: "Demo MongoDB", host: "127.0.0.1", port: 27017, username: "", database: "game_db", connected: true, readOnly: false },
+  { id: "demo-redis-prod", kind: "redis", redisMode: "cluster", label: "4区 核心缓存集群", host: "192.168.1.243", port: 7001, username: "", database: "", connected: true, readOnly: false },
+  { id: "demo-redis-oversea", kind: "redis", redisMode: "single", label: "海外节点 (慢网保护)", host: "10.88.12.9", port: 6379, username: "", database: "", connected: true, readOnly: false },
+  { id: "demo-ssh-s4", kind: "ssh", sshCharset: "utf8", label: "4区 游戏主服", host: "192.168.1.243", port: 22, username: "root", database: "", connected: true, readOnly: false },
+  { id: "demo-ssh-ops", kind: "ssh", sshCharset: "utf8", label: "运维中转机 (243)", host: "192.168.1.243", port: 22, username: "ops", database: "", connected: true, readOnly: false },
 ];
 
 // `?mockDatabases=<count>` appends generated databases (`bulk_db_001`…) to
@@ -522,6 +526,8 @@ function mockConnectionFromUrl(url, kind) {
     mysql: { port: 3306, user: "root", prefix: "mysql", label: "MySQL" },
     clickhouse: { port: 8123, user: "default", prefix: "clickhouse", label: "ClickHouse" },
     mongodb: { port: 27017, user: "", prefix: "mongodb", label: "MongoDB" },
+    redis: { port: 6379, user: "", prefix: "redis", label: "Redis" },
+    ssh: { port: 22, user: "root", prefix: "ssh", label: "SSH" },
   }[normalizedKind] || { port: 3306, user: "root", prefix: "mysql", label: "MySQL" };
   try {
     const parsed = new URL(url);
@@ -581,6 +587,8 @@ function upsertMockConnection(url, kind, { closed = false } = {}) {
   if (normalizeConnectionKind(connection.kind) === "mongodb") {
     mockConnectionDatabases[connection.id] ||= ["game_db"];
     mockDatabaseSchemas[`${connection.id}/game_db`] ||= ["players", "loot"];
+  } else if (normalizeConnectionKind(connection.kind) === "redis" || normalizeConnectionKind(connection.kind) === "ssh") {
+    mockConnectionDatabases[connection.id] = [];
   }
   return connection;
 }
@@ -1988,6 +1996,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
   if (command === "list_databases") {
     const { connectionId } = resolveContext(payload);
     assertMockConnectionOpen(connectionId);
+    const conn = mockConnections.find((item) => String(item.id) === String(connectionId));
+    const kind = normalizeConnectionKind(conn?.kind);
+    if (kind === "redis" || kind === "ssh") return [];
     return mockConnectionDatabases[connectionId] || ["game_db"];
   }
   if (command === "select_database") {
@@ -2886,6 +2897,8 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
   if (command === "add_connection" || command === "restore_connection") {
     const connection = upsertMockConnection(payload.url, payload.kind);
     // Mirror the real backend: the returned list equals list_databases.
+    const kind = normalizeConnectionKind(connection.kind);
+    if (kind === "redis" || kind === "ssh") return [];
     return [...(mockConnectionDatabases[connection.id] || ["game_db"])];
   }
   if (command === "scan_navicat_connections") {

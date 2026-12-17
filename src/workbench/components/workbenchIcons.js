@@ -142,10 +142,85 @@ export const DefaultTableIcon = createWorkbenchIcon(
   ],
 );
 
+// R1: Isometric stacked cache layers for Redis connections.
+export const RedisConnectionIcon = createWorkbenchIcon(
+  ["lucide-redis-icon", "wb-redis-icon"],
+  1.6,
+  (color) => [
+    h("path", {
+      d: "M12 3.5 19.5 7.4 12 11.3 4.5 7.4 12 3.5Z",
+      fill: color,
+      "fill-opacity": "0.26",
+    }),
+    h("path", { d: "M4.5 12 12 15.9 19.5 12" }),
+    h("path", {
+      d: "M4.5 16.5 12 20.4 19.5 16.5",
+      fill: color,
+      "fill-opacity": "0.1",
+    }),
+  ],
+);
+
+export const RedisConnectionOffIcon = createWorkbenchIcon(
+  ["lucide-redis-off-icon", "wb-redis-icon", "is-closed-glyph"],
+  1.6,
+  (color) => [
+    h("path", {
+      d: "M12 3.5 19.5 7.4 12 11.3 4.5 7.4 12 3.5Z",
+      fill: color,
+      "fill-opacity": "0.08",
+    }),
+    h("path", { d: "M4.5 12 12 15.9 19.5 12" }),
+    h("path", { d: "M3.5 3.5 20.5 20.5" }),
+  ],
+);
+
+// S1: Rounded terminal shell glyph for SSH connections.
+export const SshConnectionIcon = createWorkbenchIcon(
+  ["lucide-ssh-icon", "wb-ssh-icon"],
+  1.6,
+  (color) => [
+    h("path", {
+      d: "M4 7.2A3 3 0 0 1 7 4.2h10a3 3 0 0 1 3 3v1.9H4V7.2Z",
+      fill: color,
+      "fill-opacity": "0.22",
+      stroke: "none",
+    }),
+    h("rect", { x: "3.8", y: "4.2", width: "16.4", height: "15.6", rx: "3" }),
+    h("path", { d: "M7.8 11.2 10.6 13.6 7.8 16" }),
+    h("path", { d: "M12.4 16h3.8" }),
+  ],
+);
+
+export const SshConnectionOffIcon = createWorkbenchIcon(
+  ["lucide-ssh-off-icon", "wb-ssh-icon", "is-closed-glyph"],
+  1.6,
+  (color) => [
+    h("rect", {
+      x: "3.8",
+      y: "4.2",
+      width: "16.4",
+      height: "15.6",
+      rx: "3",
+      fill: color,
+      "fill-opacity": "0.05",
+    }),
+    h("path", { d: "M7.8 11.2 10.6 13.6 7.8 16" }),
+    h("path", { d: "M3.5 3.5 20.5 20.5" }),
+  ],
+);
+
 export function connectionIconComponent(connection) {
   const closed = Boolean(connection?.closed);
-  if (normalizeConnectionKind(connection?.kind) === CONNECTION_KINDS.mysql.kind) {
+  const kind = normalizeConnectionKind(connection?.kind, connection?.url);
+  if (kind === CONNECTION_KINDS.mysql.kind) {
     return closed ? MysqlConnectionOffIcon : MysqlConnectionIcon;
+  }
+  if (kind === CONNECTION_KINDS.redis.kind) {
+    return closed ? RedisConnectionOffIcon : RedisConnectionIcon;
+  }
+  if (kind === CONNECTION_KINDS.ssh.kind) {
+    return closed ? SshConnectionOffIcon : SshConnectionIcon;
   }
   return closed ? ServerOff : Server;
 }

@@ -34,6 +34,8 @@ import {
   openDatabaseHomeTab,
   openSqlLibraryTab,
   openTableFoldersTab,
+  openRedisWorkspaceTab,
+  openSshWorkspaceTab,
   openSqlQueryTab,
   openTableDesignTab,
   openCreateTableTab,
@@ -184,7 +186,7 @@ import { createOperationNotices } from "./operationNotices.js";
 import { describeStatusMessage } from "./utils/statusMessages.js";
 
 import { SOURCE_SELECTION, useConnection } from "./composables/useConnection.js";
-import { connectionHasCapability } from "./utils/connectionKinds.js";
+import { connectionHasCapability, normalizeConnectionKind } from "./utils/connectionKinds.js";
 import { createDatabaseSwitchGlow, resolveSwitchGlow } from "./composables/useDatabaseSwitchGlow.js";
 import { databaseTextColorCss } from "./composables/databaseDecorationStore.js";
 import DatabaseGlowOverlay from "./components/DatabaseGlowOverlay.vue";
@@ -1421,6 +1423,70 @@ provide(TABLE_FOLDER_CONTEXT, tableFolderPage.context);
 
 function openTableFolderPage() {
   tableFolderPage.openPage();
+}
+
+function openWorkspaceConnection(connectionId, { forceNew = false, initialModal = "" } = {}) {
+  const connection = connections.value.find((item) => item.id === connectionId);
+  if (!connection) return;
+  const kind = normalizeConnectionKind(connection.kind, connection.url);
+  const title = connectionLabel(connection.id, connection.label || connection.host || connection.id);
+  if (kind === "redis") {
+    openRedisWorkspaceTab(
+      workspace,
+      {
+        connectionId: connection.id,
+        title,
+        host: connection.host || "127.0.0.1",
+        port: connection.port || "6379",
+        redisMode: connection.redisMode || "cluster",
+        initialModal,
+      },
+      { activate: true, paneId: workspace.focusedPaneId },
+    );
+    return;
+  }
+  if (kind === "ssh") {
+    openSshWorkspaceTab(
+      workspace,
+      {
+        connectionId: connection.id,
+        title,
+        host: connection.host || "192.168.1.243",
+        port: connection.port || "22",
+        username: connection.username || "root",
+        charset: connection.sshCharset || "utf8",
+        forceNew,
+        initialModal,
+      },
+      { activate: true, paneId: workspace.focusedPaneId },
+    );
+  }
+}
+
+function handleConnectionOpsAction({ connectionId, action }) {
+  if (action === "ops-open-redis") openWorkspaceConnection(connectionId);
+  else if (action === "ops-redis-status") openWorkspaceConnection(connectionId, { initialModal: "status" });
+  else if (action === "ops-redis-memory") openWorkspaceConnection(connectionId, { initialModal: "memory" });
+  else if (action === "ops-open-ssh") openWorkspaceConnection(connectionId);
+  else if (action === "ops-new-ssh-tab") openWorkspaceConnection(connectionId, { forceNew: true });
+  else if (action === "ops-ssh-monitor") openWorkspaceConnection(connectionId, { initialModal: "monitor" });
+}
+
+function openNewSshTabFromWorkspace(tab, paneId) {
+  if (!tab?.connectionId) return;
+  openSshWorkspaceTab(
+    workspace,
+    {
+      connectionId: tab.connectionId,
+      title: tab.title?.replace(/\s+#\d+$/, "") || tab.connectionId,
+      host: tab.host,
+      port: tab.port,
+      username: tab.username,
+      charset: tab.charset,
+      forceNew: true,
+    },
+    { activate: true, paneId: paneId || workspace.focusedPaneId },
+  );
 }
 
 async function openBackupCenter() {
@@ -6767,6 +6833,8 @@ onBeforeUnmount(() => {
         @reorder-connections="reorderConnections"
         @reorder-databases="reorderDatabases"
         @open-table="openTableFromSidebar"
+        @open-workspace-connection="openWorkspaceConnection($event)"
+        @connection-ops-action="handleConnectionOpsAction($event)"
         @open-tables="openTablesFromSidebar"
         @delete-tables="deleteHomeTables"
         @remove-connection="confirmRemoveConnection"
@@ -6873,6 +6941,7 @@ onBeforeUnmount(() => {
           @rename-sql-document="renameSqlDocument"
           @delete-sql-document="deleteSqlDocument"
           @open-sql-file="openSqlFile"
+          @open-new-ssh-tab="openNewSshTabFromWorkspace"
         />
         </WorkbenchErrorBoundary>
         <DatabaseGlowOverlay :playback="switchGlowPlayback" />

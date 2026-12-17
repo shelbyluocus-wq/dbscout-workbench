@@ -2,6 +2,7 @@
 // Never translate user data.
 import { releaseFlowZhTW } from "./releaseFlowMessages.js";
 import { wallpaperZhTW } from "./wallpaperMessages.js";
+import { opsWorkspaceZhTW } from "./opsWorkspaceMessages.js";
 
 export default Object.freeze({
   "blackcatMcp.httpUrl": "HTTP 位址（Cindy 等用戶端）",
@@ -2527,4 +2528,5 @@ export default Object.freeze({
   "select.empty": "無符合項目",
   ...releaseFlowZhTW,
   ...wallpaperZhTW,
+  ...opsWorkspaceZhTW,
 });

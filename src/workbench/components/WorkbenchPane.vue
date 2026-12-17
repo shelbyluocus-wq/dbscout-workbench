@@ -52,6 +52,8 @@ const SqlQueryWorkspace = defineAsyncComponent(() => import("./SqlQueryWorkspace
 const SqlQueryLibrary = defineAsyncComponent(() => import("./SqlQueryLibrary.vue"));
 const TableFolderPage = defineAsyncComponent(() => import("./TableFolderPage.vue"));
 const TableChangeHistoryView = defineAsyncComponent(() => import("./TableChangeHistoryView.vue"));
+const RedisWorkspace = defineAsyncComponent(() => import("./RedisWorkspace.vue"));
+const SshWorkspace = defineAsyncComponent(() => import("./SshWorkspace.vue"));
 
 const props = defineProps({
   pane: { type: Object, required: true },
@@ -137,6 +139,7 @@ const emit = defineEmits([
   "delete-sql-document",
   "open-sql-file",
   "open-table",
+  "open-new-ssh-tab",
 ]);
 
 const activeDataTab = computed(() => {
@@ -190,6 +193,8 @@ const paneHomeTab = computed(() => activeHomeTab.value || (props.tabs || []).fin
 const activeSqlTab = computed(() => (props.activeTab?.kind === "sql" ? props.activeTab : null));
 const activeSqlLibraryTab = computed(() => (props.activeTab?.kind === "sql-library" ? props.activeTab : null));
 const activeFoldersTab = computed(() => (props.activeTab?.kind === "folders" ? props.activeTab : null));
+const activeRedisTab = computed(() => (props.activeTab?.kind === "redis" ? props.activeTab : null));
+const activeSshTab = computed(() => (props.activeTab?.kind === "ssh" ? props.activeTab : null));
 const activeSourceTab = computed(() => activeDataTab.value || activeDesignTab.value);
 const activeDataReadOnly = computed(() => Boolean(activeDataTab.value?.readOnly || activeDataTab.value?.read_only));
 const activeSourceReadOnly = computed(() => Boolean(activeSourceTab.value?.readOnly || activeSourceTab.value?.read_only));
@@ -2332,6 +2337,19 @@ onMounted(() => emitPaneState());
       v-else-if="activeFoldersTab"
       :key="activeFoldersTab.id"
       :tab="activeFoldersTab"
+    />
+
+    <RedisWorkspace
+      v-else-if="activeRedisTab"
+      :key="activeRedisTab.id"
+      :tab="activeRedisTab"
+    />
+
+    <SshWorkspace
+      v-else-if="activeSshTab"
+      :key="activeSshTab.id"
+      :tab="activeSshTab"
+      @new-session="emit('open-new-ssh-tab', $event, pane.id)"
     />
 
     <section v-else-if="activeDesignTab" class="wb-pane-content-with-actions">

@@ -98,6 +98,7 @@ const emit = defineEmits([
   "delete-sql-document",
   "open-sql-file",
   "open-table",
+  "open-new-ssh-tab",
 ]);
 
 const draggingSplit = ref(null);
@@ -471,6 +472,7 @@ onBeforeUnmount(finishResize);
     @rename-sql-document="emit('rename-sql-document', $event)"
     @delete-sql-document="(...args) => emit('delete-sql-document', ...args)"
     @open-sql-file="(...args) => emit('open-sql-file', ...args)"
+    @open-new-ssh-tab="(...args) => emit('open-new-ssh-tab', ...args)"
   />
   </WorkbenchErrorBoundary>
 </template>

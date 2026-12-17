@@ -14,7 +14,7 @@ import { ensureContrast } from "../utils/systemAccentTheme.js";
 import { writeTableDrag } from "../utils/tableDragPayload.js";
 import { partitionTabs } from "../utils/tabOverflow.js";
 import { databaseDecorationIconComponent } from "./databaseDecorationIcons.js";
-import { DefaultDatabaseIcon } from "./workbenchIcons.js";
+import { DefaultDatabaseIcon, RedisConnectionIcon, SshConnectionIcon } from "./workbenchIcons.js";
 
 const props = defineProps({
   tabs: { type: Array, default: () => [] },
@@ -142,6 +142,8 @@ function tabKind(tab) {
   if (tab.kind === "sql") return "sql";
   if (tab.kind === "sql-library") return "sql-library";
   if (tab.kind === "folders") return "folders";
+  if (tab.kind === "redis") return "redis";
+  if (tab.kind === "ssh") return "ssh";
   return tab.kind === "design" ? "design" : "data";
 }
 
@@ -164,6 +166,8 @@ function tabTitle(tab) {
   if (tabKind(tab) === "sql-library") return t('m_6369c8800ff1');
   if (tabKind(tab) === "folders") return t('tableFolders.title');
   if (tabKind(tab) === "sql") return tab.title || tab.fileName || t('m_6369c8800ff1');
+  if (tabKind(tab) === "redis") return tab.title || tabConnectionLabel(tab) || "Redis";
+  if (tabKind(tab) === "ssh") return tab.title || tabConnectionLabel(tab) || "SSH";
   return formatTableTabTitle(tab, databaseLabel(tab.connectionId, tab.database));
 }
 
@@ -192,6 +196,8 @@ function tabMenuTag(tab) {
   if (tab.opening) return t('m_48de9f48a703');
   if (tabKind(tab) === "design") return t('m_56c255e19858');
   if (tabKind(tab) === "sql") return `SQL${tab.dirty ? " •" : ""}`;
+  if (tabKind(tab) === "redis") return "Redis";
+  if (tabKind(tab) === "ssh") return "SSH";
   return tab.relationFilter ? t('relations.tabTag') : "";
 }
 
@@ -251,6 +257,8 @@ function tabSourceTitle(tab) {
   if (tabKind(tab) === "sql-library") return t('m_7eb481889026');
   if (tabKind(tab) === "folders") return `${t('tableFolders.title')}\n${tabDatabaseLabel(tab)}`;
   if (tabKind(tab) === "sql") return tab.filePath || `${tab.connectionId || ""}/${tab.database || ""}`;
+  if (tabKind(tab) === "redis") return `${tabTitle(tab)} (${tab.host || "127.0.0.1"}:${tab.port || "6379"})`;
+  if (tabKind(tab) === "ssh") return `${tabTitle(tab)} (${tab.username || "root"}@${tab.host || "127.0.0.1"}:${tab.port || "22"})`;
   const display = formatTableTabTitle(tab, databaseLabel(tab.connectionId, tab.database));
   const source = `${tab.connectionId || ""}/${tab.database || ""}.${tab.createMode ? (tab.draft?.tableName || "") : tab.tableName}`;
   const detail = display && display !== source ? `${display}\n${source}` : source;
@@ -533,6 +541,17 @@ onBeforeUnmount(() => {
           <template v-else-if="tabKind(tab) === 'home'">
             <House class="wb-tab-home-icon" :size="16" :stroke-width="1.8" aria-hidden="true" />
             <span class="wb-tab-name">{{ tabTitle(tab) }}</span>
+          </template>
+          <template v-else-if="tabKind(tab) === 'redis' || tabKind(tab) === 'ssh'">
+            <component
+              :is="tabKind(tab) === 'redis' ? RedisConnectionIcon : SshConnectionIcon"
+              class="wb-tab-ops-icon"
+              :size="14"
+              :stroke-width="1.65"
+              aria-hidden="true"
+            />
+            <span class="wb-tab-name">{{ tabTitle(tab) }}</span>
+            <small class="wb-tab-kind">{{ tabKind(tab) === 'redis' ? 'Redis' : 'SSH' }}</small>
           </template>
           <template v-else>
             <span v-if="tab.opening" class="wb-tab-opening-spinner" aria-hidden="true"></span>

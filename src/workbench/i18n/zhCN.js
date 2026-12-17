@@ -1,6 +1,7 @@
 // Application-owned interface messages. Never translate user data.
 import { releaseFlowZhCN } from "./releaseFlowMessages.js";
 import { wallpaperZhCN } from "./wallpaperMessages.js";
+import { opsWorkspaceZhCN } from "./opsWorkspaceMessages.js";
 
 export default Object.freeze({
   "m_a49b9e3cc423": "展开全部连接",
@@ -2526,4 +2527,5 @@ export default Object.freeze({
   "select.empty": "无匹配项",
   ...releaseFlowZhCN,
   ...wallpaperZhCN,
+  ...opsWorkspaceZhCN,
 });

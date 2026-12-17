@@ -1,17 +1,21 @@
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
+  Activity,
   ArrowLeft,
+  BarChart3,
   Check,
   Database,
   Folder,
   FolderInput,
   FolderOutput,
   FolderPlus,
+  Info,
   Pencil,
   Plug,
   RefreshCw,
   SlidersHorizontal,
+  Terminal,
   Trash2,
   Unplug,
 } from "lucide-vue-next";
@@ -176,6 +180,28 @@ onBeforeUnmount(() => {
         <button v-else-if="connection.closable" type="button" role="menuitem" @click="choose('close')">
           <Unplug :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("connectionGroup.closeConnection") }}
         </button>
+        <template v-if="!connection.closed && connection.kind === 'redis'">
+          <button type="button" role="menuitem" @click="choose('ops-open-redis')">
+            <Database :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.openRedis") }}
+          </button>
+          <button type="button" role="menuitem" @click="choose('ops-redis-status')">
+            <Info :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.redisStatus") }}
+          </button>
+          <button type="button" role="menuitem" @click="choose('ops-redis-memory')">
+            <BarChart3 :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.redisMemory") }}
+          </button>
+        </template>
+        <template v-else-if="!connection.closed && connection.kind === 'ssh'">
+          <button type="button" role="menuitem" @click="choose('ops-open-ssh')">
+            <Terminal :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.openSsh") }}
+          </button>
+          <button type="button" role="menuitem" @click="choose('ops-new-ssh-tab')">
+            <Terminal :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.newSshTab") }}
+          </button>
+          <button type="button" role="menuitem" @click="choose('ops-ssh-monitor')">
+            <Activity :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("ops.menu.sshMonitor") }}
+          </button>
+        </template>
         <button v-if="!connection.closed && connection.canManageDatabase" type="button" role="menuitem" @click="choose('new-database')">
           <Database :size="14" class="wb-context-icon" aria-hidden="true" />{{ t("databaseManage.createAction") }}
         </button>

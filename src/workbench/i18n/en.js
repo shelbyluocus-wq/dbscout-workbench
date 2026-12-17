@@ -1,6 +1,7 @@
 // Application-owned interface messages. Never translate user data.
 import { releaseFlowEn } from "./releaseFlowMessages.js";
 import { wallpaperEn } from "./wallpaperMessages.js";
+import { opsWorkspaceEn } from "./opsWorkspaceMessages.js";
 
 export default Object.freeze({
   "blackcatMcp.httpUrl": "HTTP URL (Cindy and other clients)",
@@ -2526,4 +2527,5 @@ export default Object.freeze({
   "select.empty": "No matching options",
   ...releaseFlowEn,
   ...wallpaperEn,
+  ...opsWorkspaceEn,
 });

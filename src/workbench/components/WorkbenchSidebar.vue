@@ -50,7 +50,7 @@ import {
 } from "../composables/connectionGroupStore.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { connectionIdentityKey } from "../utils/connectionIdentity.js";
-import { CONNECTION_KINDS, connectionKindBadge, normalizeConnectionKind } from "../utils/connectionKinds.js";
+import { CONNECTION_KINDS, connectionKindBadge, isWorkspaceConnectionKind, normalizeConnectionKind } from "../utils/connectionKinds.js";
 import { beginDatabaseDrag, endDatabaseDrag } from "../utils/databaseDragPayload.js";
 import { useAliases } from "../composables/aliasStore.js";
 import { databaseTextColorCss, resolveDatabaseDecoration, useDatabaseDecorations } from "../composables/databaseDecorationStore.js";
@@ -103,6 +103,8 @@ const emit = defineEmits([
   "expand-connection",
   "expand-all-connections",
   "open-table",
+  "open-workspace-connection",
+  "connection-ops-action",
   "search-values",
   "cancel-search-values",
   "open-schema-result",
@@ -600,13 +602,15 @@ function closeConnectionMenu({ restoreFocus = false } = {}) {
 const menuConnection = computed(() => {
   const connection = props.connections.find((item) => item.id === connectionMenu.connectionId);
   if (!connection) return null;
+  const kind = normalizeConnectionKind(connection.kind, connection.url);
   return {
     id: connection.id,
+    kind,
     label: connectionLabel(connection.id, connection.label),
     closed: Boolean(connection.closed),
     closable: !connection.closed && !connection.sampleData,
     editable: !connection.sampleData,
-    canManageDatabase: normalizeConnectionKind(connection.kind) === CONNECTION_KINDS.mysql.kind && !connection.readOnly,
+    canManageDatabase: kind === CONNECTION_KINDS.mysql.kind && !connection.readOnly,
     groupId: connectionGroupId(connection),
   };
 });
@@ -625,6 +629,16 @@ function onConnectionMenuSelect({ action, groupId = "" }) {
   closeConnectionMenu({ restoreFocus: keepFocus });
   if (action === "open") openConnectionRow(connectionId);
   else if (action === "close") emit("connection-close", { connectionIds: [connectionId] });
+  else if (
+    action === "ops-open-redis"
+    || action === "ops-redis-status"
+    || action === "ops-redis-memory"
+    || action === "ops-open-ssh"
+    || action === "ops-new-ssh-tab"
+    || action === "ops-ssh-monitor"
+  ) {
+    emit("connection-ops-action", { connectionId, action });
+  }
   else if (action === "new-database") emit("create-database", { connectionId });
   else if (action === "edit") emit("edit-connection", { connectionId });
   else if (action === "new-group") createGroup([connectionId]);
@@ -673,8 +687,19 @@ function connectionFetchError(connectionId) {
   return props.databaseFetchErrors?.[connectionId] || null;
 }
 
+function isWorkspaceConnection(connection) {
+  return isWorkspaceConnectionKind(connection?.kind);
+}
+
+function isWorkspaceConnectionActive(connection) {
+  if (!isWorkspaceConnection(connection)) return false;
+  return props.activeTab?.connectionId === connection.id
+    && (props.activeTab?.kind === "redis" || props.activeTab?.kind === "ssh");
+}
+
 // A closed connection unfolds only to show it opening or why it failed to.
 function isConnectionBranchShown(connection) {
+  if (isWorkspaceConnection(connection)) return false;
   if (!isConnectionExpanded(treeState, connection.id, effectiveActiveConnectionId.value)) return false;
   return !connection.closed || isConnectionLoading(connection.id) || Boolean(connectionFetchError(connection.id));
 }
@@ -1160,6 +1185,13 @@ function onConnectionClick(connectionId) {
       return;
     }
     openConnectionRow(connectionId);
+    if (isWorkspaceConnection(connection)) {
+      emit("open-workspace-connection", connectionId);
+    }
+    return;
+  }
+  if (isWorkspaceConnection(connection)) {
+    emit("open-workspace-connection", connectionId);
     return;
   }
   if (connection && !connection.connected && connection.saved) {
@@ -2006,6 +2038,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               itemGroupId,
               groupEnd,
               connection.id === selectedConnectionId,
+              isWorkspaceConnectionActive(connection),
               connection.id === effectiveActiveConnectionId,
               isConnectionBranchShown(connection),
               connection.id === currentDatabaseTarget.connectionId ? currentDatabaseKey : '',
@@ -2075,7 +2108,9 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             class="wb-tree-row wb-connection-node"
             :class="[
               {
-                active: connection.id === selectedConnectionId,
+                active: isWorkspaceConnection(connection)
+                  ? isWorkspaceConnectionActive(connection)
+                  : connection.id === selectedConnectionId,
                 'is-connected': !connection.closed && connection.connected !== false,
                 'is-closed': connection.closed,
                 'has-engine-badge': Boolean(connectionEngineBadge(connection)),
@@ -2083,13 +2118,13 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               dragRowClass('connection', connection.id),
             ]"
             :title="connectionTooltip(connection)"
-            :aria-expanded="isConnectionExpanded(treeState, connection.id, effectiveActiveConnectionId) && isConnectionBranchShown(connection)"
+            :aria-expanded="isWorkspaceConnection(connection) ? undefined : isConnectionExpanded(treeState, connection.id, effectiveActiveConnectionId) && isConnectionBranchShown(connection)"
             @pointerdown="onPointerDragStart('connection', connection.id, $event)"
             @click="onConnectionClick(connection.id)"
             @keydown="handleConnectionKeydown($event, connection.id)"
             @contextmenu.prevent.stop="openConnectionMenu($event, connection)"
           >
-            <span class="wb-tree-chevron" :class="{ 'is-open': isConnectionBranchShown(connection) }" aria-hidden="true"></span>
+            <span class="wb-tree-chevron" :class="{ 'is-open': isConnectionBranchShown(connection), 'is-leaf': isWorkspaceConnection(connection) }" aria-hidden="true"></span>
             <component :is="connectionTreeIcon(connection)" :size="15" class="wb-tree-kind-icon" aria-hidden="true" />
             <span class="wb-alias-copy" :class="{ 'has-alias': getConnectionAlias(connection.id) }">
               <span class="wb-tree-label">{{ connectionLabel(connection.id, connection.label) }}</span>

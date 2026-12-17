@@ -1,6 +1,7 @@
 import { createApp, watch } from "vue";
 import MySqlWorkbench from "./workbench/MySqlWorkbench.vue";
 import "./workbench/workbench.css";
+import "./workbench/opsWorkspaces.css";
 
 import { language } from "./workbench/i18n/index.js";
 import { detectDesktopPlatform } from "./workbench/utils/desktopPlatform.js";

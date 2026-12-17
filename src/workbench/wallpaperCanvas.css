@@ -114,7 +114,9 @@
   .wb-sql-library, .wb-sql-library-header, .wb-sql-library-toolbar, .wb-sql-library-scroll,
   .wb-sql-library-section, .wb-sql-workspace, .wb-sql-toolbar, .wb-sql-filebar, .wb-sql-editor-pane,
   .wb-sql-code-editor, .wb-sql-output, .wb-sql-result-scroll, .wb-design-editor, .wb-design-header, .wb-design-grid-wrap,
-  .wb-folder-page, .wb-inspector-table-status
+  .wb-folder-page, .wb-inspector-table-status,
+  .wb-redis-workspace, .wb-redis-header, .wb-redis-sidebar, .wb-redis-detail,
+  .wb-ssh-workspace, .wb-ssh-header, .wb-ssh-files
 ) { background: transparent; }
 .mysql-workbench.has-wallpaper .wb-design-grid tbody tr:not(:hover, .is-selected) td { background: transparent; }
 /* Pages with opaque headers follow the sheet's rounded corner themselves. */

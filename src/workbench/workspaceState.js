@@ -326,6 +326,103 @@ export function openTableFoldersTab(state, { connectionId = "", database = "", f
   return tab;
 }
 
+export function openRedisWorkspaceTab(
+  state,
+  {
+    connectionId = "",
+    title = "",
+    host = "",
+    port = "6379",
+    redisMode = "cluster",
+    initialModal = "",
+  } = {},
+  { activate = true, paneId = "" } = {},
+) {
+  if (!state) return null;
+  const safeConnectionId = String(connectionId || "").trim();
+  if (!safeConnectionId) return null;
+  const existing = state.tabs.find((tab) => tab.kind === "redis" && tab.connectionId === safeConnectionId);
+  if (existing) {
+    if (title) existing.title = title;
+    if (initialModal) {
+      existing.modalRequest = { type: initialModal, seq: (existing.modalRequest?.seq || 0) + 1 };
+    }
+    const ownerPane = Object.values(state.panes || {}).find((pane) => pane.tabIds?.includes(existing.id));
+    if (activate) addTabToPane(state, ownerPane?.id || ensurePane(state, paneId).id, existing.id, { activate: true });
+    return existing;
+  }
+  const pane = ensurePane(state, paneId);
+  const tab = {
+    id: `tab-${state.nextTabSeq++}`,
+    kind: "redis",
+    connectionId: safeConnectionId,
+    database: "",
+    tableName: "",
+    tableKey: "",
+    tabKey: tabKey("redis", safeConnectionId),
+    title: String(title || host || "Redis"),
+    host: String(host || "127.0.0.1"),
+    port: String(port || "6379"),
+    redisMode: redisMode === "single" ? "single" : "cluster",
+    modalRequest: initialModal ? { type: initialModal, seq: 1 } : null,
+  };
+  state.tabs.push(tab);
+  addTabToPane(state, pane.id, tab.id, { activate });
+  return tab;
+}
+
+export function openSshWorkspaceTab(
+  state,
+  {
+    connectionId = "",
+    title = "",
+    host = "",
+    port = "22",
+    username = "root",
+    charset = "utf8",
+    forceNew = false,
+    initialModal = "",
+  } = {},
+  { activate = true, paneId = "" } = {},
+) {
+  if (!state) return null;
+  const safeConnectionId = String(connectionId || "").trim();
+  if (!safeConnectionId) return null;
+  const existingTabs = state.tabs.filter((tab) => tab.kind === "ssh" && tab.connectionId === safeConnectionId);
+  if (!forceNew && existingTabs.length) {
+    const existing = existingTabs[0];
+    if (initialModal) {
+      existing.modalRequest = { type: initialModal, seq: (existing.modalRequest?.seq || 0) + 1 };
+    }
+    const ownerPane = Object.values(state.panes || {}).find((pane) => pane.tabIds?.includes(existing.id));
+    if (activate) addTabToPane(state, ownerPane?.id || ensurePane(state, paneId).id, existing.id, { activate: true });
+    return existing;
+  }
+  const pane = ensurePane(state, paneId);
+  const nextSeq = existingTabs.reduce((max, tab) => Math.max(max, Number(tab.sessionSeq) || 1), 0) + 1;
+  const baseTitle = String(title || `${username || "root"}@${host || "127.0.0.1"}`);
+  const tab = {
+    id: `tab-${state.nextTabSeq++}`,
+    kind: "ssh",
+    connectionId: safeConnectionId,
+    database: "",
+    tableName: "",
+    tableKey: "",
+    sessionSeq: nextSeq,
+    sessionId: `${safeConnectionId}-ssh-${nextSeq}-${Date.now()}`,
+    tabKey: tabKey("ssh", `${safeConnectionId}:${nextSeq}`),
+    title: nextSeq > 1 ? `${baseTitle} #${nextSeq}` : baseTitle,
+    host: String(host || "127.0.0.1"),
+    port: String(port || "22"),
+    username: String(username || "root"),
+    charset: charset === "gbk" ? "gbk" : "utf8",
+    modalRequest: initialModal ? { type: initialModal, seq: 1 } : null,
+  };
+  state.tabs.push(tab);
+  addTabToPane(state, pane.id, tab.id, { activate });
+  return tab;
+}
+
 function createHomeTab({ id, connectionId = "", database = "", readOnly = false }) {
   const sourceKey = databaseKey(connectionId, database);
   const safeDatabase = String(database || "").trim();
