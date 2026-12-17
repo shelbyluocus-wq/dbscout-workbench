@@ -50,6 +50,10 @@ fn agent_database_target(
             .map(AgentDatabaseTarget::ClickHouse)
             .ok_or_else(|| "missing clickhouse url".to_string()),
         DatabaseKind::MongoDb => Err("MongoDB is not supported by the assistant yet".into()),
+        DatabaseKind::Redis | DatabaseKind::Ssh => Err(format!(
+            "{} is not supported by the assistant yet",
+            connection.kind.label()
+        )),
     }
 }
 
@@ -1496,6 +1500,9 @@ mod tests {
             mysql_url: mysql_url.map(str::to_string),
             clickhouse_url: clickhouse_url.map(str::to_string),
             mongodb_url: None,
+            redis_url: None,
+            ssh_url: None,
+            ops_options: None,
             database: Some("analytics".into()),
         }
     }

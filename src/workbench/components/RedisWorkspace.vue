@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Activity,
   BarChart3,
@@ -20,27 +20,21 @@ import {
 } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
+import { invokeWorkbench, listenWorkbenchEvent } from "../utils/tauriBridge.js";
 import { RedisConnectionIcon } from "./workbenchIcons.js";
 import RedisValueTreeNode from "./RedisValueTreeNode.vue";
 import RedisCreateKeyDialog from "./RedisCreateKeyDialog.vue";
 import RedisMemoryModal from "./RedisMemoryModal.vue";
 import RedisServerInfoModal from "./RedisServerInfoModal.vue";
-import {
-  analyzeMockRedisMemory,
-  deleteMockRedisKey,
-  getMockRedisConnectionMeta,
-  getMockRedisHistories,
-  getMockRedisKeyDetail,
-  getMockRedisServerStatus,
-  saveMockRedisKey,
-  scanMockRedisKeys,
-} from "../mock/mockOpsTools.js";
 
 const props = defineProps({
   tab: { type: Object, required: true },
 });
 
 const { confirm: confirmDialog } = useConfirm();
+
+const REDIS_HISTORY_STORAGE_KEY = "dbscout.redis.history.v1";
+const REDIS_HISTORY_LIMIT = 200;
 
 const TYPE_FILTERS = [
   { id: "all", label: () => t("redis.filterAll") },
@@ -53,9 +47,20 @@ const TYPE_FILTERS = [
 ];
 
 const connectionId = computed(() => String(props.tab.connectionId || ""));
-const meta = computed(() => getMockRedisConnectionMeta(connectionId.value));
+const connectSummary = ref({
+  mode: props.tab.redisMode === "single" ? "single" : "cluster",
+  nodes: [],
+  slowLink: false,
+  warnings: [],
+  usedMemoryHuman: "-",
+  totalKeys: 0,
+});
 const connected = ref(true);
+const connecting = ref(false);
 const scanning = ref(false);
+const loadingDetail = ref(false);
+const saving = ref(false);
+const workspaceError = ref("");
 const pattern = ref("*");
 const limit = ref(50);
 const typeFilter = ref("all");
@@ -80,6 +85,7 @@ const leftPaneWidth = ref(320);
 const createOpen = ref(false);
 const memoryOpen = ref(false);
 const memoryAnalyzing = ref(false);
+const memoryProgress = ref({ percent: 0, node: "", nodeIndex: 0, nodeTotal: 1, scanned: 0 });
 const memoryResult = ref({ usages: [], summary: null });
 const statusOpen = ref(false);
 const serverStatus = ref(null);
@@ -87,47 +93,226 @@ const importInputRef = ref(null);
 const treeContextMenu = ref({ open: false, x: 0, y: 0, node: null });
 
 let splitterCleanup = null;
+let unlistenMemoryProgress = null;
+let activeScanToken = 0;
+let activeDetailToken = 0;
 
-function runScan(selectFirst = false) {
-  if (!connected.value) return;
-  scanning.value = meta.value.slowLink;
-  keys.value = scanMockRedisKeys(connectionId.value, {
-    pattern: pattern.value,
-    limit: Number(limit.value) || 50,
-    typeFilter: typeFilter.value,
-  });
-  window.setTimeout(() => { scanning.value = false; }, meta.value.slowLink ? 320 : 0);
-  if (selectFirst && keys.value.length && !keys.value.some((k) => k.key === selectedKey.value)) {
-    selectKey(keys.value[0].key);
+function readAllHistoryMap() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(REDIS_HISTORY_STORAGE_KEY) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
-function selectKey(key) {
-  selectedKey.value = key;
-  isEditing.value = false;
-  editError.value = "";
-  const next = getMockRedisKeyDetail(connectionId.value, key);
-  detail.value = next;
-  if (next) {
-    editDraft.value = formatRawValue(next.value);
-    editTtlDraft.value = String(next.ttl ?? -1);
-    initDefaultExpandedTree();
-  }
+function demoSeedHistories(cid) {
+  if (!cid.startsWith("demo-redis")) return [];
+  const now = Date.now();
+  return [
+    {
+      index: 3,
+      time: now - 14 * 60 * 1000,
+      key: "player:profile:100842",
+      type: "hash",
+      ttl: 6500,
+      action: "modify",
+      valueText: JSON.stringify({
+        uid: "100842",
+        nickname: "炽羽长风",
+        level: "87",
+        power: "4150200",
+        guild_id: "4001",
+      }, null, 2),
+    },
+    {
+      index: 2,
+      time: now - 52 * 60 * 1000,
+      key: "cfg:hotfix:v214",
+      type: "ReJSON-RL",
+      ttl: -1,
+      action: "modify",
+      valueText: JSON.stringify({
+        version: "2.14.7",
+        enabled: true,
+        switches: { cross_guild_war: true, double_drop_rate: 1.5, maintenance_notice: false },
+      }, null, 2),
+    },
+    {
+      index: 1,
+      time: now - 3 * 60 * 60 * 1000,
+      key: "temp:gm_test_reward_s4",
+      type: "string",
+      ttl: 600,
+      action: "delete",
+      valueText: "{\"rewardId\":1001,\"count\":500}",
+    },
+  ];
 }
 
 function reloadHistories() {
-  histories.value = getMockRedisHistories(connectionId.value);
+  const cid = connectionId.value;
+  if (!cid) {
+    histories.value = [];
+    return;
+  }
+  const map = readAllHistoryMap();
+  if (Array.isArray(map[cid])) {
+    histories.value = map[cid];
+  } else {
+    const seeded = demoSeedHistories(cid);
+    histories.value = seeded;
+    if (seeded.length) {
+      map[cid] = seeded;
+      try {
+        localStorage.setItem(REDIS_HISTORY_STORAGE_KEY, JSON.stringify(map));
+      } catch {
+        /* ignore storage quota */
+      }
+    }
+  }
 }
 
-onMounted(() => {
+function recordLocalHistory(entry, action) {
+  const cid = connectionId.value;
+  if (!cid || !entry?.key) return;
+  const map = readAllHistoryMap();
+  const list = Array.isArray(map[cid]) ? [...map[cid]] : [...histories.value];
+  const nextIndex = (list[0]?.index || 0) + 1;
+  list.unshift({
+    index: nextIndex,
+    time: Date.now(),
+    key: entry.key,
+    type: entry.type,
+    ttl: Number.isInteger(Number(entry.ttl)) ? Number(entry.ttl) : -1,
+    action,
+    valueText: formatRawValue(entry.value),
+  });
+  const trimmed = list.slice(0, REDIS_HISTORY_LIMIT);
+  map[cid] = trimmed;
+  histories.value = trimmed;
+  try {
+    localStorage.setItem(REDIS_HISTORY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
+async function connectWorkspace(selectFirst = true) {
+  const cid = connectionId.value;
+  if (!cid) return;
+  connecting.value = true;
+  workspaceError.value = "";
+  try {
+    const summary = await invokeWorkbench("redis_connect", { connectionId: cid });
+    connectSummary.value = {
+      mode: summary?.mode || (props.tab.redisMode === "single" ? "single" : "cluster"),
+      nodes: Array.isArray(summary?.nodes) ? summary.nodes : [],
+      slowLink: Boolean(summary?.slowLink),
+      warnings: Array.isArray(summary?.warnings) ? summary.warnings : [],
+      usedMemoryHuman: summary?.usedMemoryHuman || "-",
+      totalKeys: Number(summary?.totalKeys || 0),
+    };
+    connected.value = true;
+    await runScan(selectFirst);
+  } catch (err) {
+    connected.value = false;
+    workspaceError.value = String(err?.message || err || "连接 Redis 失败");
+  } finally {
+    connecting.value = false;
+  }
+}
+
+async function disconnectWorkspace() {
+  const cid = connectionId.value;
+  connected.value = false;
+  if (!cid) return;
+  try {
+    await invokeWorkbench("redis_disconnect", { connectionId: cid });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function toggleConnectionState() {
+  if (connected.value) {
+    await disconnectWorkspace();
+  } else {
+    await connectWorkspace(false);
+  }
+}
+
+async function runScan(selectFirst = false) {
+  if (!connected.value || !connectionId.value) return;
+  const token = ++activeScanToken;
+  scanning.value = true;
+  workspaceError.value = "";
+  try {
+    const result = await invokeWorkbench("redis_scan_keys", {
+      connectionId: connectionId.value,
+      pattern: pattern.value || "*",
+      limit: Number(limit.value) || 50,
+      typeFilter: typeFilter.value,
+    });
+    if (token !== activeScanToken) return;
+    keys.value = Array.isArray(result) ? result : [];
+    if (selectFirst && keys.value.length && !keys.value.some((k) => k.key === selectedKey.value)) {
+      await selectKey(keys.value[0].key);
+    }
+  } catch (err) {
+    if (token !== activeScanToken) return;
+    workspaceError.value = String(err?.message || err || "扫描 Redis Key 失败");
+  } finally {
+    if (token === activeScanToken) scanning.value = false;
+  }
+}
+
+async function selectKey(key, { safePreview } = {}) {
+  if (!key || !connectionId.value) return;
+  const token = ++activeDetailToken;
+  selectedKey.value = key;
+  isEditing.value = false;
+  editError.value = "";
+  loadingDetail.value = true;
+  try {
+    const payload = { connectionId: connectionId.value, key };
+    if (typeof safePreview === "boolean") payload.safePreview = safePreview;
+    const next = await invokeWorkbench("redis_get_key", payload);
+    if (token !== activeDetailToken) return;
+    detail.value = next;
+    if (next) {
+      editDraft.value = formatRawValue(next.value);
+      editTtlDraft.value = String(next.ttl ?? -1);
+      initDefaultExpandedTree();
+    }
+  } catch (err) {
+    if (token !== activeDetailToken) return;
+    editError.value = String(err?.message || err || "读取 Key 详情失败");
+  } finally {
+    if (token === activeDetailToken) loadingDetail.value = false;
+  }
+}
+
+onMounted(async () => {
   reloadHistories();
-  serverStatus.value = getMockRedisServerStatus(connectionId.value);
-  runScan(true);
   document.addEventListener("pointerdown", closeTreeMenuOnOutside, true);
+  unlistenMemoryProgress = await listenWorkbenchEvent("redis-memory-progress", (event) => {
+    const payload = event?.payload;
+    if (!payload || payload.connectionId !== connectionId.value) return;
+    memoryProgress.value = {
+      percent: Number(payload.percent) || 12,
+      node: payload.node || "Redis",
+      nodeIndex: Number(payload.nodeIndex) || 0,
+      nodeTotal: Number(payload.nodeTotal) || 1,
+      scanned: Number(payload.scanned) || 0,
+    };
+  });
+  await connectWorkspace(true);
 });
 
 onBeforeUnmount(() => {
   splitterCleanup?.();
+  unlistenMemoryProgress?.();
   document.removeEventListener("pointerdown", closeTreeMenuOnOutside, true);
 });
 
@@ -135,19 +320,23 @@ watch(
   () => props.tab.modalRequest?.seq,
   () => {
     const req = props.tab.modalRequest?.type;
-    if (req === "memory") openMemoryAnalysis();
-    else if (req === "status") openServerStatus();
+    if (req === "memory") void openMemoryAnalysis();
+    else if (req === "status") void openServerStatus();
   },
   { immediate: true },
 );
 
 watch([connectionId], () => {
   reloadHistories();
-  serverStatus.value = getMockRedisServerStatus(connectionId.value);
-  runScan(true);
+  selectedKey.value = "";
+  detail.value = null;
+  keys.value = [];
+  void connectWorkspace(true);
 });
 
-watch(typeFilter, () => runScan(false));
+watch(typeFilter, () => {
+  void runScan(false);
+});
 
 function closeTreeMenuOnOutside(event) {
   if (!treeContextMenu.value.open) return;
@@ -306,55 +495,99 @@ function cancelEditing() {
   }
 }
 
-function saveEdits() {
-  if (!detail.value?.editable) return;
+async function saveEdits() {
+  if (!detail.value?.editable || saving.value) return;
   const parsedTtl = Number(editTtlDraft.value);
   if (!Number.isInteger(parsedTtl) || parsedTtl < -1) {
     editError.value = "TTL 必须是 -1 或非负整数秒";
     return;
   }
+  saving.value = true;
+  editError.value = "";
   try {
     const nextValue = detail.value.type === "string" ? editDraft.value : JSON.parse(editDraft.value);
-    const updated = saveMockRedisKey(connectionId.value, {
+    const snapshot = {
       key: detail.value.key,
       type: detail.value.type,
-      value: nextValue,
-      ttl: parsedTtl,
+      ttl: detail.value.ttl,
+      value: detail.value.value,
+    };
+    const updated = await invokeWorkbench("redis_set_key", {
+      request: {
+        connectionId: connectionId.value,
+        key: detail.value.key,
+        type: detail.value.type,
+        value: nextValue,
+        ttl: parsedTtl,
+      },
     });
+    recordLocalHistory(snapshot, "modify");
     detail.value = updated;
     isEditing.value = false;
-    editError.value = "";
-    reloadHistories();
-    runScan(false);
+    await runScan(false);
     initDefaultExpandedTree();
   } catch (err) {
     editError.value = String(err?.message || err);
+  } finally {
+    saving.value = false;
   }
 }
 
 async function handleDeleteKey() {
   if (!detail.value) return;
-  const targetKey = detail.value.key;
+  const snapshot = {
+    key: detail.value.key,
+    type: detail.value.type,
+    ttl: detail.value.ttl,
+    value: detail.value.value,
+  };
   const ok = await confirmDialog({
     title: t("redis.deleteConfirmTitle"),
-    message: t("redis.deleteConfirmMessage", { key: targetKey }),
+    message: t("redis.deleteConfirmMessage", { key: snapshot.key }),
     confirmText: t("redis.delete"),
     cancelText: t("redis.cancel"),
     danger: true,
   });
   if (!ok) return;
-  deleteMockRedisKey(connectionId.value, targetKey);
-  reloadHistories();
-  selectedKey.value = "";
-  detail.value = null;
-  runScan(true);
+  try {
+    recordLocalHistory(snapshot, "delete");
+    await invokeWorkbench("redis_delete_key", {
+      connectionId: connectionId.value,
+      key: snapshot.key,
+      confirm: true,
+    });
+    selectedKey.value = "";
+    detail.value = null;
+    await runScan(true);
+  } catch (err) {
+    editError.value = String(err?.message || err);
+  }
 }
 
-function handleCreateSubmit(payload) {
-  const created = saveMockRedisKey(connectionId.value, { ...payload, recordHistory: false });
-  createOpen.value = false;
-  runScan(false);
-  if (created) selectKey(created.key);
+async function handleCreateSubmit(payload) {
+  saving.value = true;
+  editError.value = "";
+  try {
+    const created = await invokeWorkbench("redis_set_key", {
+      request: {
+        connectionId: connectionId.value,
+        ...payload,
+      },
+    });
+    createOpen.value = false;
+    await runScan(false);
+    if (created?.key) {
+      detail.value = created;
+      selectedKey.value = created.key;
+      editDraft.value = formatRawValue(created.value);
+      editTtlDraft.value = String(created.ttl ?? -1);
+      initDefaultExpandedTree();
+    }
+  } catch (err) {
+    editError.value = String(err?.message || err);
+  } finally {
+    saving.value = false;
+  }
 }
 
 function handleExportKey() {
@@ -384,16 +617,33 @@ async function handleImportFile(event) {
   try {
     const parsed = JSON.parse(await file.text());
     if (parsed?.key && parsed?.type) {
-      const saved = saveMockRedisKey(connectionId.value, {
-        key: String(parsed.key),
-        type: String(parsed.type),
-        value: parsed.value,
-        ttl: typeof parsed.ttl === "number" ? parsed.ttl : -1,
+      // Snapshot existing value if present
+      try {
+        const existing = await invokeWorkbench("redis_get_key", {
+          connectionId: connectionId.value,
+          key: String(parsed.key),
+          safePreview: true,
+        });
+        if (existing) recordLocalHistory(existing, "modify");
+      } catch {
+        /* key may not exist yet */
+      }
+      const saved = await invokeWorkbench("redis_set_key", {
+        request: {
+          connectionId: connectionId.value,
+          key: String(parsed.key),
+          type: String(parsed.type),
+          value: parsed.value,
+          ttl: typeof parsed.ttl === "number" ? parsed.ttl : -1,
+        },
       });
-      reloadHistories();
-      runScan(false);
-      if (saved) selectKey(saved.key);
+      await runScan(false);
+      if (saved?.key) {
+        await selectKey(saved.key);
+      }
     }
+  } catch (err) {
+    workspaceError.value = String(err?.message || err);
   } finally {
     if (importInputRef.value) importInputRef.value.value = "";
   }
@@ -444,44 +694,84 @@ async function restoreHistoryItem(item) {
     cancelText: t("redis.cancel"),
   });
   if (!ok) return;
-  const value = item.type === "string" ? item.valueText : JSON.parse(item.valueText);
-  const restored = saveMockRedisKey(connectionId.value, {
-    key: item.key,
-    type: item.type,
-    value,
-    ttl: item.ttl,
-  });
-  reloadHistories();
-  runScan(false);
-  if (restored) {
-    selectKey(restored.key);
-    activeSubTab.value = "tree";
+  try {
+    try {
+      const existing = await invokeWorkbench("redis_get_key", {
+        connectionId: connectionId.value,
+        key: item.key,
+        safePreview: true,
+      });
+      if (existing) recordLocalHistory(existing, "modify");
+    } catch {
+      /* key may have been deleted */
+    }
+    const value = item.type === "string" ? item.valueText : JSON.parse(item.valueText);
+    const restored = await invokeWorkbench("redis_set_key", {
+      request: {
+        connectionId: connectionId.value,
+        key: item.key,
+        type: item.type,
+        value,
+        ttl: item.ttl,
+      },
+    });
+    await runScan(false);
+    if (restored?.key) {
+      detail.value = restored;
+      selectedKey.value = restored.key;
+      activeSubTab.value = "tree";
+      initDefaultExpandedTree();
+    }
+  } catch (err) {
+    editError.value = String(err?.message || err);
   }
 }
 
 // ── Modals & Clipboard ─────────────────────────────────────────────────────
 
-function openMemoryAnalysis() {
+async function openMemoryAnalysis() {
+  if (!connectionId.value) return;
   memoryOpen.value = true;
   memoryAnalyzing.value = true;
-  window.setTimeout(() => {
-    memoryResult.value = analyzeMockRedisMemory(connectionId.value, pattern.value || "*");
+  memoryProgress.value = {
+    percent: 8,
+    node: connectSummary.value.nodes[0] || "Redis",
+    nodeIndex: 0,
+    nodeTotal: connectSummary.value.nodes.length || 1,
+    scanned: 0,
+  };
+  try {
+    const result = await invokeWorkbench("redis_analyze_memory", {
+      connectionId: connectionId.value,
+      pattern: pattern.value || "*",
+    });
+    memoryResult.value = result || { usages: [], summary: null };
+  } catch (err) {
+    workspaceError.value = String(err?.message || err);
+  } finally {
     memoryAnalyzing.value = false;
-  }, 260);
+  }
 }
 
-function openServerStatus() {
-  serverStatus.value = getMockRedisServerStatus(connectionId.value);
+async function openServerStatus() {
+  if (!connectionId.value) return;
   statusOpen.value = true;
+  try {
+    serverStatus.value = await invokeWorkbench("redis_status", {
+      connectionId: connectionId.value,
+    });
+  } catch (err) {
+    workspaceError.value = String(err?.message || err);
+  }
 }
 
-function jumpToMemoryKey(key) {
+async function jumpToMemoryKey(key) {
   memoryOpen.value = false;
   if (!keys.value.some((item) => item.key === key)) {
     pattern.value = key;
-    runScan(false);
+    await runScan(false);
   }
-  selectKey(key);
+  await selectKey(key);
 }
 
 async function copyString(text, token) {
@@ -539,14 +829,14 @@ function startResizeLeft(event) {
         <strong class="wb-ops-header-title">{{ tab.title }}</strong>
         <span class="wb-ops-status-pill" :class="{ 'is-online': connected }">
           <span class="wb-ops-status-dot" aria-hidden="true"></span>
-          <span>{{ connected ? t("redis.connected") : t("redis.disconnected") }}</span>
+          <span>{{ connecting ? t("redis.connecting") : connected ? t("redis.connected") : t("redis.disconnected") }}</span>
         </span>
         <span class="wb-ops-meta-chip">
-          {{ meta.mode === "cluster" ? t("redis.modeCluster", { count: meta.nodes.length }) : t("redis.modeSingle") }}
+          {{ connectSummary.mode === "cluster" ? t("redis.modeCluster", { count: connectSummary.nodes.length || 1 }) : t("redis.modeSingle") }}
         </span>
-        <span v-if="meta.slowLink" class="wb-ops-meta-chip is-warn">{{ t("redis.slowLink") }}</span>
-        <span v-if="serverStatus && connected" class="wb-ops-meta-stats is-tabular">
-          {{ meta.totalKeys.toLocaleString() }} Keys · {{ meta.usedMemoryHuman }}
+        <span v-if="connectSummary.slowLink" class="wb-ops-meta-chip is-warn">{{ t("redis.slowLink") }}</span>
+        <span v-if="connected" class="wb-ops-meta-stats is-tabular">
+          {{ (serverStatus?.totalKeys ?? connectSummary.totalKeys).toLocaleString() }} Keys · {{ serverStatus?.usedMemoryHuman || connectSummary.usedMemoryHuman }}
         </span>
       </div>
 
@@ -570,13 +860,16 @@ function startResizeLeft(event) {
         <button
           type="button"
           class="wb-ops-btn-subtle"
-          @click="connected = !connected; if (connected) runScan(false)"
+          :disabled="connecting"
+          @click="toggleConnectionState"
         >
           <component :is="connected ? Unplug : RefreshCw" :size="14" aria-hidden="true" />
           <span>{{ connected ? t("redis.disconnect") : t("redis.reconnect") }}</span>
         </button>
       </div>
     </header>
+
+    <p v-if="workspaceError" class="wb-dialog-error wb-ops-inline-error">{{ workspaceError }}</p>
 
     <!-- Main 2-pane split -->
     <div v-if="connected" class="wb-ops-split">
@@ -594,9 +887,10 @@ function startResizeLeft(event) {
                 <option :value="50">50</option>
                 <option :value="200">200</option>
                 <option :value="1000">1000</option>
+                <option :value="5000">5000</option>
               </select>
             </label>
-            <button type="submit" class="wb-ops-btn-primary">{{ t("redis.scan") }}</button>
+            <button type="submit" class="wb-ops-btn-primary" :disabled="scanning">{{ t("redis.scan") }}</button>
           </div>
         </form>
 
@@ -686,7 +980,7 @@ function startResizeLeft(event) {
                 </button>
               </template>
               <template v-else-if="isEditing">
-                <button type="button" class="wb-ops-btn-primary" @click="saveEdits">
+                <button type="button" class="wb-ops-btn-primary" :disabled="saving" @click="saveEdits">
                   <Check :size="13" aria-hidden="true" />
                   <span>{{ t("redis.save") }}</span>
                 </button>
@@ -704,7 +998,7 @@ function startResizeLeft(event) {
 
           <div v-if="detail.preview?.truncated" class="wb-ops-banner is-warning">
             <Activity :size="14" aria-hidden="true" />
-            <div>
+            <div class="is-mr-auto">
               <strong>{{ t("redis.safePreviewTitle") }}</strong>
               <span>
                 {{ t("redis.safePreviewDesc", {
@@ -714,6 +1008,12 @@ function startResizeLeft(event) {
                 }) }}
               </span>
             </div>
+            <button
+              type="button"
+              class="wb-ops-btn-subtle"
+              :disabled="loadingDetail"
+              @click="selectKey(detail.key, { safePreview: false })"
+            >{{ t("redis.loadFullValue") }}</button>
           </div>
 
           <div class="wb-redis-subtabs">
@@ -861,15 +1161,15 @@ function startResizeLeft(event) {
 
         <div v-else class="wb-ops-empty-state">
           <RedisConnectionIcon :size="28" aria-hidden="true" />
-          <p>{{ t("redis.selectKeyPrompt") }}</p>
+          <p>{{ loadingDetail ? t("redis.connecting") : t("redis.selectKeyPrompt") }}</p>
         </div>
       </main>
     </div>
 
     <div v-else class="wb-ops-empty-state">
       <Unplug :size="28" aria-hidden="true" />
-      <p>{{ t("redis.disconnectedState") }}</p>
-      <button type="button" class="wb-ops-btn-primary" @click="connected = true; runScan(true)">
+      <p>{{ connecting ? t("redis.connecting") : t("redis.disconnectedState") }}</p>
+      <button type="button" class="wb-ops-btn-primary" :disabled="connecting" @click="connectWorkspace(true)">
         {{ t("redis.reconnect") }}
       </button>
     </div>
@@ -903,6 +1203,7 @@ function startResizeLeft(event) {
     <RedisMemoryModal
       :open="memoryOpen"
       :analyzing="memoryAnalyzing"
+      :progress="memoryProgress"
       :usages="memoryResult.usages"
       :summary="memoryResult.summary"
       @close="memoryOpen = false"

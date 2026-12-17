@@ -1,0 +1,2190 @@
+//! Native Redis workspace engine for Blackcat (Single & Cluster with NAT rewrite).
+
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use futures_util::future::join_all;
+use redis::{aio::MultiplexedConnection, cmd, Cmd, ConnectionAddr, ConnectionInfo, RedisConnectionInfo, Value};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value as JsonValue};
+use tauri::{AppHandle, Emitter, State};
+use tokio::{
+    sync::Mutex,
+    time::{sleep, timeout},
+};
+
+use crate::types::{AppState, DatabaseKind, OpsConnectionOptions};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CMD_TIMEOUT: Duration = Duration::from_secs(12);
+const SLOW_LINK_THRESHOLD: Duration = Duration::from_millis(5000);
+const LARGE_KEY_BYTES_THRESHOLD: i64 = 2 * 1024 * 1024;
+const PREVIEW_STRING_BYTES: usize = 4096;
+const PREVIEW_COLLECTION_COUNT: usize = 50;
+const FULL_STREAM_MAX_COUNT: usize = 500;
+const MEMORY_ANALYZE_BATCH_SIZE: usize = 500;
+const MEMORY_ANALYZE_MAX_KEYS_PER_NODE: usize = 200_000;
+const REDIS_MEMORY_PROGRESS_EVENT: &str = "redis-memory-progress";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedisMode {
+    Cluster,
+    Single,
+}
+
+impl RedisMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cluster => "cluster",
+            Self::Single => "single",
+        }
+    }
+
+    pub fn from_option(value: Option<&str>) -> Self {
+        match value.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+            "single" => Self::Single,
+            _ => Self::Cluster,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RedisConnectionConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub tls: bool,
+    pub db: i64,
+    pub mode: RedisMode,
+}
+
+impl RedisConnectionConfig {
+    pub fn from_url_and_options(
+        raw_url: &str,
+        options: Option<&OpsConnectionOptions>,
+    ) -> Result<Self, String> {
+        let parsed = Url::parse(raw_url.trim())
+            .map_err(|e| format!("Redis 连接地址无效: {e}"))?;
+        let tls = parsed.scheme().eq_ignore_ascii_case("rediss");
+        let host = parsed
+            .host_str()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| "Redis 主机地址不能为空".to_string())?
+            .to_string();
+        let port = parsed.port().unwrap_or(6379);
+        let username = if parsed.username().is_empty() {
+            None
+        } else {
+            Some(decode_percent_component(parsed.username()))
+        };
+        let password = parsed.password().map(decode_percent_component).filter(|p| !p.is_empty());
+        let db = parsed
+            .path()
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .and_then(|segment| {
+                if segment.is_empty() {
+                    None
+                } else {
+                    segment.parse::<i64>().ok()
+                }
+            })
+            .unwrap_or(0);
+        let mode = RedisMode::from_option(
+            options.and_then(|o| o.redis_mode.as_deref()),
+        );
+        Ok(Self {
+            host,
+            port,
+            username,
+            password,
+            tls,
+            db,
+            mode,
+        })
+    }
+
+    fn connection_info(&self, host: &str, port: u16) -> ConnectionInfo {
+        let addr = if self.tls {
+            ConnectionAddr::TcpTls {
+                host: host.to_string(),
+                port,
+                insecure: true,
+                tls_params: None,
+            }
+        } else {
+            ConnectionAddr::Tcp(host.to_string(), port)
+        };
+        ConnectionInfo {
+            addr,
+            redis: RedisConnectionInfo {
+                db: if self.mode == RedisMode::Single { self.db } else { 0 },
+                username: self.username.clone(),
+                password: self.password.clone(),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+pub fn describe_url(raw_url: &str) -> Result<(String, u16, String), String> {
+    let parsed = Url::parse(raw_url.trim())
+        .map_err(|e| format!("Redis 连接地址无效: {e}"))?;
+    let host = parsed
+        .host_str()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "Redis 主机地址不能为空".to_string())?
+        .to_string();
+    let port = parsed.port().unwrap_or(6379);
+    let username = if parsed.username().is_empty() {
+        String::new()
+    } else {
+        decode_percent_component(parsed.username())
+    };
+    Ok((host, port, username))
+}
+
+fn decode_percent_component(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = &raw[index + 1..index + 3];
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct RedisNodeEntry {
+    connect_host: String,
+    connect_port: u16,
+    display_addr: String,
+    slots: Vec<(u16, u16)>,
+    conn: MultiplexedConnection,
+}
+
+#[derive(Debug)]
+pub(crate) struct ActiveRedisSession {
+    config: RedisConnectionConfig,
+    nodes: Vec<RedisNodeEntry>,
+    nat_host_map: HashMap<String, String>,
+    slow_link: bool,
+    warnings: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct RedisManager {
+    sessions: Mutex<HashMap<String, Arc<Mutex<ActiveRedisSession>>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisConnectSummary {
+    pub connected: bool,
+    pub mode: String,
+    pub nodes: Vec<String>,
+    pub slow_link: bool,
+    pub warnings: Vec<String>,
+    pub used_memory_human: String,
+    pub total_keys: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyspaceItem {
+    pub node: String,
+    pub db: String,
+    pub keys: u64,
+    pub expires: u64,
+    pub avg_ttl: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisServerStatus {
+    pub connected: bool,
+    pub mode: String,
+    pub nodes: Vec<String>,
+    pub warnings: Vec<String>,
+    pub info: BTreeMap<String, String>,
+    pub cluster_info: Option<BTreeMap<String, String>>,
+    pub keyspace: Vec<RedisKeyspaceItem>,
+    pub total_keys: u64,
+    pub used_memory_human: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeySummary {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    pub ttl: i64,
+    pub bytes: i64,
+    pub memory_human: String,
+    pub node: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyPreviewMeta {
+    pub truncated: bool,
+    pub bytes: i64,
+    pub memory_human: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyDetail {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    pub ttl: i64,
+    pub value: JsonValue,
+    pub editable: bool,
+    pub preview: RedisKeyPreviewMeta,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisSetKeyRequest {
+    pub connection_id: String,
+    pub key: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    pub value: JsonValue,
+    #[serde(default = "default_ttl")]
+    pub ttl: i64,
+}
+
+fn default_ttl() -> i64 {
+    -1
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisMemoryUsageItem {
+    pub key: String,
+    pub node: String,
+    pub bytes: i64,
+    pub human: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisMemorySummary {
+    pub scanned: u64,
+    pub nodes: usize,
+    pub usage_errors: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisMemoryAnalysisResult {
+    pub usages: Vec<RedisMemoryUsageItem>,
+    pub summary: RedisMemorySummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RedisMemoryProgressPayload {
+    connection_id: String,
+    node: String,
+    node_index: usize,
+    node_total: usize,
+    scanned: u64,
+    percent: u8,
+}
+
+/// Computes the CRC16-XMODEM Redis Cluster hash slot (`0..16384`), respecting `{hash_tag}`.
+pub fn redis_hash_slot(key: &str) -> u16 {
+    let bytes = key.as_bytes();
+    let slice = if let Some(start) = bytes.iter().position(|&b| b == b'{') {
+        if let Some(rel_end) = bytes[start + 1..].iter().position(|&b| b == b'}') {
+            if rel_end > 0 {
+                &bytes[start + 1..start + 1 + rel_end]
+            } else {
+                bytes
+            }
+        } else {
+            bytes
+        }
+    } else {
+        bytes
+    };
+
+    let mut crc: u16 = 0;
+    for &byte in slice {
+        crc ^= (byte as u16) << 8;
+        for _ in 0..8 {
+            if (crc & 0x8000) != 0 {
+                crc = (crc << 1) ^ 0x1021;
+            } else {
+                crc <<= 1;
+            }
+        }
+    }
+    crc % 16384
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedClusterMaster {
+    pub host: String,
+    pub port: u16,
+    pub slots: Vec<(u16, u16)>,
+}
+
+/// Parses `CLUSTER NODES` output into master endpoints and slot ranges.
+pub fn parse_cluster_nodes(raw: &str) -> Vec<ParsedClusterMaster> {
+    let mut masters = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        if parts.len() < 8 {
+            continue;
+        }
+        let flags = parts[2];
+        if !flags.split(',').any(|f| f == "master")
+            || flags.split(',').any(|f| matches!(f, "fail" | "fail?" | "noaddr" | "handshake"))
+        {
+            continue;
+        }
+        let addr_part = parts[1].split('@').next().unwrap_or("");
+        let Some((host, port)) = split_host_port(addr_part) else {
+            continue;
+        };
+        let mut slots = Vec::new();
+        for token in &parts[8..] {
+            if token.starts_with('[') {
+                continue;
+            }
+            if let Some((start_s, end_s)) = token.split_once('-') {
+                if let (Ok(start), Ok(end)) = (start_s.parse::<u16>(), end_s.parse::<u16>()) {
+                    if start <= end && end < 16384 {
+                        slots.push((start, end));
+                    }
+                }
+            } else if let Ok(single) = token.parse::<u16>() {
+                if single < 16384 {
+                    slots.push((single, single));
+                }
+            }
+        }
+        masters.push(ParsedClusterMaster { host, port, slots });
+    }
+    masters
+}
+
+pub fn should_map_cluster_nodes_to_entry_host(
+    entry_host: &str,
+    masters: &[ParsedClusterMaster],
+) -> HashMap<String, String> {
+    let mut nat_map = HashMap::new();
+    if masters.is_empty() {
+        return nat_map;
+    }
+    let hosts: HashSet<&str> = masters.iter().map(|m| m.host.as_str()).collect();
+    let ports: HashSet<u16> = masters.iter().map(|m| m.port).collect();
+    if hosts.len() == 1 && (ports.len() == masters.len() || hosts.contains("127.0.0.1") || hosts.contains("0.0.0.0")) {
+        let reported = hosts.into_iter().next().unwrap_or("");
+        if !reported.eq_ignore_ascii_case(entry_host.trim()) {
+            for master in masters {
+                nat_map.insert(
+                    format!("{}:{}", master.host, master.port),
+                    format!("{}:{}", entry_host.trim(), master.port),
+                );
+            }
+        }
+    }
+    nat_map
+}
+
+fn split_host_port(addr: &str) -> Option<(String, u16)> {
+    let trimmed = addr.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        let port = after.strip_prefix(':')?.parse::<u16>().ok()?;
+        return Some((host.to_string(), port));
+    }
+    let (host, port_str) = trimmed.rsplit_once(':')?;
+    let port = port_str.parse::<u16>().ok()?;
+    if host.trim().is_empty() {
+        return None;
+    }
+    Some((host.trim().to_string(), port))
+}
+
+pub fn parse_info_map(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once(':') {
+            map.insert(key.trim().to_string(), value.trim().to_string());
+        }
+    }
+    map
+}
+
+pub fn parse_keyspace_entries(node: &str, raw: &str) -> Vec<RedisKeyspaceItem> {
+    let mut items = Vec::new();
+    for (db, val) in parse_info_map(raw) {
+        if !db.starts_with("db") {
+            continue;
+        }
+        let mut keys = 0_u64;
+        let mut expires = 0_u64;
+        let mut avg_ttl = 0_u64;
+        for part in val.split(',') {
+            if let Some((k, v)) = part.split_once('=') {
+                match k.trim() {
+                    "keys" => keys = v.trim().parse().unwrap_or(0),
+                    "expires" => expires = v.trim().parse().unwrap_or(0),
+                    "avg_ttl" => avg_ttl = v.trim().parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        }
+        items.push(RedisKeyspaceItem {
+            node: node.to_string(),
+            db,
+            keys,
+            expires,
+            avg_ttl,
+        });
+    }
+    items
+}
+
+pub fn round_robin_merge(per_node_lists: Vec<Vec<(String, usize)>>, limit: usize) -> Vec<(String, usize)> {
+    let mut merged = Vec::new();
+    let mut seen = HashSet::new();
+    let max_len = per_node_lists.iter().map(Vec::len).max().unwrap_or(0);
+    'outer: for idx in 0..max_len {
+        for list in &per_node_lists {
+            if let Some((key, node_idx)) = list.get(idx) {
+                if seen.insert(key.clone()) {
+                    merged.push((key.clone(), *node_idx));
+                    if merged.len() >= limit {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    merged
+}
+
+pub fn format_bytes(bytes: i64) -> String {
+    if bytes <= 0 {
+        return "0 B".to_string();
+    }
+    let val = bytes as f64;
+    if val >= 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.2} GB", val / 1024.0 / 1024.0 / 1024.0)
+    } else if val >= 1024.0 * 1024.0 {
+        format!("{:.2} MB", val / 1024.0 / 1024.0)
+    } else if val >= 1024.0 {
+        format!("{:.2} KB", val / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn format_redis_error(err: &dyn std::fmt::Display) -> String {
+    let msg = err.to_string();
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("wrongpass") || lower.contains("noauth") || lower.contains("invalid password") || lower.contains("authentication") {
+        return format!("认证失败：Redis 密码或用户名不正确（{msg}）");
+    }
+    if lower.contains("cluster support disabled") {
+        return "该实例未开启 Cluster 集群模式，请在连接设置中切换为「单机 Single」后重试".to_string();
+    }
+    if lower.contains("connection refused") || lower.contains("actively refused") {
+        return format!("无法连接到 Redis 服务器，请检查主机和端口（{msg}）");
+    }
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return format!("连接或命令超时：{msg}");
+    }
+    msg
+}
+
+pub fn is_transient_lan_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("no route to host")
+        || lower.contains("host is unreachable")
+        || lower.contains("network is unreachable")
+        || lower.contains("operation not permitted")
+    {
+        return true;
+    }
+    let mut search = lower.as_str();
+    while let Some(idx) = search.find("os error ") {
+        let rest = &search[idx + "os error ".len()..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if matches!(digits.as_str(), "65" | "51" | "113" | "101" | "10065" | "10051") {
+            return true;
+        }
+        search = &search[idx + "os error ".len()..];
+    }
+    false
+}
+
+fn matches_entry_endpoint(config: &RedisConnectionConfig, conn_host: &str, conn_port: u16) -> bool {
+    conn_port == config.port && conn_host.trim().eq_ignore_ascii_case(config.host.trim())
+}
+
+async fn open_multiplexed_once(config: &RedisConnectionConfig, host: &str, port: u16) -> Result<MultiplexedConnection, String> {
+    let info = config.connection_info(host, port);
+    let client = redis::Client::open(info).map_err(|e| format_redis_error(&e))?;
+    let mut conn = timeout(CONNECT_TIMEOUT, client.get_multiplexed_async_connection())
+        .await
+        .map_err(|_| format!("连接 {host}:{port} 超时（10s）"))?
+        .map_err(|e| format_redis_error(&e))?;
+    let _: String = timeout(CMD_TIMEOUT, cmd("PING").query_async(&mut conn))
+        .await
+        .map_err(|_| format!("PING {host}:{port} 超时"))?
+        .map_err(|e| format_redis_error(&e))?;
+    Ok(conn)
+}
+
+async fn open_multiplexed(config: &RedisConnectionConfig, host: &str, port: u16) -> Result<MultiplexedConnection, String> {
+    const RETRY_DELAYS_MS: &[u64] = &[200, 500];
+    let mut attempt = 0;
+    loop {
+        match open_multiplexed_once(config, host, port).await {
+            Ok(conn) => return Ok(conn),
+            Err(err) => {
+                if attempt >= RETRY_DELAYS_MS.len() || !is_transient_lan_error(&err) {
+                    return Err(err);
+                }
+                sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt])).await;
+                attempt += 1;
+            }
+        }
+    }
+}
+
+pub(crate) async fn build_session(config: RedisConnectionConfig) -> Result<ActiveRedisSession, String> {
+    let started = Instant::now();
+    let mut entry_conn = open_multiplexed(&config, &config.host, config.port).await?;
+    let elapsed = started.elapsed();
+
+    if config.mode == RedisMode::Single {
+        let display_addr = format!("{}:{}", config.host, config.port);
+        let node = RedisNodeEntry {
+            connect_host: config.host.clone(),
+            connect_port: config.port,
+            display_addr,
+            slots: vec![(0, 16383)],
+            conn: entry_conn,
+        };
+        let mut warnings = Vec::new();
+        let slow_link = elapsed >= SLOW_LINK_THRESHOLD;
+        if slow_link {
+            warnings.push(format!(
+                "检测到慢连接（{} ms），已自动启用大 Key 安全预览保护",
+                elapsed.as_millis()
+            ));
+        }
+        return Ok(ActiveRedisSession {
+            config,
+            nodes: vec![node],
+            nat_host_map: HashMap::new(),
+            slow_link,
+            warnings,
+        });
+    }
+
+    // Cluster mode: inspect CLUSTER NODES
+    let nodes_raw: String = timeout(CMD_TIMEOUT, cmd("CLUSTER").arg("NODES").query_async(&mut entry_conn))
+        .await
+        .map_err(|_| "获取 Redis 集群节点超时".to_string())?
+        .map_err(|e| format_redis_error(&e))?;
+    let mut masters = parse_cluster_nodes(&nodes_raw);
+    if masters.is_empty() {
+        return Err("未能从 CLUSTER NODES 解析到可用的主节点".to_string());
+    }
+    let nat_host_map = should_map_cluster_nodes_to_entry_host(&config.host, &masters);
+    let mut warnings = Vec::new();
+    if !nat_host_map.is_empty() {
+        warnings.push(format!(
+            "检测到同机 NAT 集群映射，已自动将集群内部地址映射到 {}",
+            config.host
+        ));
+    }
+
+    let mut entry_conn_opt = Some(entry_conn);
+    let mut nodes = Vec::new();
+    let mut node_errors = Vec::new();
+    let mut remote_masters = Vec::new();
+
+    for master in masters.drain(..) {
+        let orig_addr = format!("{}:{}", master.host, master.port);
+        let mapped_addr = nat_host_map.get(&orig_addr).cloned().unwrap_or_else(|| orig_addr.clone());
+        let (conn_host, conn_port) = split_host_port(&mapped_addr)
+            .unwrap_or_else(|| (config.host.clone(), master.port));
+        if matches_entry_endpoint(&config, &conn_host, conn_port) {
+            if let Some(conn) = entry_conn_opt.take() {
+                nodes.push(RedisNodeEntry {
+                    connect_host: conn_host,
+                    connect_port: conn_port,
+                    display_addr: mapped_addr,
+                    slots: master.slots,
+                    conn,
+                });
+                continue;
+            }
+        }
+        remote_masters.push((orig_addr, mapped_addr, conn_host, conn_port, master.slots));
+    }
+
+    let connect_tasks = remote_masters.into_iter().map(
+        |(orig_addr, mapped_addr, conn_host, conn_port, slots)| {
+            let cfg = config.clone();
+            async move {
+                let conn_res = open_multiplexed(&cfg, &conn_host, conn_port).await;
+                (orig_addr, mapped_addr, conn_host, conn_port, slots, conn_res)
+            }
+        },
+    );
+
+    let results = join_all(connect_tasks).await;
+    for (_orig_addr, mapped_addr, conn_host, conn_port, slots, res) in results {
+        match res {
+            Ok(conn) => {
+                nodes.push(RedisNodeEntry {
+                    connect_host: conn_host,
+                    connect_port: conn_port,
+                    display_addr: mapped_addr,
+                    slots,
+                    conn,
+                });
+            }
+            Err(err) => {
+                let msg = format!("节点 {mapped_addr} 连接失败: {err}");
+                warnings.push(msg.clone());
+                node_errors.push(msg);
+            }
+        }
+    }
+
+    if nodes.is_empty() {
+        return Err(node_errors
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "无法连接到任何 Redis 集群主节点".to_string()));
+    }
+
+    let slow_link = started.elapsed() >= SLOW_LINK_THRESHOLD;
+    if slow_link {
+        warnings.push(format!(
+            "检测到慢连接（{} ms），已自动启用大 Key 安全预览保护",
+            started.elapsed().as_millis()
+        ));
+    }
+
+    Ok(ActiveRedisSession {
+        config,
+        nodes,
+        nat_host_map,
+        slow_link,
+        warnings,
+    })
+}
+
+pub async fn test_connection(config: &RedisConnectionConfig) -> Result<(), String> {
+    build_session(config.clone()).await.map(|_| ())
+}
+
+impl RedisManager {
+    pub(crate) async fn store_session(&self, connection_id: &str, session: ActiveRedisSession) {
+        let arc = Arc::new(Mutex::new(session));
+        self.sessions.lock().await.insert(connection_id.to_string(), arc);
+    }
+
+    pub async fn connect_with_config(
+        &self,
+        connection_id: &str,
+        config: RedisConnectionConfig,
+    ) -> Result<RedisConnectSummary, String> {
+        let session = build_session(config).await?;
+        let summary = compute_connect_summary(&session).await;
+        self.store_session(connection_id, session).await;
+        Ok(summary)
+    }
+
+    pub async fn disconnect(&self, connection_id: &str) {
+        self.sessions.lock().await.remove(connection_id);
+    }
+
+    async fn get_or_connect_session(
+        &self,
+        connection_id: &str,
+        state: &AppState,
+    ) -> Result<Arc<Mutex<ActiveRedisSession>>, String> {
+        if let Some(existing) = self.sessions.lock().await.get(connection_id).cloned() {
+            return Ok(existing);
+        }
+        let (url, ops_options) = {
+            let rt = state.runtime.lock().await;
+            let connection = rt
+                .connections
+                .get(connection_id)
+                .ok_or_else(|| "Redis 连接不存在".to_string())?;
+            if connection.kind != DatabaseKind::Redis {
+                return Err(connection.kind.unsupported_feature("Redis 操作"));
+            }
+            let url = connection
+                .redis_url
+                .clone()
+                .ok_or_else(|| "Redis 连接地址未配置".to_string())?;
+            (url, connection.ops_options.clone())
+        };
+        let config = RedisConnectionConfig::from_url_and_options(&url, ops_options.as_ref())?;
+        let session = build_session(config).await?;
+        let arc = Arc::new(Mutex::new(session));
+        self.sessions
+            .lock()
+            .await
+            .insert(connection_id.to_string(), arc.clone());
+        Ok(arc)
+    }
+}
+
+async fn compute_connect_summary(session: &ActiveRedisSession) -> RedisConnectSummary {
+    let mut total_keys = 0_u64;
+    let mut used_memory = 0_u64;
+    let mut used_memory_human = String::from("-");
+    let nodes: Vec<String> = session.nodes.iter().map(|n| n.display_addr.clone()).collect();
+
+    for (idx, node) in session.nodes.iter().enumerate() {
+        let mut conn = node.conn.clone();
+        if let Ok(Ok(keyspace_raw)) = timeout(
+            CMD_TIMEOUT,
+            cmd("INFO").arg("keyspace").query_async::<String>(&mut conn),
+        )
+        .await
+        {
+            for item in parse_keyspace_entries(&node.display_addr, &keyspace_raw) {
+                total_keys = total_keys.saturating_add(item.keys);
+            }
+        }
+        if let Ok(Ok(mem_raw)) = timeout(
+            CMD_TIMEOUT,
+            cmd("INFO").arg("memory").query_async::<String>(&mut conn),
+        )
+        .await
+        {
+            let map = parse_info_map(&mem_raw);
+            if let Some(bytes) = map.get("used_memory").and_then(|v| v.parse::<u64>().ok()) {
+                used_memory = used_memory.saturating_add(bytes);
+            }
+            if idx == 0 && used_memory_human == "-" {
+                if let Some(human) = map.get("used_memory_human") {
+                    used_memory_human = human.clone();
+                }
+            }
+        }
+    }
+
+    if session.nodes.len() > 1 && used_memory > 0 {
+        used_memory_human = format_bytes(used_memory.min(i64::MAX as u64) as i64);
+    }
+
+    RedisConnectSummary {
+        connected: true,
+        mode: session.config.mode.as_str().to_string(),
+        nodes,
+        slow_link: session.slow_link,
+        warnings: session.warnings.clone(),
+        used_memory_human,
+        total_keys,
+    }
+}
+
+fn node_index_for_key(session: &ActiveRedisSession, key: &str) -> usize {
+    if session.config.mode == RedisMode::Single || session.nodes.len() <= 1 {
+        return 0;
+    }
+    let slot = redis_hash_slot(key);
+    session
+        .nodes
+        .iter()
+        .position(|node| node.slots.iter().any(|(s, e)| slot >= *s && slot <= *e))
+        .unwrap_or(0)
+}
+
+fn parse_moved_or_ask(err_msg: &str) -> Option<(bool, u16, String)> {
+    let parts: Vec<&str> = err_msg.split_whitespace().collect();
+    if parts.len() >= 3 && (parts[0] == "MOVED" || parts[0] == "ASK") {
+        let is_moved = parts[0] == "MOVED";
+        let slot = parts[1].parse::<u16>().ok()?;
+        let addr = parts[2].to_string();
+        return Some((is_moved, slot, addr));
+    }
+    None
+}
+
+async fn resolve_target_node_index(
+    session: &mut ActiveRedisSession,
+    raw_addr: &str,
+) -> Result<usize, String> {
+    let mapped = session
+        .nat_host_map
+        .get(raw_addr)
+        .cloned()
+        .unwrap_or_else(|| {
+            if let Some((_, port)) = split_host_port(raw_addr) {
+                if !session.nat_host_map.is_empty() {
+                    return format!("{}:{port}", session.config.host);
+                }
+            }
+            raw_addr.to_string()
+        });
+    if let Some(idx) = session.nodes.iter().position(|n| n.display_addr == mapped) {
+        return Ok(idx);
+    }
+    let (host, port) = split_host_port(&mapped)
+        .ok_or_else(|| format!("无效的集群重定向地址: {raw_addr}"))?;
+    let conn = open_multiplexed(&session.config, &host, port).await?;
+    session.nodes.push(RedisNodeEntry {
+        connect_host: host,
+        connect_port: port,
+        display_addr: mapped,
+        slots: Vec::new(),
+        conn,
+    });
+    Ok(session.nodes.len() - 1)
+}
+
+async fn query_key_cmd<T: redis::FromRedisValue>(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    command: Cmd,
+) -> Result<(T, usize), String> {
+    let mut node_idx = node_index_for_key(session, key);
+    for attempt in 0..3 {
+        let mut conn = session.nodes[node_idx].conn.clone();
+        match timeout(CMD_TIMEOUT, command.query_async::<T>(&mut conn)).await {
+            Ok(Ok(val)) => return Ok((val, node_idx)),
+            Ok(Err(err)) => {
+                let msg = err.to_string();
+                if attempt < 2 {
+                    if let Some((is_moved, slot, raw_addr)) = parse_moved_or_ask(&msg) {
+                        let new_idx = resolve_target_node_index(session, &raw_addr).await?;
+                        if is_moved {
+                            session.nodes[new_idx].slots.push((slot, slot));
+                        }
+                        node_idx = new_idx;
+                        if !is_moved {
+                            let _ = cmd("ASKING")
+                                .query_async::<Value>(&mut session.nodes[node_idx].conn.clone())
+                                .await;
+                        }
+                        continue;
+                    }
+                }
+                return Err(format_redis_error(&err));
+            }
+            Err(_) => return Err(format!("命令执行超时（{}）", session.nodes[node_idx].display_addr)),
+        }
+    }
+    Err("Redis 集群重定向次数过多".to_string())
+}
+
+fn redis_value_to_string(v: &Value) -> Option<String> {
+    match v {
+        Value::BulkString(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        Value::SimpleString(s) => Some(s.clone()),
+        Value::Okay => Some("OK".to_string()),
+        Value::Int(n) => Some(n.to_string()),
+        Value::Double(f) => Some(f.to_string()),
+        Value::Boolean(b) => Some(b.to_string()),
+        Value::VerbatimString { text, .. } => Some(text.clone()),
+        Value::Nil => None,
+        _ => None,
+    }
+}
+
+fn redis_value_to_i64(v: &Value) -> Option<i64> {
+    match v {
+        Value::Int(n) => Some(*n),
+        Value::BulkString(bytes) => String::from_utf8_lossy(bytes).trim().parse::<i64>().ok(),
+        Value::SimpleString(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn redis_value_to_strings(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(items) | Value::Set(items) => items.iter().filter_map(redis_value_to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_scan_reply(val: &Value) -> Option<(String, Vec<String>)> {
+    if let Value::Array(items) = val {
+        if items.len() >= 2 {
+            let cursor = redis_value_to_string(&items[0])?;
+            let keys = redis_value_to_strings(&items[1]);
+            return Some((cursor, keys));
+        }
+    }
+    None
+}
+
+async fn scan_single_node(
+    mut conn: MultiplexedConnection,
+    pattern: &str,
+    limit: usize,
+    max_keys_cap: usize,
+    on_batch: Option<(&AppHandle, String, String, usize, usize)>,
+) -> Result<(Vec<String>, u64), String> {
+    let mut cursor = String::from("0");
+    let mut keys = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total_scanned = 0_u64;
+    let mut iterations = 0_usize;
+
+    loop {
+        iterations += 1;
+        let reply: Value = timeout(
+            CMD_TIMEOUT,
+            cmd("SCAN")
+                .arg(&cursor)
+                .arg("MATCH")
+                .arg(pattern)
+                .arg("COUNT")
+                .arg(MEMORY_ANALYZE_BATCH_SIZE)
+                .query_async(&mut conn),
+        )
+        .await
+        .map_err(|_| "SCAN 命令执行超时".to_string())?
+        .map_err(|e| format_redis_error(&e))?;
+
+        let (next_cursor, batch) = parse_scan_reply(&reply)
+            .ok_or_else(|| "无法解析 Redis SCAN 响应".to_string())?;
+        for k in batch {
+            total_scanned += 1;
+            if seen.insert(k.clone()) {
+                keys.push(k);
+            }
+            if keys.len() >= limit || keys.len() >= max_keys_cap {
+                break;
+            }
+        }
+        if let Some((app, ref conn_id, ref node_label, node_idx, node_total)) = on_batch {
+            let base = (node_idx * 100) / node_total.max(1);
+            let span = 100 / node_total.max(1);
+            let approx = (iterations.min(20) * span) / 22;
+            let _ = app.emit(
+                REDIS_MEMORY_PROGRESS_EVENT,
+                RedisMemoryProgressPayload {
+                    connection_id: conn_id.clone(),
+                    node: node_label.clone(),
+                    node_index: node_idx,
+                    node_total,
+                    scanned: total_scanned,
+                    percent: (base + approx).min(98) as u8,
+                },
+            );
+        }
+        if next_cursor == "0" || keys.len() >= limit || keys.len() >= max_keys_cap || iterations > 5000 {
+            break;
+        }
+        cursor = next_cursor;
+    }
+
+    Ok((keys, total_scanned))
+}
+
+async fn scan_pattern_across_nodes(
+    session: &ActiveRedisSession,
+    pattern: &str,
+    limit: usize,
+) -> Result<Vec<(String, usize)>, String> {
+    let per_node_cap = if session.nodes.len() > 1 {
+        ((limit * 2) / session.nodes.len()).max(limit.min(50))
+    } else {
+        limit
+    };
+    let tasks = session.nodes.iter().enumerate().map(|(idx, node)| {
+        let conn = node.conn.clone();
+        let pat = pattern.to_string();
+        async move {
+            let (keys, _) = scan_single_node(conn, &pat, per_node_cap, per_node_cap, None).await?;
+            Ok::<Vec<(String, usize)>, String>(keys.into_iter().map(|k| (k, idx)).collect())
+        }
+    });
+    let mut per_node_results = Vec::new();
+    for res in join_all(tasks).await {
+        if let Ok(list) = res {
+            per_node_results.push(list);
+        }
+    }
+    Ok(round_robin_merge(per_node_results, limit))
+}
+
+async fn enrich_keys_batch(
+    node: &RedisNodeEntry,
+    keys: &[String],
+) -> Vec<RedisKeySummary> {
+    let mut out = Vec::with_capacity(keys.len());
+    for chunk in keys.chunks(100) {
+        let mut pipe = redis::pipe();
+        for key in chunk {
+            pipe.cmd("TYPE").arg(key);
+            pipe.cmd("TTL").arg(key);
+            pipe.cmd("MEMORY").arg("USAGE").arg(key).arg("SAMPLES").arg(0);
+        }
+        let mut conn = node.conn.clone();
+        let Ok(Ok(values)) = timeout(CMD_TIMEOUT, pipe.query_async::<Vec<Value>>(&mut conn)).await else {
+            for key in chunk {
+                out.push(RedisKeySummary {
+                    key: key.clone(),
+                    key_type: "string".to_string(),
+                    ttl: -1,
+                    bytes: 0,
+                    memory_human: "0 B".to_string(),
+                    node: node.display_addr.clone(),
+                });
+            }
+            continue;
+        };
+
+        for (i, key) in chunk.iter().enumerate() {
+            let base = i * 3;
+            let key_type = values
+                .get(base)
+                .and_then(redis_value_to_string)
+                .unwrap_or_else(|| "none".to_string());
+            if key_type == "none" {
+                continue;
+            }
+            let ttl = values.get(base + 1).and_then(redis_value_to_i64).unwrap_or(-1);
+            let bytes = values
+                .get(base + 2)
+                .and_then(redis_value_to_i64)
+                .unwrap_or(0)
+                .max(0);
+            out.push(RedisKeySummary {
+                key: key.clone(),
+                key_type,
+                ttl,
+                bytes,
+                memory_human: format_bytes(bytes),
+                node: node.display_addr.clone(),
+            });
+        }
+    }
+    out
+}
+
+async fn read_string_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    if truncated_mode {
+        let (len, _) = query_key_cmd::<i64>(session, key, {
+            let mut c = cmd("STRLEN");
+            c.arg(key);
+            c
+        })
+        .await?;
+        let (preview, _) = query_key_cmd::<Vec<u8>>(session, key, {
+            let mut c = cmd("GETRANGE");
+            c.arg(key).arg(0).arg((PREVIEW_STRING_BYTES - 1) as isize);
+            c
+        })
+        .await?;
+        let text = String::from_utf8_lossy(&preview).into_owned();
+        return Ok((
+            JsonValue::String(text),
+            Some(len.max(0) as u64),
+            Some(preview.len()),
+        ));
+    }
+    let (bytes_opt, _) = query_key_cmd::<Option<Vec<u8>>>(session, key, {
+        let mut c = cmd("GET");
+        c.arg(key);
+        c
+    })
+    .await?;
+    let text = bytes_opt
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    Ok((JsonValue::String(text), None, None))
+}
+
+async fn read_hash_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    if truncated_mode {
+        let (total, _) = query_key_cmd::<u64>(session, key, {
+            let mut c = cmd("HLEN");
+            c.arg(key);
+            c
+        })
+        .await?;
+        let (scan_val, _) = query_key_cmd::<Value>(session, key, {
+            let mut c = cmd("HSCAN");
+            c.arg(key).arg(0).arg("COUNT").arg(PREVIEW_COLLECTION_COUNT);
+            c
+        })
+        .await?;
+        let pairs = parse_scan_reply(&scan_val).map(|(_, p)| p).unwrap_or_default();
+        let mut obj = serde_json::Map::new();
+        for pair in pairs.chunks_exact(2) {
+            obj.insert(pair[0].clone(), JsonValue::String(pair[1].clone()));
+            if obj.len() >= PREVIEW_COLLECTION_COUNT {
+                break;
+            }
+        }
+        let count = obj.len();
+        return Ok((JsonValue::Object(obj), Some(total), Some(count)));
+    }
+    let (flat, _) = query_key_cmd::<Vec<String>>(session, key, {
+        let mut c = cmd("HGETALL");
+        c.arg(key);
+        c
+    })
+    .await?;
+    let mut obj = serde_json::Map::new();
+    for pair in flat.chunks_exact(2) {
+        obj.insert(pair[0].clone(), JsonValue::String(pair[1].clone()));
+    }
+    Ok((JsonValue::Object(obj), None, None))
+}
+
+async fn read_list_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    if truncated_mode {
+        let (total, _) = query_key_cmd::<u64>(session, key, {
+            let mut c = cmd("LLEN");
+            c.arg(key);
+            c
+        })
+        .await?;
+        let (items, _) = query_key_cmd::<Vec<String>>(session, key, {
+            let mut c = cmd("LRANGE");
+            c.arg(key).arg(0).arg((PREVIEW_COLLECTION_COUNT - 1) as isize);
+            c
+        })
+        .await?;
+        let count = items.len();
+        return Ok((
+            JsonValue::Array(items.into_iter().map(JsonValue::String).collect()),
+            Some(total),
+            Some(count),
+        ));
+    }
+    let (items, _) = query_key_cmd::<Vec<String>>(session, key, {
+        let mut c = cmd("LRANGE");
+        c.arg(key).arg(0).arg(-1);
+        c
+    })
+    .await?;
+    Ok((
+        JsonValue::Array(items.into_iter().map(JsonValue::String).collect()),
+        None,
+        None,
+    ))
+}
+
+async fn read_set_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    if truncated_mode {
+        let (total, _) = query_key_cmd::<u64>(session, key, {
+            let mut c = cmd("SCARD");
+            c.arg(key);
+            c
+        })
+        .await?;
+        let (scan_val, _) = query_key_cmd::<Value>(session, key, {
+            let mut c = cmd("SSCAN");
+            c.arg(key).arg(0).arg("COUNT").arg(PREVIEW_COLLECTION_COUNT);
+            c
+        })
+        .await?;
+        let members = parse_scan_reply(&scan_val).map(|(_, m)| m).unwrap_or_default();
+        let truncated_members: Vec<JsonValue> = members
+            .into_iter()
+            .take(PREVIEW_COLLECTION_COUNT)
+            .map(JsonValue::String)
+            .collect();
+        let count = truncated_members.len();
+        return Ok((JsonValue::Array(truncated_members), Some(total), Some(count)));
+    }
+    let (members, _) = query_key_cmd::<Vec<String>>(session, key, {
+        let mut c = cmd("SMEMBERS");
+        c.arg(key);
+        c
+    })
+    .await?;
+    Ok((
+        JsonValue::Array(members.into_iter().map(JsonValue::String).collect()),
+        None,
+        None,
+    ))
+}
+
+async fn read_zset_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    let end_idx: isize = if truncated_mode {
+        (PREVIEW_COLLECTION_COUNT - 1) as isize
+    } else {
+        -1
+    };
+    let total = if truncated_mode {
+        Some(
+            query_key_cmd::<u64>(session, key, {
+                let mut c = cmd("ZCARD");
+                c.arg(key);
+                c
+            })
+            .await?
+            .0,
+        )
+    } else {
+        None
+    };
+    let (flat, _) = query_key_cmd::<Vec<String>>(session, key, {
+        let mut c = cmd("ZRANGE");
+        c.arg(key).arg(0).arg(end_idx).arg("WITHSCORES");
+        c
+    })
+    .await?;
+    let mut rows = Vec::new();
+    for pair in flat.chunks_exact(2) {
+        rows.push(json!({ "member": pair[0], "score": pair[1] }));
+    }
+    let preview_count = if truncated_mode { Some(rows.len()) } else { None };
+    Ok((JsonValue::Array(rows), total, preview_count))
+}
+
+async fn read_stream_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    truncated_mode: bool,
+) -> Result<(JsonValue, Option<u64>, Option<usize>), String> {
+    let limit = if truncated_mode { 20 } else { FULL_STREAM_MAX_COUNT };
+    let total = query_key_cmd::<u64>(session, key, {
+        let mut c = cmd("XLEN");
+        c.arg(key);
+        c
+    })
+    .await?
+    .0;
+    let (raw, _) = query_key_cmd::<Value>(session, key, {
+        let mut c = cmd("XRANGE");
+        c.arg(key).arg("-").arg("+").arg("COUNT").arg(limit);
+        c
+    })
+    .await?;
+    let mut entries = Vec::new();
+    if let Value::Array(items) = raw {
+        for item in items {
+            if let Value::Array(pair) = item {
+                if pair.len() >= 2 {
+                    let id = redis_value_to_string(&pair[0]).unwrap_or_default();
+                    let kv_list = redis_value_to_strings(&pair[1]);
+                    let mut fields = serde_json::Map::new();
+                    for kv in kv_list.chunks_exact(2) {
+                        fields.insert(kv[0].clone(), JsonValue::String(kv[1].clone()));
+                    }
+                    entries.push(json!({ "id": id, "fields": fields }));
+                }
+            }
+        }
+    }
+    let preview_count = if truncated_mode { Some(entries.len()) } else { None };
+    Ok((
+        JsonValue::Array(entries),
+        if truncated_mode { Some(total) } else { None },
+        preview_count,
+    ))
+}
+
+async fn read_rejson_value(
+    session: &mut ActiveRedisSession,
+    key: &str,
+) -> Result<JsonValue, String> {
+    for path in [".", "$", ""] {
+        let mut c = cmd("JSON.GET");
+        c.arg(key);
+        if !path.is_empty() {
+            c.arg(path);
+        }
+        if let Ok((Some(raw_str), _)) = query_key_cmd::<Option<String>>(session, key, c).await {
+            if let Ok(mut parsed) = serde_json::from_str::<JsonValue>(&raw_str) {
+                if path == "$" {
+                    if let JsonValue::Array(ref mut arr) = parsed {
+                        if arr.len() == 1 {
+                            return Ok(arr.remove(0));
+                        }
+                    }
+                }
+                return Ok(parsed);
+            }
+            return Ok(JsonValue::String(raw_str));
+        }
+    }
+    Err("读取 ReJSON 数据失败".to_string())
+}
+
+async fn read_key_detail_internal(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    safe_preview: Option<bool>,
+) -> Result<RedisKeyDetail, String> {
+    let (key_type, _) = query_key_cmd::<String>(session, key, {
+        let mut c = cmd("TYPE");
+        c.arg(key);
+        c
+    })
+    .await?;
+    if key_type == "none" {
+        return Err(format!("Key \"{key}\" 不存在或已过期"));
+    }
+    let (ttl, _) = query_key_cmd::<i64>(session, key, {
+        let mut c = cmd("TTL");
+        c.arg(key);
+        c
+    })
+    .await
+    .unwrap_or((-1, 0));
+
+    let bytes = query_key_cmd::<Option<i64>>(session, key, {
+        let mut c = cmd("MEMORY");
+        c.arg("USAGE").arg(key).arg("SAMPLES").arg(0);
+        c
+    })
+    .await
+    .ok()
+    .and_then(|(v, _)| v)
+    .unwrap_or(0)
+    .max(0);
+
+    let memory_human = format_bytes(bytes);
+    let use_safe = safe_preview.unwrap_or(session.slow_link);
+    let is_large = bytes > LARGE_KEY_BYTES_THRESHOLD;
+    let truncated_mode = use_safe && is_large;
+
+    let (value, total_count, preview_count) = match key_type.as_str() {
+        "string" => read_string_value(session, key, truncated_mode).await?,
+        "hash" => read_hash_value(session, key, truncated_mode).await?,
+        "list" => read_list_value(session, key, truncated_mode).await?,
+        "set" => read_set_value(session, key, truncated_mode).await?,
+        "zset" => read_zset_value(session, key, truncated_mode).await?,
+        "stream" => read_stream_value(session, key, truncated_mode).await?,
+        "ReJSON-RL" | "json" => {
+            if truncated_mode {
+                (
+                    json!({
+                        "_notice": "Large ReJSON key truncated in safe preview mode",
+                        "bytes": bytes,
+                        "memoryHuman": memory_human,
+                    }),
+                    Some(1),
+                    Some(0),
+                )
+            } else {
+                (read_rejson_value(session, key).await?, None, None)
+            }
+        }
+        other => (
+            JsonValue::String(format!("(暂不支持预览的 Redis 类型: {other})")),
+            None,
+            None,
+        ),
+    };
+
+    let editable = !truncated_mode
+        && matches!(
+            key_type.as_str(),
+            "string" | "hash" | "list" | "set" | "zset" | "stream" | "ReJSON-RL" | "json"
+        );
+    let message = truncated_mode.then(|| {
+        format!(
+            "大 Key（{}）已开启安全预览，仅展示局部样本并锁定编辑",
+            memory_human
+        )
+    });
+
+    Ok(RedisKeyDetail {
+        key: key.to_string(),
+        key_type,
+        ttl,
+        value,
+        editable,
+        preview: RedisKeyPreviewMeta {
+            truncated: truncated_mode,
+            bytes,
+            memory_human,
+            total_count,
+            preview_count,
+            message,
+        },
+    })
+}
+
+fn json_scalar_to_string(value: &JsonValue) -> String {
+    match value {
+        JsonValue::String(s) => s.clone(),
+        JsonValue::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+enum PreparedWrite {
+    String(String),
+    Hash(Vec<(String, String)>),
+    List(Vec<String>),
+    Set(Vec<String>),
+    ZSet(Vec<(String, String)>),
+    Stream(Vec<(String, Vec<(String, String)>)>),
+    ReJson(String),
+}
+
+fn prepare_write_payload(key_type: &str, value: &JsonValue) -> Result<PreparedWrite, String> {
+    match key_type {
+        "string" => Ok(PreparedWrite::String(json_scalar_to_string(value))),
+        "hash" => {
+            let obj = value
+                .as_object()
+                .ok_or_else(|| "Hash 类型的值必须是 JSON 对象（{ \"field\": \"value\" }）".to_string())?;
+            Ok(PreparedWrite::Hash(
+                obj.iter()
+                    .map(|(k, v)| (k.clone(), json_scalar_to_string(v)))
+                    .collect(),
+            ))
+        }
+        "list" => {
+            let arr = value
+                .as_array()
+                .ok_or_else(|| "List 类型的值必须是 JSON 数组".to_string())?;
+            Ok(PreparedWrite::List(
+                arr.iter().map(json_scalar_to_string).collect(),
+            ))
+        }
+        "set" => {
+            let arr = value
+                .as_array()
+                .ok_or_else(|| "Set 类型的值必须是 JSON 数组".to_string())?;
+            Ok(PreparedWrite::Set(
+                arr.iter().map(json_scalar_to_string).collect(),
+            ))
+        }
+        "zset" => {
+            let arr = value
+                .as_array()
+                .ok_or_else(|| "ZSet 类型的值必须是 [{\"member\": \"...\", \"score\": 100}] 数组".to_string())?;
+            let mut pairs = Vec::with_capacity(arr.len());
+            for item in arr {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "ZSet 元素必须是包含 member 和 score 的对象".to_string())?;
+                let member = obj
+                    .get("member")
+                    .or_else(|| obj.get("value"))
+                    .map(json_scalar_to_string)
+                    .ok_or_else(|| "ZSet 元素缺少 member 字段".to_string())?;
+                let score_raw = obj
+                    .get("score")
+                    .map(json_scalar_to_string)
+                    .ok_or_else(|| "ZSet 元素缺少 score 字段".to_string())?;
+                score_raw
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| format!("ZSet score 必须是合法数字: {score_raw}"))?;
+                pairs.push((score_raw, member));
+            }
+            Ok(PreparedWrite::ZSet(pairs))
+        }
+        "stream" => {
+            let arr = value
+                .as_array()
+                .ok_or_else(|| "Stream 类型的值必须是 JSON 数组".to_string())?;
+            let mut entries = Vec::with_capacity(arr.len());
+            for item in arr {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "Stream 每条消息必须是对象".to_string())?;
+                let id = obj
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("*")
+                    .to_string();
+                let fields_obj = obj
+                    .get("fields")
+                    .and_then(|v| v.as_object())
+                    .unwrap_or(obj);
+                let mut kvs = Vec::new();
+                for (k, v) in fields_obj {
+                    if obj.get("fields").is_none() && k == "id" {
+                        continue;
+                    }
+                    kvs.push((k.clone(), json_scalar_to_string(v)));
+                }
+                if kvs.is_empty() {
+                    return Err("Stream 消息至少需要包含一个字段".to_string());
+                }
+                entries.push((id, kvs));
+            }
+            Ok(PreparedWrite::Stream(entries))
+        }
+        "ReJSON-RL" | "json" => {
+            let serialized = serde_json::to_string(value)
+                .map_err(|e| format!("ReJSON 数据序列化失败: {e}"))?;
+            Ok(PreparedWrite::ReJson(serialized))
+        }
+        other => Err(format!("暂不支持写入 Redis 类型: {other}")),
+    }
+}
+
+#[tauri::command]
+pub async fn redis_connect(
+    connection_id: String,
+    state: State<'_, AppState>,
+) -> Result<RedisConnectSummary, String> {
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let session = session_arc.lock().await;
+    Ok(compute_connect_summary(&session).await)
+}
+
+#[tauri::command]
+pub async fn redis_disconnect(
+    connection_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.redis.disconnect(&connection_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn redis_status(
+    connection_id: String,
+    state: State<'_, AppState>,
+) -> Result<RedisServerStatus, String> {
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let session = session_arc.lock().await;
+    let nodes: Vec<String> = session.nodes.iter().map(|n| n.display_addr.clone()).collect();
+    let mut primary_info = BTreeMap::new();
+    let mut cluster_info = None;
+    let mut keyspace = Vec::new();
+    let mut total_keys = 0_u64;
+    let mut total_mem_bytes = 0_u64;
+
+    for (idx, node) in session.nodes.iter().enumerate() {
+        let mut conn = node.conn.clone();
+        if let Ok(Ok(info_raw)) = timeout(
+            CMD_TIMEOUT,
+            cmd("INFO").query_async::<String>(&mut conn),
+        )
+        .await
+        {
+            let map = parse_info_map(&info_raw);
+            if let Some(bytes) = map.get("used_memory").and_then(|v| v.parse::<u64>().ok()) {
+                total_mem_bytes = total_mem_bytes.saturating_add(bytes);
+            }
+            if idx == 0 {
+                primary_info = map;
+            }
+        }
+        if let Ok(Ok(ks_raw)) = timeout(
+            CMD_TIMEOUT,
+            cmd("INFO").arg("keyspace").query_async::<String>(&mut conn),
+        )
+        .await
+        {
+            for item in parse_keyspace_entries(&node.display_addr, &ks_raw) {
+                total_keys = total_keys.saturating_add(item.keys);
+                keyspace.push(item);
+            }
+        }
+        if idx == 0 && session.config.mode == RedisMode::Cluster {
+            if let Ok(Ok(c_raw)) = timeout(
+                CMD_TIMEOUT,
+                cmd("CLUSTER").arg("INFO").query_async::<String>(&mut conn),
+            )
+            .await
+            {
+                cluster_info = Some(parse_info_map(&c_raw));
+            }
+        }
+    }
+
+    let used_memory_human = if total_mem_bytes > 0 {
+        format_bytes(total_mem_bytes.min(i64::MAX as u64) as i64)
+    } else {
+        primary_info
+            .get("used_memory_human")
+            .cloned()
+            .unwrap_or_else(|| "-".to_string())
+    };
+
+    Ok(RedisServerStatus {
+        connected: true,
+        mode: session.config.mode.as_str().to_string(),
+        nodes,
+        warnings: session.warnings.clone(),
+        info: primary_info,
+        cluster_info,
+        keyspace,
+        total_keys,
+        used_memory_human,
+    })
+}
+
+#[tauri::command]
+pub async fn redis_scan_keys(
+    connection_id: String,
+    pattern: Option<String>,
+    limit: Option<usize>,
+    type_filter: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<RedisKeySummary>, String> {
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let mut session = session_arc.lock().await;
+    let limit = limit.unwrap_or(50).clamp(1, 10_000);
+    let raw_pattern = pattern.unwrap_or_else(|| "*".to_string());
+    let trimmed = raw_pattern.trim();
+    let type_filter = type_filter
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "all");
+
+    let mut candidate_keys: Vec<(String, usize)> = Vec::new();
+    let mut seen = HashSet::new();
+
+    if trimmed.is_empty() || trimmed == "*" {
+        candidate_keys = scan_pattern_across_nodes(&session, "*", limit * if type_filter.is_some() { 4 } else { 1 }).await?;
+    } else if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
+        candidate_keys = scan_pattern_across_nodes(&session, trimmed, limit * if type_filter.is_some() { 4 } else { 1 }).await?;
+    } else {
+        // Exact -> Prefix -> Contains priority
+        if let Ok((exact_type, exact_node)) = query_key_cmd::<String>(&mut session, trimmed, {
+            let mut c = cmd("TYPE");
+            c.arg(trimmed);
+            c
+        })
+        .await
+        {
+            if exact_type != "none" && seen.insert(trimmed.to_string()) {
+                candidate_keys.push((trimmed.to_string(), exact_node));
+            }
+        }
+        let target_candidates = limit * if type_filter.is_some() { 4 } else { 1 };
+        if candidate_keys.len() < target_candidates {
+            let prefix_pat = format!("{trimmed}*");
+            for (k, node_idx) in scan_pattern_across_nodes(&session, &prefix_pat, target_candidates).await? {
+                if seen.insert(k.clone()) {
+                    candidate_keys.push((k, node_idx));
+                    if candidate_keys.len() >= target_candidates {
+                        break;
+                    }
+                }
+            }
+        }
+        if candidate_keys.len() < target_candidates {
+            let contains_pat = format!("*{trimmed}*");
+            for (k, node_idx) in scan_pattern_across_nodes(&session, &contains_pat, target_candidates).await? {
+                if seen.insert(k.clone()) {
+                    candidate_keys.push((k, node_idx));
+                    if candidate_keys.len() >= target_candidates {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Group candidate keys by node while preserving final priority order
+    let mut by_node: HashMap<usize, Vec<String>> = HashMap::new();
+    for (k, idx) in &candidate_keys {
+        by_node.entry(*idx).or_default().push(k.clone());
+    }
+    let mut summary_map: HashMap<String, RedisKeySummary> = HashMap::new();
+    for (idx, node_keys) in by_node {
+        if let Some(node) = session.nodes.get(idx) {
+            for item in enrich_keys_batch(node, &node_keys).await {
+                summary_map.insert(item.key.clone(), item);
+            }
+        }
+    }
+
+    let mut ordered = Vec::new();
+    for (k, _) in candidate_keys {
+        if let Some(item) = summary_map.remove(&k) {
+            if let Some(ref tf) = type_filter {
+                if !item.key_type.eq_ignore_ascii_case(tf) {
+                    continue;
+                }
+            }
+            ordered.push(item);
+            if ordered.len() >= limit {
+                break;
+            }
+        }
+    }
+    Ok(ordered)
+}
+
+#[tauri::command]
+pub async fn redis_get_key(
+    connection_id: String,
+    key: String,
+    safe_preview: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<RedisKeyDetail, String> {
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let mut session = session_arc.lock().await;
+    read_key_detail_internal(&mut session, &key, safe_preview).await
+}
+
+#[tauri::command]
+pub async fn redis_set_key(
+    request: RedisSetKeyRequest,
+    state: State<'_, AppState>,
+) -> Result<RedisKeyDetail, String> {
+    let key = request.key.trim().to_string();
+    if key.is_empty() {
+        return Err("Key 名称不能为空".to_string());
+    }
+    let prepared = prepare_write_payload(request.key_type.trim(), &request.value)?;
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&request.connection_id, &state)
+        .await?;
+    let mut session = session_arc.lock().await;
+
+    match prepared {
+        PreparedWrite::String(val) => {
+            let mut c = cmd("SET");
+            c.arg(&key).arg(&val);
+            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+        }
+        PreparedWrite::ReJson(json_str) => {
+            let mut c = cmd("JSON.SET");
+            c.arg(&key).arg("$").arg(&json_str);
+            if let Err(err) = query_key_cmd::<Value>(&mut session, &key, c).await {
+                let mut legacy = cmd("JSON.SET");
+                legacy.arg(&key).arg(".").arg(&json_str);
+                query_key_cmd::<Value>(&mut session, &key, legacy)
+                    .await
+                    .map_err(|_| err)?;
+            }
+        }
+        PreparedWrite::Hash(pairs) => {
+            let _ = query_key_cmd::<Value>(&mut session, &key, {
+                let mut d = cmd("DEL");
+                d.arg(&key);
+                d
+            })
+            .await?;
+            if !pairs.is_empty() {
+                for chunk in pairs.chunks(200) {
+                    let mut c = cmd("HSET");
+                    c.arg(&key);
+                    for (f, v) in chunk {
+                        c.arg(f).arg(v);
+                    }
+                    let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+                }
+            }
+        }
+        PreparedWrite::List(items) => {
+            let _ = query_key_cmd::<Value>(&mut session, &key, {
+                let mut d = cmd("DEL");
+                d.arg(&key);
+                d
+            })
+            .await?;
+            for chunk in items.chunks(200) {
+                let mut c = cmd("RPUSH");
+                c.arg(&key);
+                for item in chunk {
+                    c.arg(item);
+                }
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            }
+        }
+        PreparedWrite::Set(members) => {
+            let _ = query_key_cmd::<Value>(&mut session, &key, {
+                let mut d = cmd("DEL");
+                d.arg(&key);
+                d
+            })
+            .await?;
+            for chunk in members.chunks(200) {
+                let mut c = cmd("SADD");
+                c.arg(&key);
+                for member in chunk {
+                    c.arg(member);
+                }
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            }
+        }
+        PreparedWrite::ZSet(pairs) => {
+            let _ = query_key_cmd::<Value>(&mut session, &key, {
+                let mut d = cmd("DEL");
+                d.arg(&key);
+                d
+            })
+            .await?;
+            for chunk in pairs.chunks(200) {
+                let mut c = cmd("ZADD");
+                c.arg(&key);
+                for (score, member) in chunk {
+                    c.arg(score).arg(member);
+                }
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            }
+        }
+        PreparedWrite::Stream(entries) => {
+            let _ = query_key_cmd::<Value>(&mut session, &key, {
+                let mut d = cmd("DEL");
+                d.arg(&key);
+                d
+            })
+            .await?;
+            for (id, kvs) in entries {
+                let mut c = cmd("XADD");
+                c.arg(&key).arg(&id);
+                for (k, v) in &kvs {
+                    c.arg(k).arg(v);
+                }
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            }
+        }
+    }
+
+    if request.ttl >= 0 {
+        let mut c = cmd("EXPIRE");
+        c.arg(&key).arg(request.ttl);
+        let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+    } else {
+        let mut c = cmd("PERSIST");
+        c.arg(&key);
+        let _ = query_key_cmd::<Value>(&mut session, &key, c).await;
+    }
+
+    read_key_detail_internal(&mut session, &key, Some(false)).await
+}
+
+#[tauri::command]
+pub async fn redis_delete_key(
+    connection_id: String,
+    key: String,
+    confirm: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<u64, String> {
+    if !confirm.unwrap_or(false) {
+        return Err("删除操作需要明确确认".to_string());
+    }
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let mut session = session_arc.lock().await;
+    let (deleted, _) = query_key_cmd::<u64>(&mut session, &key, {
+        let mut c = cmd("DEL");
+        c.arg(&key);
+        c
+    })
+    .await?;
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub async fn redis_analyze_memory(
+    connection_id: String,
+    pattern: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RedisMemoryAnalysisResult, String> {
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&connection_id, &state)
+        .await?;
+    let node_snapshots: Vec<(String, MultiplexedConnection)> = {
+        let session = session_arc.lock().await;
+        session
+            .nodes
+            .iter()
+            .map(|n| (n.display_addr.clone(), n.conn.clone()))
+            .collect()
+    };
+
+    let pat = pattern
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "*".to_string());
+    let scan_pattern = if pat.contains('*') || pat.contains('?') || pat.contains('[') {
+        pat
+    } else {
+        format!("*{pat}*")
+    };
+
+    let node_total = node_snapshots.len().max(1);
+    let mut total_scanned = 0_u64;
+    let mut usage_errors = 0_u64;
+    // Min-heap keeping Top 100 largest keys: Reverse((bytes, key, node))
+    let mut top_heap: BinaryHeap<Reverse<(i64, String, String)>> = BinaryHeap::new();
+
+    for (node_idx, (node_label, mut conn)) in node_snapshots.into_iter().enumerate() {
+        let (keys, node_scanned) = scan_single_node(
+            conn.clone(),
+            &scan_pattern,
+            MEMORY_ANALYZE_MAX_KEYS_PER_NODE,
+            MEMORY_ANALYZE_MAX_KEYS_PER_NODE,
+            Some((&app, connection_id.clone(), node_label.clone(), node_idx, node_total)),
+        )
+        .await?;
+        total_scanned = total_scanned.saturating_add(node_scanned);
+
+        for chunk in keys.chunks(MEMORY_ANALYZE_BATCH_SIZE) {
+            let mut pipe = redis::pipe();
+            for key in chunk {
+                pipe.cmd("MEMORY").arg("USAGE").arg(key).arg("SAMPLES").arg(0);
+            }
+            let res: Result<Vec<Value>, _> = timeout(CMD_TIMEOUT, pipe.query_async(&mut conn))
+                .await
+                .map_err(|_| ())
+                .and_then(|r| r.map_err(|_| ()));
+            match res {
+                Ok(values) => {
+                    for (key, val) in chunk.iter().zip(values.iter()) {
+                        let Some(bytes) = redis_value_to_i64(val) else {
+                            usage_errors += 1;
+                            continue;
+                        };
+                        top_heap.push(Reverse((bytes, key.clone(), node_label.clone())));
+                        if top_heap.len() > 100 {
+                            top_heap.pop();
+                        }
+                    }
+                }
+                Err(_) => {
+                    usage_errors += chunk.len() as u64;
+                }
+            }
+        }
+
+        let percent = (((node_idx + 1) * 100) / node_total).min(100) as u8;
+        let _ = app.emit(
+            REDIS_MEMORY_PROGRESS_EVENT,
+            RedisMemoryProgressPayload {
+                connection_id: connection_id.clone(),
+                node: node_label,
+                node_index: node_idx,
+                node_total,
+                scanned: total_scanned,
+                percent,
+            },
+        );
+    }
+
+    let mut usages: Vec<RedisMemoryUsageItem> = top_heap
+        .into_iter()
+        .map(|Reverse((bytes, key, node))| RedisMemoryUsageItem {
+            key,
+            node,
+            bytes,
+            human: format_bytes(bytes),
+        })
+        .collect();
+    usages.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+
+    Ok(RedisMemoryAnalysisResult {
+        usages,
+        summary: RedisMemorySummary {
+            scanned: total_scanned,
+            nodes: node_total,
+            usage_errors,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_slot_handles_plain_and_tagged_keys() {
+        assert_eq!(redis_hash_slot("foo"), 12182);
+        assert_eq!(redis_hash_slot("{foo}.bar"), redis_hash_slot("foo"));
+        assert_eq!(redis_hash_slot("{user:100842}:profile"), redis_hash_slot("user:100842"));
+        assert_eq!(redis_hash_slot("{}abc"), redis_hash_slot("{}abc"));
+    }
+
+    #[test]
+    fn nat_mapping_rewrites_single_host_cluster_behind_lan_ip() {
+        let raw = "\
+node1 127.0.0.1:7001@17001 master - 0 0 1 connected 0-5460
+node2 127.0.0.1:7002@17002 master - 0 0 2 connected 5461-10922
+node3 127.0.0.1:7003@17003 master - 0 0 3 connected 10923-16383
+node4 127.0.0.1:7004@17004 slave node1 0 0 1 connected
+";
+        let masters = parse_cluster_nodes(raw);
+        assert_eq!(masters.len(), 3);
+        assert_eq!(masters[0].slots, vec![(0, 5460)]);
+        assert_eq!(masters[2].slots, vec![(10923, 16383)]);
+
+        let nat = should_map_cluster_nodes_to_entry_host("192.168.1.243", &masters);
+        assert_eq!(nat.get("127.0.0.1:7001").map(String::as_str), Some("192.168.1.243:7001"));
+        assert_eq!(nat.get("127.0.0.1:7003").map(String::as_str), Some("192.168.1.243:7003"));
+
+        // Multi-host real cluster is NOT rewritten.
+        let multi = vec![
+            ParsedClusterMaster { host: "10.0.0.1".into(), port: 6379, slots: vec![(0, 8000)] },
+            ParsedClusterMaster { host: "10.0.0.2".into(), port: 6379, slots: vec![(8001, 16383)] },
+        ];
+        assert!(should_map_cluster_nodes_to_entry_host("10.0.0.1", &multi).is_empty());
+    }
+
+    #[test]
+    fn parses_info_and_keyspace_statistics() {
+        let info = "# Server\r\nredis_version:7.2.5\r\n# Keyspace\r\ndb0:keys=6240,expires=4810,avg_ttl=18420000\r\n";
+        let map = parse_info_map(info);
+        assert_eq!(map.get("redis_version").map(String::as_str), Some("7.2.5"));
+        let ks = parse_keyspace_entries("192.168.1.243:7001", info);
+        assert_eq!(ks.len(), 1);
+        assert_eq!(ks[0].db, "db0");
+        assert_eq!(ks[0].keys, 6240);
+        assert_eq!(ks[0].expires, 4810);
+        assert_eq!(ks[0].avg_ttl, 18420000);
+    }
+
+    #[test]
+    fn round_robin_merge_interleaves_and_dedups_shards() {
+        let merged = round_robin_merge(
+            vec![
+                vec![("a1".into(), 0), ("a2".into(), 0)],
+                vec![("b1".into(), 1), ("a1".into(), 1), ("b2".into(), 1)],
+            ],
+            3,
+        );
+        assert_eq!(merged, vec![("a1".into(), 0), ("b1".into(), 1), ("a2".into(), 0)]);
+    }
+
+    #[test]
+    fn describes_redis_urls_with_and_without_password() {
+        assert_eq!(
+            describe_url("redis://:s%40cret@192.168.1.243:7001").unwrap(),
+            ("192.168.1.243".into(), 7001, String::new())
+        );
+        assert_eq!(
+            describe_url("rediss://10.0.0.5").unwrap(),
+            ("10.0.0.5".into(), 6379, String::new())
+        );
+    }
+
+    #[test]
+    fn transient_lan_error_matches_expected_routes_and_skips_auth_or_unrelated_codes() {
+        assert!(is_transient_lan_error("No route to host (os error 65)"));
+        assert!(is_transient_lan_error("Network is unreachable (os error 51)"));
+        assert!(is_transient_lan_error("Host is unreachable"));
+        assert!(is_transient_lan_error("Operation not permitted"));
+        assert!(is_transient_lan_error("socket failure: OS Error 10065"));
+        assert!(is_transient_lan_error("connect error: os error 10051 while dialing"));
+        assert!(is_transient_lan_error("os error 113"));
+        assert!(is_transient_lan_error("os error 101"));
+
+        assert!(!is_transient_lan_error("WRONGPASS invalid username-password pair"));
+        assert!(!is_transient_lan_error("Connection refused (os error 61)"));
+        assert!(!is_transient_lan_error("os error 650"));
+        assert!(!is_transient_lan_error("连接 192.168.1.243:7701 超时（10s）"));
+    }
+
+    #[test]
+    fn matches_entry_endpoint_handles_case_trim_and_nat_mappings() {
+        let cfg = RedisConnectionConfig {
+            host: " 192.168.1.243 ".to_string(),
+            port: 7701,
+            username: None,
+            password: None,
+            tls: false,
+            db: 0,
+            mode: RedisMode::Cluster,
+        };
+        assert!(matches_entry_endpoint(&cfg, "192.168.1.243", 7701));
+        assert!(!matches_entry_endpoint(&cfg, "192.168.1.243", 7702));
+        assert!(!matches_entry_endpoint(&cfg, "192.168.1.244", 7701));
+
+        let host_cfg = RedisConnectionConfig {
+            host: "Redis.Local".to_string(),
+            port: 7701,
+            username: None,
+            password: None,
+            tls: false,
+            db: 0,
+            mode: RedisMode::Cluster,
+        };
+        assert!(matches_entry_endpoint(&host_cfg, "redis.local", 7701));
+
+        let masters = vec![
+            ParsedClusterMaster { host: "127.0.0.1".into(), port: 7701, slots: vec![(0, 5460)] },
+            ParsedClusterMaster { host: "127.0.0.1".into(), port: 7702, slots: vec![(5461, 16383)] },
+        ];
+        let nat = should_map_cluster_nodes_to_entry_host("192.168.1.243", &masters);
+        let mapped_entry = nat.get("127.0.0.1:7701").unwrap();
+        let (mapped_host, mapped_port) = split_host_port(mapped_entry).unwrap();
+        assert!(matches_entry_endpoint(&cfg, &mapped_host, mapped_port));
+    }
+}

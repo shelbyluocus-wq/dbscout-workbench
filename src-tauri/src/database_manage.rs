@@ -729,8 +729,8 @@ pub async fn show_create_table(
             connection.clickhouse_url.clone(),
         )
     };
-    if kind == DatabaseKind::MongoDb {
-        return Err("MongoDB 连接不支持查看建表语句".into());
+    if kind == DatabaseKind::MongoDb || kind.is_workspace_kind() {
+        return Err(kind.unsupported_feature("查看建表语句"));
     }
     if kind == DatabaseKind::ClickHouse {
         let url = clickhouse_url.ok_or_else(|| "ClickHouse 连接未配置".to_string())?;

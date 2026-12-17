@@ -238,8 +238,8 @@ fn validate_request(
                 .into(),
         );
     }
-    if connection.kind == DatabaseKind::MongoDb {
-        return Err("MongoDB 连接不支持 SQL 控制台".into());
+    if connection.kind == DatabaseKind::MongoDb || connection.kind.is_workspace_kind() {
+        return Err(format!("{} 连接不支持 SQL 控制台", connection.kind.label()));
     }
     if connection.kind.is_read_only()
         && classifications
@@ -338,7 +338,9 @@ pub async fn start_sql_execution(
                 )
                 .await
             }
-            DatabaseKind::MongoDb => Err("MongoDB 连接不支持 SQL 控制台".into()),
+            DatabaseKind::MongoDb | DatabaseKind::Redis | DatabaseKind::Ssh => {
+                Err(format!("{} 连接不支持 SQL 控制台", connection.kind.label()))
+            }
             _ => {
                 run_demo_job(
                     &task_app,
@@ -2041,6 +2043,9 @@ mod tests {
             mysql_url: None,
             clickhouse_url: None,
             mongodb_url: None,
+            redis_url: None,
+            ssh_url: None,
+            ops_options: None,
             database: Some("game_db".into()),
         };
         validate_request(&mut request, &connection).unwrap();

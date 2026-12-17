@@ -14,6 +14,10 @@ pub enum DatabaseKind {
     ClickHouse,
     #[serde(rename = "mongodb")]
     MongoDb,
+    #[serde(rename = "redis")]
+    Redis,
+    #[serde(rename = "ssh")]
+    Ssh,
 }
 
 impl DatabaseKind {
@@ -21,6 +25,8 @@ impl DatabaseKind {
         match value.trim().to_ascii_lowercase().as_str() {
             "clickhouse" | "click_house" | "ch" => Self::ClickHouse,
             "mongodb" | "mongo" | "mongodb+srv" => Self::MongoDb,
+            "redis" | "rediss" => Self::Redis,
+            "ssh" | "sftp" => Self::Ssh,
             _ => Self::MySql,
         }
     }
@@ -32,6 +38,10 @@ impl DatabaseKind {
         let lower = url.trim().to_ascii_lowercase();
         if lower.starts_with("mongodb://") || lower.starts_with("mongodb+srv://") {
             Self::MongoDb
+        } else if lower.starts_with("redis://") || lower.starts_with("rediss://") {
+            Self::Redis
+        } else if lower.starts_with("ssh://") {
+            Self::Ssh
         } else if lower.starts_with("http://") || lower.starts_with("https://") {
             Self::ClickHouse
         } else {
@@ -43,11 +53,17 @@ impl DatabaseKind {
         matches!(self, Self::ClickHouse)
     }
 
+    pub fn is_workspace_kind(self) -> bool {
+        matches!(self, Self::Redis | Self::Ssh)
+    }
+
     pub fn default_port(self) -> u16 {
         match self {
             Self::MySql => 3306,
             Self::ClickHouse => 8123,
             Self::MongoDb => 27017,
+            Self::Redis => 6379,
+            Self::Ssh => 22,
         }
     }
 
@@ -56,12 +72,29 @@ impl DatabaseKind {
             Self::MySql => "MySQL",
             Self::ClickHouse => "ClickHouse",
             Self::MongoDb => "MongoDB",
+            Self::Redis => "Redis",
+            Self::Ssh => "SSH",
         }
     }
 
     pub fn unsupported_feature(self, feature: &str) -> String {
         format!("{} 连接不支持{feature}", self.label())
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsConnectionOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redis_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_private_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_passphrase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_charset: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +108,9 @@ pub struct RuntimeConnection {
     pub mysql_url: Option<String>,
     pub clickhouse_url: Option<String>,
     pub mongodb_url: Option<String>,
+    pub redis_url: Option<String>,
+    pub ssh_url: Option<String>,
+    pub ops_options: Option<OpsConnectionOptions>,
     pub database: Option<String>,
 }
 
@@ -96,6 +132,12 @@ pub struct WorkbenchConnection {
     /// Served from the built-in sample data rather than a real server, so
     /// features that read the server directly (config relations) are off.
     pub sample_data: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redis_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_charset: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1197,6 +1239,9 @@ fn performance_fixture_connection(connection_id: &str, database: &str) -> Runtim
         mysql_url: None,
         clickhouse_url: None,
         mongodb_url: None,
+        redis_url: None,
+        ssh_url: None,
+        ops_options: None,
         database: Some(database.into()),
     }
 }
@@ -1221,6 +1266,8 @@ pub struct AppState {
     pub release_client_sync: crate::release_flow::ReleaseClientSyncJobs,
     pub config_relations: crate::config_relations::engine::ConfigRelationsState,
     pub table_modified: crate::table_modified::TableModifiedState,
+    pub redis: crate::redis_ops::RedisManager,
+    pub ssh: crate::ssh_ops::SshManager,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -1982,6 +2029,9 @@ impl RuntimeState {
                     mysql_url: Some(url.clone()),
                     clickhouse_url: None,
                     mongodb_url: None,
+                    redis_url: None,
+                    ssh_url: None,
+                    ops_options: None,
                     database: Some(selected_database.clone()),
                 },
             );
@@ -2001,6 +2051,9 @@ impl RuntimeState {
                     mysql_url: None,
                     clickhouse_url: None,
                     mongodb_url: None,
+                    redis_url: None,
+                    ssh_url: None,
+                    ops_options: None,
                     database: Some(selected_database.clone()),
                 },
             );
@@ -2084,6 +2137,8 @@ impl AppState {
             release_client_sync: crate::release_flow::ReleaseClientSyncJobs::default(),
             config_relations: crate::config_relations::engine::ConfigRelationsState::default(),
             table_modified: crate::table_modified::TableModifiedState::default(),
+            redis: crate::redis_ops::RedisManager::default(),
+            ssh: crate::ssh_ops::SshManager::default(),
         }
     }
 }
@@ -2296,6 +2351,29 @@ mod tests {
         assert!(!DatabaseKind::MongoDb.is_read_only());
         assert_eq!(DatabaseKind::MongoDb.default_port(), 27017);
         assert_eq!(DatabaseKind::MongoDb.label(), "MongoDB");
+        assert_eq!(DatabaseKind::from_wire("redis"), DatabaseKind::Redis);
+        assert_eq!(DatabaseKind::from_wire("rediss"), DatabaseKind::Redis);
+        assert_eq!(DatabaseKind::from_wire("ssh"), DatabaseKind::Ssh);
+        assert_eq!(DatabaseKind::from_wire("sftp"), DatabaseKind::Ssh);
+        assert_eq!(
+            DatabaseKind::infer(None, "redis://:pass@127.0.0.1:6379"),
+            DatabaseKind::Redis
+        );
+        assert_eq!(
+            DatabaseKind::infer(None, "rediss://127.0.0.1:6380"),
+            DatabaseKind::Redis
+        );
+        assert_eq!(
+            DatabaseKind::infer(None, "ssh://root:pass@192.168.1.243:22"),
+            DatabaseKind::Ssh
+        );
+        assert!(DatabaseKind::Redis.is_workspace_kind());
+        assert!(DatabaseKind::Ssh.is_workspace_kind());
+        assert!(!DatabaseKind::MySql.is_workspace_kind());
+        assert_eq!(DatabaseKind::Redis.default_port(), 6379);
+        assert_eq!(DatabaseKind::Ssh.default_port(), 22);
+        assert_eq!(DatabaseKind::Redis.label(), "Redis");
+        assert_eq!(DatabaseKind::Ssh.label(), "SSH");
     }
 
     #[test]
@@ -2412,6 +2490,9 @@ mod tests {
                 mysql_url: Some("mysql://secret".into()),
                 clickhouse_url: None,
                 mongodb_url: None,
+                redis_url: None,
+                ssh_url: None,
+                ops_options: None,
                 database: None,
             },
         );

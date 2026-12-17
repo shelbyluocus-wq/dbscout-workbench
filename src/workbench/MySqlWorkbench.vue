@@ -186,7 +186,11 @@ import { createOperationNotices } from "./operationNotices.js";
 import { describeStatusMessage } from "./utils/statusMessages.js";
 
 import { SOURCE_SELECTION, useConnection } from "./composables/useConnection.js";
-import { connectionHasCapability, normalizeConnectionKind } from "./utils/connectionKinds.js";
+import {
+  connectionHasCapability,
+  isWorkspaceConnectionKind,
+  normalizeConnectionKind,
+} from "./utils/connectionKinds.js";
 import { createDatabaseSwitchGlow, resolveSwitchGlow } from "./composables/useDatabaseSwitchGlow.js";
 import { databaseTextColorCss } from "./composables/databaseDecorationStore.js";
 import DatabaseGlowOverlay from "./components/DatabaseGlowOverlay.vue";
@@ -1425,9 +1429,21 @@ function openTableFolderPage() {
   tableFolderPage.openPage();
 }
 
-function openWorkspaceConnection(connectionId, { forceNew = false, initialModal = "" } = {}) {
-  const connection = connections.value.find((item) => item.id === connectionId);
+async function openWorkspaceConnection(connectionId, { forceNew = false, initialModal = "" } = {}) {
+  let targetId = connectionId;
+  let connection = connections.value.find((item) => item.id === targetId);
   if (!connection) return;
+  if (connection.closed) {
+    const opened = await openConnection(targetId);
+    if (!opened?.ok) return;
+    targetId = opened.connectionId || targetId;
+    connection = connections.value.find((item) => item.id === targetId) || connection;
+  } else if (!connection.connected && connection.saved) {
+    await conn.restoreDisconnectedSavedConnections({ targetConnectionId: targetId });
+    connection = connections.value.find((item) => item.id === targetId || (item.host === connection.host && String(item.port) === String(connection.port) && item.kind === connection.kind));
+    if (!connection?.connected) return;
+    targetId = connection.id;
+  }
   const kind = normalizeConnectionKind(connection.kind, connection.url);
   const title = connectionLabel(connection.id, connection.label || connection.host || connection.id);
   if (kind === "redis") {
@@ -2143,7 +2159,12 @@ async function refreshSidebarConnection({ connectionId = "" } = {}) {
 }
 
 async function submitConnDialogWithHome() {
+  const submittedKind = normalizeConnectionKind(connDialog.kind);
   await submitConnDialog();
+  if (!connDialog.open && isWorkspaceConnectionKind(submittedKind) && selectedConnectionId.value) {
+    await openWorkspaceConnection(selectedConnectionId.value);
+    return;
+  }
   if (selectedDatabase.value) {
     await restorePendingStartupOrEnsureHome();
   }

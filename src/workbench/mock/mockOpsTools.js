@@ -830,3 +830,137 @@ function normalizeLinuxPath(dirPath) {
   if (trimmed.length > 1 && trimmed.endsWith("/")) return trimmed.slice(0, -1);
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
+
+const mockSshSessions = new Map();
+const mockExternalTempFiles = new Map();
+
+function formatPrompt(user, cwd) {
+  return `\x1b[32m[${user || "root"}@jswz-prod-s4 \x1b[36m${cwd}\x1b[32m]#\x1b[0m `;
+}
+
+export function connectMockSshSession({ connectionId, sessionId, username = "root", host = "192.168.1.243", port = "22", sshCharset = "utf8" } = {}) {
+  initSshSeed(connectionId);
+  const cwd = getMockSshCwd(sessionId);
+  mockSshSessions.set(sessionId, { connectionId, username, host, port, sshCharset, buffer: "" });
+  const welcome = [
+    `\x1b[90mConnected to ${username}@${host}:${port} (OpenSSH_8.7 · ${String(sshCharset).toUpperCase()})\x1b[0m`,
+    `\x1b[90mLast login: Thu Dec 17 09:12:41 2026 from 192.168.1.88\x1b[0m`,
+    `${formatPrompt(username, cwd)}supervisorctl status`,
+    `\x1b[32mjswz_s4_game                     RUNNING   pid 24918, uptime 3 days, 18:22:10\x1b[0m`,
+    `\x1b[32mjswz_s4_battle                   RUNNING   pid 24921, uptime 3 days, 18:22:09\x1b[0m`,
+    `\x1b[32mjswz_s4_gateway                  RUNNING   pid 24925, uptime 3 days, 18:22:09\x1b[0m`,
+    `${formatPrompt(username, cwd)}tail -n 3 logs/game_s4.log`,
+    `[2026-12-17 09:42:08.910] INFO  [guild_war] round=4 matched guild 4001 vs 4008`,
+    `\x1b[33m[2026-12-17 09:42:49.004] WARN  [cross_gate] slow packet uid=100842 rtt=142ms\x1b[0m`,
+    `[2026-12-17 09:43:11.621] INFO  [hero_skill] hotfix v2.14.8 active`,
+    formatPrompt(username, cwd),
+  ].join("\r\n");
+  return { sessionId, connected: true, cwd, charset: sshCharset, initialAnsi: welcome };
+}
+
+export function disconnectMockSshSession(sessionId) {
+  mockSshSessions.delete(sessionId);
+}
+
+export function handleMockSshInput(sessionId, rawData = "") {
+  const session = mockSshSessions.get(sessionId);
+  if (!session) return "";
+  let out = "";
+  const str = String(rawData);
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (ch === "\x03") {
+      session.buffer = "";
+      out += `^C\r\n${formatPrompt(session.username, getMockSshCwd(sessionId))}`;
+    } else if (ch === "\x0c") {
+      session.buffer = "";
+      out += `\x1b[2J\x1b[H${formatPrompt(session.username, getMockSshCwd(sessionId))}`;
+    } else if (ch === "\x7f" || ch === "\b") {
+      if (session.buffer.length > 0) {
+        session.buffer = session.buffer.slice(0, -1);
+        out += "\b \b";
+      }
+    } else if (ch === "\r" || ch === "\n") {
+      const cmdLine = session.buffer;
+      session.buffer = "";
+      const res = runMockSshCommand(session.connectionId, sessionId, cmdLine, session.username);
+      if (res.clear) {
+        out += `\x1b[2J\x1b[H${formatPrompt(session.username, res.cwd)}`;
+      } else {
+        const bodyLines = res.lines
+          .slice(1)
+          .map((line) => {
+            if (line.kind === "error") return `\x1b[31m${line.text}\x1b[0m`;
+            if (line.kind === "ok") return `\x1b[32m${line.text}\x1b[0m`;
+            if (line.kind === "dir") return `\x1b[36m${line.text}\x1b[0m`;
+            if (line.kind === "muted") return `\x1b[90m${line.text}\x1b[0m`;
+            return line.text;
+          });
+        out += bodyLines.length
+          ? `\r\n${bodyLines.join("\r\n")}\r\n${formatPrompt(session.username, res.cwd)}`
+          : `\r\n${formatPrompt(session.username, res.cwd)}`;
+      }
+    } else if (ch >= " " || ch === "\t") {
+      session.buffer += ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function isMockDirDeleteAllowed(dirPath, whitelist = DEFAULT_WHITELIST) {
+  const norm = normalizeLinuxPath(dirPath);
+  if (!norm || norm === "/" || String(dirPath || "").includes("..")) return false;
+  return (Array.isArray(whitelist) ? whitelist : DEFAULT_WHITELIST).some((root) => {
+    const r = normalizeLinuxPath(root);
+    return r && r !== "/" && norm !== r && norm.startsWith(`${r}/`);
+  });
+}
+
+export function readMockSshFileContent(connectionId, filePath) {
+  return readMockSshFile(connectionId, filePath).content;
+}
+
+export function openMockExternalEditor(connectionId, filePath) {
+  const tempPath = `/tmp/blackcat-ssh-edit/mock-${Date.now()}-${filePath.split("/").pop() || "file.txt"}`;
+  mockExternalTempFiles.set(tempPath, readMockSshFileContent(connectionId, filePath));
+  return { tempPath };
+}
+
+export function readMockExternalEditFile(tempPath) {
+  if (!mockExternalTempFiles.has(tempPath)) {
+    throw new Error("外部编辑临时文件不存在或已被清理");
+  }
+  return mockExternalTempFiles.get(tempPath);
+}
+
+export function uploadMockSshFiles(connectionId, remoteDir, localPaths = []) {
+  initSshSeed(connectionId);
+  const dirs = sshFileTrees.get(connectionId) || {};
+  const normDir = normalizeLinuxPath(remoteDir) || "/";
+  const uploaded = [];
+  for (const localPath of localPaths) {
+    const fileName = String(localPath || "").split(/[\\/]/).filter(Boolean).pop() || "upload.txt";
+    const remotePath = normDir === "/" ? `/${fileName}` : `${normDir}/${fileName}`;
+    const list = dirs[normDir] || [];
+    if (!list.some((item) => item.name === fileName)) {
+      list.unshift({ name: fileName, path: remotePath, isDirectory: false, size: 4096, mtime: "2026-12-17 09:46" });
+      dirs[normDir] = list;
+    }
+    const task = {
+      transferId: `xfer-${transferSeq++}`,
+      connectionId,
+      remotePath,
+      localPath: String(localPath),
+      status: "success",
+      transferredBytes: 4096,
+      totalBytes: 4096,
+      speedBytesPerSecond: 1024000,
+      message: "上传完成",
+      updatedAt: Date.now(),
+    };
+    sshTransferQueue.unshift(task);
+    uploaded.push(clone(task));
+  }
+  return uploaded;
+}

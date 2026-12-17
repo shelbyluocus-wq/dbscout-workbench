@@ -11,7 +11,7 @@ const props = defineProps({
   whitelistText: { type: String, default: "" },
 });
 
-const emit = defineEmits(["close", "apply"]);
+const emit = defineEmits(["close", "apply", "pick-download-dir"]);
 
 const dialogRef = ref(null);
 const draftFontSize = ref(14);
@@ -66,7 +66,14 @@ function submit() {
 
       <label class="wb-dialog-field">
         <span>{{ t("ssh.settingsDownloadDir") }}</span>
-        <input v-model="draftDownloadDir" class="wb-ops-mono-input" />
+        <div class="wb-ops-inline-input-row">
+          <input v-model="draftDownloadDir" class="wb-ops-mono-input" />
+          <button
+            type="button"
+            class="wb-ops-btn-subtle"
+            @click="emit('pick-download-dir', (dir) => { if (dir) draftDownloadDir = dir; })"
+          >{{ t("ssh.settingsPickDir") }}</button>
+        </div>
       </label>
 
       <label class="wb-dialog-field">

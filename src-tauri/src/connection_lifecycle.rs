@@ -23,7 +23,7 @@ use crate::db::connect_database;
 use crate::mongodb;
 use crate::mysql_text;
 use crate::runtime_resources::ServerPoolKey;
-use crate::types::{AppState, DatabaseKind, RuntimeConnection, RuntimeState};
+use crate::types::{AppState, DatabaseKind, OpsConnectionOptions, RuntimeConnection, RuntimeState};
 
 const MYSQL_SYSTEM_DATABASES: [&str; 4] =
     ["information_schema", "mysql", "performance_schema", "sys"];
@@ -70,6 +70,8 @@ fn describe_connection_url(kind: DatabaseKind, url: &str) -> Result<(String, u16
         DatabaseKind::MySql => Ok(describe_mysql_url(url)),
         DatabaseKind::ClickHouse => clickhouse::describe_url(url),
         DatabaseKind::MongoDb => mongodb::describe_url(url),
+        DatabaseKind::Redis => crate::redis_ops::describe_url(url),
+        DatabaseKind::Ssh => crate::ssh_ops::describe_url(url),
     }
 }
 
@@ -78,6 +80,8 @@ fn kind_naming(kind: DatabaseKind) -> (&'static str, &'static str) {
         DatabaseKind::MySql => ("mysql", "MySQL"),
         DatabaseKind::ClickHouse => ("clickhouse", "ClickHouse"),
         DatabaseKind::MongoDb => ("mongodb", "MongoDB"),
+        DatabaseKind::Redis => ("redis", "Redis"),
+        DatabaseKind::Ssh => ("ssh", "SSH"),
     }
 }
 
@@ -86,6 +90,8 @@ fn connection_url(connection: &RuntimeConnection) -> Option<&str> {
         DatabaseKind::MySql => connection.mysql_url.as_deref(),
         DatabaseKind::ClickHouse => connection.clickhouse_url.as_deref(),
         DatabaseKind::MongoDb => connection.mongodb_url.as_deref(),
+        DatabaseKind::Redis => connection.redis_url.as_deref(),
+        DatabaseKind::Ssh => connection.ssh_url.as_deref(),
     }
 }
 
@@ -105,13 +111,14 @@ pub(crate) fn next_connection_number(rt: &RuntimeState, kind: DatabaseKind) -> u
     number
 }
 
-pub(crate) fn new_runtime_connection(
+pub(crate) fn new_runtime_connection_with_options(
     kind: DatabaseKind,
     number: usize,
     url: String,
     host: String,
     port: u16,
     username: String,
+    ops_options: Option<OpsConnectionOptions>,
 ) -> RuntimeConnection {
     let (prefix, label) = kind_naming(kind);
     RuntimeConnection {
@@ -123,9 +130,23 @@ pub(crate) fn new_runtime_connection(
         username,
         mysql_url: (kind == DatabaseKind::MySql).then(|| url.clone()),
         clickhouse_url: (kind == DatabaseKind::ClickHouse).then(|| url.clone()),
-        mongodb_url: (kind == DatabaseKind::MongoDb).then_some(url),
+        mongodb_url: (kind == DatabaseKind::MongoDb).then(|| url.clone()),
+        redis_url: (kind == DatabaseKind::Redis).then(|| url.clone()),
+        ssh_url: (kind == DatabaseKind::Ssh).then_some(url),
+        ops_options,
         database: None,
     }
+}
+
+pub(crate) fn new_runtime_connection(
+    kind: DatabaseKind,
+    number: usize,
+    url: String,
+    host: String,
+    port: u16,
+    username: String,
+) -> RuntimeConnection {
+    new_runtime_connection_with_options(kind, number, url, host, port, username, None)
 }
 
 fn find_open_id(rt: &RuntimeState, kind: DatabaseKind, url: &str) -> Option<String> {
@@ -193,6 +214,8 @@ pub(crate) async fn release_connection_resources(
     if let Some(url) = mongodb_url {
         mongodb::disconnect(&url).await;
     }
+    state.redis.disconnect(&connection_id).await;
+    state.ssh.disconnect_connection(&connection_id).await;
     state.schema_cache.invalidate_connection(&connection_id);
     state.table_counts.invalidate_connection(&connection_id);
     state
@@ -282,7 +305,7 @@ pub async fn open_connection(
     connection_id: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    let (kind, url) = {
+    let (kind, url, ops_options) = {
         let rt = state.runtime.lock().await;
         let connection = rt
             .closed_connections
@@ -292,7 +315,7 @@ pub async fn open_connection(
         let url = connection_url(connection)
             .ok_or_else(|| "演示连接无需打开".to_string())?
             .to_string();
-        (connection.kind, url)
+        (connection.kind, url, connection.ops_options.clone())
     };
     let (pool, databases) = match kind {
         DatabaseKind::MySql => {
@@ -301,6 +324,18 @@ pub async fn open_connection(
         }
         DatabaseKind::ClickHouse => (None, clickhouse::list_databases(&url).await?),
         DatabaseKind::MongoDb => (None, mongodb::list_databases(&url).await?),
+        DatabaseKind::Redis => {
+            let config =
+                crate::redis_ops::RedisConnectionConfig::from_url_and_options(&url, ops_options.as_ref())?;
+            state.redis.connect_with_config(&connection_id, config).await?;
+            (None, Vec::new())
+        }
+        DatabaseKind::Ssh => {
+            let config =
+                crate::ssh_ops::SshConnectionConfig::from_url_and_options(&url, ops_options.as_ref())?;
+            crate::ssh_ops::test_connection(&config).await?;
+            (None, Vec::new())
+        }
     };
     if let Some(pool) = pool {
         let mut installed = false;
@@ -338,6 +373,8 @@ pub struct SavedConnectionSpec {
     /// connection holds it, so the settings keyed by it stay with this server.
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(default)]
+    pub options: Option<OpsConnectionOptions>,
 }
 
 /// A saved connection ready to register.
@@ -349,6 +386,7 @@ struct SavedEntry {
     username: String,
     closed: bool,
     previous_id: Option<String>,
+    options: Option<OpsConnectionOptions>,
 }
 
 impl SavedEntry {
@@ -367,6 +405,7 @@ impl SavedEntry {
             username,
             closed: spec.closed,
             previous_id: spec.id,
+            options: spec.options,
         })
     }
 }
@@ -393,13 +432,14 @@ fn register_saved_entry(rt: &mut RuntimeState, entry: &SavedEntry) -> String {
     }
     let number = returning_number(rt, entry)
         .unwrap_or_else(|| next_connection_number(rt, entry.kind));
-    let connection = new_runtime_connection(
+    let connection = new_runtime_connection_with_options(
         entry.kind,
         number,
         entry.url.clone(),
         entry.host.clone(),
         entry.port,
         entry.username.clone(),
+        entry.options.clone(),
     );
     let id = connection.id.clone();
     if entry.closed {
@@ -449,6 +489,7 @@ pub async fn update_connection_credentials(
     connection_id: String,
     kind: Option<String>,
     url: String,
+    options: Option<OpsConnectionOptions>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
@@ -462,6 +503,18 @@ pub async fn update_connection_credentials(
         }
         DatabaseKind::ClickHouse => (None, clickhouse::list_databases(&trimmed).await?),
         DatabaseKind::MongoDb => (None, mongodb::list_databases(&trimmed).await?),
+        DatabaseKind::Redis => {
+            let config =
+                crate::redis_ops::RedisConnectionConfig::from_url_and_options(&trimmed, options.as_ref())?;
+            crate::redis_ops::test_connection(&config).await?;
+            (None, Vec::new())
+        }
+        DatabaseKind::Ssh => {
+            let config =
+                crate::ssh_ops::SshConnectionConfig::from_url_and_options(&trimmed, options.as_ref())?;
+            crate::ssh_ops::test_connection(&config).await?;
+            (None, Vec::new())
+        }
     };
 
     let old_mongo_url = {
@@ -486,6 +539,9 @@ pub async fn update_connection_credentials(
         connection.mysql_url = (kind == DatabaseKind::MySql).then(|| trimmed.clone());
         connection.clickhouse_url = (kind == DatabaseKind::ClickHouse).then(|| trimmed.clone());
         connection.mongodb_url = (kind == DatabaseKind::MongoDb).then(|| trimmed.clone());
+        connection.redis_url = (kind == DatabaseKind::Redis).then(|| trimmed.clone());
+        connection.ssh_url = (kind == DatabaseKind::Ssh).then(|| trimmed.clone());
+        connection.ops_options = options.clone();
         rt.pending_connections.insert(connection_id.clone());
         rt.sessions.invalidate_connection(&connection_id);
         previous_mongo
@@ -499,6 +555,12 @@ pub async fn update_connection_credentials(
         "connection-reconnected",
     )
     .await;
+
+    if kind == DatabaseKind::Redis {
+        let config =
+            crate::redis_ops::RedisConnectionConfig::from_url_and_options(&trimmed, options.as_ref())?;
+        state.redis.connect_with_config(&connection_id, config).await?;
+    }
 
     if let Some(pool) = pool {
         state
@@ -515,6 +577,34 @@ pub async fn update_connection_credentials(
     Ok(databases)
 }
 
+fn register_entry_with_options(
+    rt: &mut RuntimeState,
+    kind: DatabaseKind,
+    url: String,
+    host: String,
+    port: u16,
+    username: String,
+    ops_options: Option<OpsConnectionOptions>,
+) -> String {
+    if let Some(id) = find_open_id(rt, kind, &url).or_else(|| find_closed_id(rt, kind, &url)) {
+        return id;
+    }
+    let number = next_connection_number(rt, kind);
+    let connection = new_runtime_connection_with_options(
+        kind,
+        number,
+        url,
+        host,
+        port,
+        username,
+        ops_options,
+    );
+    let id = connection.id.clone();
+    rt.closed_connections.insert(id.clone(), connection);
+    id
+}
+
+#[cfg(test)]
 fn register_entry(
     rt: &mut RuntimeState,
     kind: DatabaseKind,
@@ -523,14 +613,7 @@ fn register_entry(
     port: u16,
     username: String,
 ) -> String {
-    if let Some(id) = find_open_id(rt, kind, &url).or_else(|| find_closed_id(rt, kind, &url)) {
-        return id;
-    }
-    let number = next_connection_number(rt, kind);
-    let connection = new_runtime_connection(kind, number, url, host, port, username);
-    let id = connection.id.clone();
-    rt.closed_connections.insert(id.clone(), connection);
-    id
+    register_entry_with_options(rt, kind, url, host, port, username, None)
 }
 
 /// Reserves an id for a saved connection the user left closed, without
@@ -539,12 +622,13 @@ fn register_entry(
 pub async fn register_connection(
     kind: Option<String>,
     url: String,
+    options: Option<OpsConnectionOptions>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let kind = DatabaseKind::infer(kind.as_deref(), &url);
     let (host, port, username) = describe_connection_url(kind, &url)?;
     let mut rt = state.runtime.lock().await;
-    Ok(register_entry(&mut rt, kind, url, host, port, username))
+    Ok(register_entry_with_options(&mut rt, kind, url, host, port, username, options))
 }
 
 #[cfg(test)]
@@ -676,6 +760,7 @@ mod tests {
             url: url.into(),
             closed,
             id: id.map(str::to_string),
+            options: None,
         })
     }
 

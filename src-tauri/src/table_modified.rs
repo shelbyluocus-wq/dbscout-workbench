@@ -213,6 +213,8 @@ pub fn server_key_for_connection(connection: &RuntimeConnection) -> String {
         DatabaseKind::MySql => ("mysql", connection.mysql_url.as_deref(), 3306_u16),
         DatabaseKind::ClickHouse => ("clickhouse", connection.clickhouse_url.as_deref(), 8123_u16),
         DatabaseKind::MongoDb => ("mongodb", connection.mongodb_url.as_deref(), 27017_u16),
+        DatabaseKind::Redis => ("redis", connection.redis_url.as_deref(), 6379_u16),
+        DatabaseKind::Ssh => ("ssh", connection.ssh_url.as_deref(), 22_u16),
     };
     let Some(raw_url) = raw_url.filter(|value| !value.trim().is_empty()) else {
         return format!("demo://{}", connection.id);
@@ -2063,6 +2065,9 @@ mod tests {
             mysql_url: Some("mysql://root:secret@192.168.1.243:8306/newsg_4cfg".into()),
             clickhouse_url: None,
             mongodb_url: None,
+            redis_url: None,
+            ssh_url: None,
+            ops_options: None,
             database: Some("newsg_4cfg".into()),
         };
         assert_eq!(server_key_for_connection(&mysql), "mysql://192.168.1.243:8306");

@@ -443,7 +443,7 @@ pub(crate) fn read_only_error(kind: DatabaseKind) -> String {
 }
 
 pub(crate) fn reject_mongo(kind: DatabaseKind, feature: &str) -> Result<(), String> {
-    if kind == DatabaseKind::MongoDb {
+    if kind == DatabaseKind::MongoDb || kind.is_workspace_kind() {
         Err(kind.unsupported_feature(feature))
     } else {
         Ok(())
@@ -462,6 +462,8 @@ fn connection_connected(connection: &RuntimeConnection, mysql_pool_connected: bo
         DatabaseKind::MySql => connection.mysql_url.is_none() || mysql_pool_connected,
         DatabaseKind::ClickHouse => connection.clickhouse_url.is_some(),
         DatabaseKind::MongoDb => connection.mongodb_url.is_some(),
+        DatabaseKind::Redis => connection.redis_url.is_some(),
+        DatabaseKind::Ssh => connection.ssh_url.is_some(),
     }
 }
 
@@ -744,6 +746,18 @@ pub async fn list_connections(
             closed,
             read_only: connection.kind.is_read_only(),
             sample_data: connection.kind == DatabaseKind::MySql && connection.mysql_url.is_none(),
+            redis_mode: connection
+                .ops_options
+                .as_ref()
+                .and_then(|opts| opts.redis_mode.clone()),
+            ssh_auth_type: connection
+                .ops_options
+                .as_ref()
+                .and_then(|opts| opts.ssh_auth_type.clone()),
+            ssh_charset: connection
+                .ops_options
+                .as_ref()
+                .and_then(|opts| opts.ssh_charset.clone()),
         });
     }
     Ok(result)
@@ -769,7 +783,7 @@ pub(crate) async fn real_connection_pool(
                 .ok_or_else(|| "连接不存在".to_string())?;
             (connection.kind, connection.mysql_url.clone())
         };
-        if kind == DatabaseKind::MongoDb {
+        if kind == DatabaseKind::MongoDb || kind.is_workspace_kind() {
             return Err(kind.unsupported_feature("此操作"));
         }
         if kind != DatabaseKind::MySql {
@@ -820,7 +834,7 @@ pub(crate) async fn real_database_pool(
                 .ok_or_else(|| "连接不存在".to_string())?;
             (connection.kind, connection.mysql_url.clone())
         };
-        if kind == DatabaseKind::MongoDb {
+        if kind == DatabaseKind::MongoDb || kind.is_workspace_kind() {
             return Err(kind.unsupported_feature("此操作"));
         }
         if kind != DatabaseKind::MySql {
@@ -1617,6 +1631,9 @@ pub async fn rename_table(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         (connection.kind, connection.mysql_url.clone())
     };
     if kind.is_read_only() {
@@ -2126,6 +2143,9 @@ pub async fn list_databases(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         let demo_dbs = if connection.mysql_url.is_none()
             && connection.clickhouse_url.is_none()
             && connection.mongodb_url.is_none()
@@ -2143,6 +2163,10 @@ pub async fn list_databases(
             demo_dbs,
         )
     };
+    if kind.is_workspace_kind() {
+        state.runtime.lock().await.pending_connections.remove(&connection_id);
+        return Ok(Vec::new());
+    }
     if let Some(url) = clickhouse_url.filter(|_| kind == DatabaseKind::ClickHouse) {
         let dbs = clickhouse::list_databases(&url).await?;
         state.runtime.lock().await.pending_connections.remove(&connection_id);
@@ -2418,6 +2442,9 @@ pub async fn select_database(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         (
             connection_id,
             connection.kind,
@@ -2427,6 +2454,9 @@ pub async fn select_database(
             connection.mongodb_url.clone(),
         )
     };
+    if kind.is_workspace_kind() {
+        return Err(kind.unsupported_feature("选择数据库"));
+    }
     let tables = if let Some(url) = clickhouse_url.filter(|_| kind == DatabaseKind::ClickHouse) {
         let raw_tables = clickhouse::list_tables(&url, &database).await?;
         let tables = enrich_generic_tables(
@@ -2583,6 +2613,9 @@ pub async fn list_tables(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         (
             connection_id,
             connection.kind,
@@ -2600,6 +2633,9 @@ pub async fn list_tables(
         )
     };
     let database = database.unwrap_or(selected_database);
+    if kind.is_workspace_kind() {
+        return Err(kind.unsupported_feature("读取数据表"));
+    }
     if let Some(url) = clickhouse_url.filter(|_| kind == DatabaseKind::ClickHouse) {
         let raw_tables = clickhouse::list_tables(&url, &database).await?;
         Ok(enrich_generic_tables(
@@ -2762,6 +2798,9 @@ async fn resolve_schema_load_context(
         .connections
         .get(&connection_id)
         .ok_or_else(|| "连接不存在".to_string())?;
+    if connection.kind.is_workspace_kind() {
+        return Err(connection.kind.unsupported_feature("读取表结构"));
+    }
     let database = database.unwrap_or_else(|| {
         connection
             .database
@@ -3475,6 +3514,9 @@ pub async fn get_table_design(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         (
             connection_id,
             connection.kind,
@@ -3873,6 +3915,9 @@ pub async fn open_table_session(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         let database = database.unwrap_or_else(|| {
             connection
                 .database
@@ -7344,6 +7389,9 @@ pub async fn search_values(
             .connections
             .get(&connection_id)
             .ok_or_else(|| "连接不存在".to_string())?;
+        if connection.kind.is_workspace_kind() {
+            return Err(connection.kind.unsupported_feature("打开数据表"));
+        }
         let database = request.database.clone().unwrap_or_else(|| {
             connection
                 .database
@@ -9424,6 +9472,9 @@ mod tests {
             mysql_url: Some("mysql://root:secret@127.0.0.1:3306".into()),
             clickhouse_url: None,
             mongodb_url: None,
+            redis_url: None,
+            ssh_url: None,
+            ops_options: None,
             database: None,
         };
 
@@ -9455,6 +9506,8 @@ pub(crate) fn runtime_connection_matches_url(
             DatabaseKind::MySql => connection.mysql_url.as_deref() == Some(url),
             DatabaseKind::ClickHouse => connection.clickhouse_url.as_deref() == Some(url),
             DatabaseKind::MongoDb => connection.mongodb_url.as_deref() == Some(url),
+            DatabaseKind::Redis => connection.redis_url.as_deref() == Some(url),
+            DatabaseKind::Ssh => connection.ssh_url.as_deref() == Some(url),
         }
 }
 
@@ -9466,6 +9519,7 @@ async fn store_runtime_connection(
     kind: DatabaseKind,
     url: String,
     (host, port, username): (String, u16, String),
+    ops_options: Option<crate::types::OpsConnectionOptions>,
     select: bool,
     reuse_existing: bool,
 ) -> (String, bool) {
@@ -9474,11 +9528,21 @@ async fn store_runtime_connection(
         .then(|| connection_lifecycle::reuse_connection_id(&mut rt, kind, &url))
         .flatten();
     if let Some(id) = existing_id {
+        if let Some(conn) = rt.connections.get_mut(&id) {
+            conn.ops_options = ops_options;
+        }
         return (id, false);
     }
     let number = connection_lifecycle::next_connection_number(&rt, kind);
-    let connection =
-        connection_lifecycle::new_runtime_connection(kind, number, url, host, port, username);
+    let connection = connection_lifecycle::new_runtime_connection_with_options(
+        kind,
+        number,
+        url,
+        host,
+        port,
+        username,
+        ops_options,
+    );
     let id = connection.id.clone();
     rt.connections.insert(id.clone(), connection);
     if select {
@@ -9500,6 +9564,7 @@ async fn connect_mysql_and_store(
         DatabaseKind::MySql,
         url,
         (host, port, username),
+        None,
         select,
         reuse_existing,
     )
@@ -9538,6 +9603,7 @@ async fn connect_clickhouse_and_store(
         DatabaseKind::ClickHouse,
         url,
         (host, port, username),
+        None,
         select,
         reuse_existing,
     )
@@ -9563,6 +9629,7 @@ async fn connect_mongodb_and_store(
         DatabaseKind::MongoDb,
         url,
         (host, port, username),
+        None,
         select,
         reuse_existing,
     )
@@ -9575,9 +9642,59 @@ async fn connect_mongodb_and_store(
     Ok(db_list)
 }
 
+async fn connect_redis_and_store(
+    url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
+    state: State<'_, AppState>,
+    select: bool,
+    reuse_existing: bool,
+) -> Result<Vec<String>, String> {
+    let config = crate::redis_ops::RedisConnectionConfig::from_url_and_options(&url, options.as_ref())?;
+    let session = crate::redis_ops::build_session(config).await?;
+    let (host, port, username) = crate::redis_ops::describe_url(&url)?;
+    let (id, _) = store_runtime_connection(
+        &state,
+        DatabaseKind::Redis,
+        url,
+        (host, port, username),
+        options,
+        select,
+        reuse_existing,
+    )
+    .await;
+    state.redis.store_session(&id, session).await;
+    state.runtime.lock().await.pending_connections.remove(&id);
+    Ok(Vec::new())
+}
+
+async fn connect_ssh_and_store(
+    url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
+    state: State<'_, AppState>,
+    select: bool,
+    reuse_existing: bool,
+) -> Result<Vec<String>, String> {
+    let config = crate::ssh_ops::SshConnectionConfig::from_url_and_options(&url, options.as_ref())?;
+    crate::ssh_ops::test_connection(&config).await?;
+    let (host, port, username) = crate::ssh_ops::describe_url(&url)?;
+    let (id, _) = store_runtime_connection(
+        &state,
+        DatabaseKind::Ssh,
+        url,
+        (host, port, username),
+        options,
+        select,
+        reuse_existing,
+    )
+    .await;
+    state.runtime.lock().await.pending_connections.remove(&id);
+    Ok(Vec::new())
+}
+
 async fn connect_and_store(
     kind: Option<String>,
     url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
     state: State<'_, AppState>,
     select: bool,
     reuse_existing: bool,
@@ -9588,15 +9705,35 @@ async fn connect_and_store(
             connect_clickhouse_and_store(url, state, select, reuse_existing).await
         }
         DatabaseKind::MongoDb => connect_mongodb_and_store(url, state, select, reuse_existing).await,
+        DatabaseKind::Redis => {
+            connect_redis_and_store(url, options, state, select, reuse_existing).await
+        }
+        DatabaseKind::Ssh => {
+            connect_ssh_and_store(url, options, state, select, reuse_existing).await
+        }
     }
 }
 
 #[tauri::command]
-pub async fn test_connection(kind: Option<String>, url: String) -> Result<(), String> {
+pub async fn test_connection(
+    kind: Option<String>,
+    url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
+) -> Result<(), String> {
     match DatabaseKind::infer(kind.as_deref(), &url) {
         DatabaseKind::MySql => test_database_connection(&url).await,
         DatabaseKind::ClickHouse => clickhouse::test_connection(&url).await,
         DatabaseKind::MongoDb => mongodb::test_connection(&url).await,
+        DatabaseKind::Redis => {
+            let config =
+                crate::redis_ops::RedisConnectionConfig::from_url_and_options(&url, options.as_ref())?;
+            crate::redis_ops::test_connection(&config).await
+        }
+        DatabaseKind::Ssh => {
+            let config =
+                crate::ssh_ops::SshConnectionConfig::from_url_and_options(&url, options.as_ref())?;
+            crate::ssh_ops::test_connection(&config).await
+        }
     }
 }
 
@@ -9604,18 +9741,20 @@ pub async fn test_connection(kind: Option<String>, url: String) -> Result<(), St
 pub async fn add_connection(
     kind: Option<String>,
     url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    connect_and_store(kind, url, state, true, false).await
+    connect_and_store(kind, url, options, state, true, false).await
 }
 
 #[tauri::command]
 pub async fn restore_connection(
     kind: Option<String>,
     url: String,
+    options: Option<crate::types::OpsConnectionOptions>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    connect_and_store(kind, url, state, false, true).await
+    connect_and_store(kind, url, options, state, false, true).await
 }
 
 #[tauri::command]
@@ -9733,6 +9872,8 @@ async fn enrich_agent_context(
                 DatabaseKind::MySql => "mysql",
                 DatabaseKind::ClickHouse => "clickhouse",
                 DatabaseKind::MongoDb => "mongodb",
+                DatabaseKind::Redis => "redis",
+                DatabaseKind::Ssh => "ssh",
             }
             .to_string(),
         );
@@ -9869,6 +10010,9 @@ async fn resolve_snapshot_target(
         .connections
         .get(&connection_id)
         .ok_or_else(|| "连接不存在".to_string())?;
+    if connection.kind.is_workspace_kind() {
+        return Err(connection.kind.unsupported_feature("读取表结构"));
+    }
     if connection.kind.is_read_only() {
         return Err(read_only_error(connection.kind));
     }

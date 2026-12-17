@@ -2100,6 +2100,9 @@ mod tests {
                 mysql_url: Some("mysql://root@127.0.0.1:3306".into()),
                 clickhouse_url: None,
                 mongodb_url: None,
+                redis_url: None,
+                ssh_url: None,
+                ops_options: None,
                 database: None,
             },
         );

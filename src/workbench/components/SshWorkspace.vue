@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Activity,
   ArrowDown,
@@ -17,33 +17,19 @@ import {
   Settings2,
   SquareTerminal,
   Trash2,
+  Unplug,
   Upload,
 } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
+import { invokeWorkbench, isTauriRuntime, listenWorkbenchEvent } from "../utils/tauriBridge.js";
 import { SshConnectionIcon } from "./workbenchIcons.js";
+import SshTerminalCanvas from "./SshTerminalCanvas.vue";
 import SshDirectoryNode from "./SshDirectoryNode.vue";
 import SshRemoteFileModal from "./SshRemoteFileModal.vue";
 import SshMonitorModal from "./SshMonitorModal.vue";
 import SshTransfersModal from "./SshTransfersModal.vue";
 import SshSettingsModal from "./SshSettingsModal.vue";
-import {
-  buildMockSshInitialTerminal,
-  cancelMockSshTransfer,
-  createMockSshEntry,
-  deleteMockSshEntry,
-  getMockSshCwd,
-  getMockSshDefaultWhitelist,
-  getMockSshExternalEditors,
-  getMockSshMonitorSnapshot,
-  getMockSshTransfers,
-  listMockSshDirectory,
-  readMockSshFile,
-  runMockSshCommand,
-  setMockSshCwd,
-  startMockSshDownload,
-  writeMockSshFile,
-} from "../mock/mockOpsTools.js";
 
 const props = defineProps({
   tab: { type: Object, required: true },
@@ -52,6 +38,9 @@ const props = defineProps({
 const emit = defineEmits(["new-session"]);
 const { confirm: confirmDialog } = useConfirm();
 
+const SSH_SETTINGS_STORAGE_KEY = "dbscout.ssh.settings.v1";
+const DEFAULT_WHITELIST = ["/home/servbin/jswz_s4/logs", "/home/servbin/jswz_s4/tmp"];
+
 const connectionId = computed(() => String(props.tab.connectionId || ""));
 const sessionId = computed(() => String(props.tab.sessionId || props.tab.id || ""));
 const username = computed(() => String(props.tab.username || "root"));
@@ -59,25 +48,41 @@ const host = computed(() => String(props.tab.host || "192.168.1.243"));
 const port = computed(() => String(props.tab.port || "22"));
 const charset = computed(() => String(props.tab.charset || "utf8").toUpperCase());
 
-const connected = ref(true);
+const connected = ref(false);
+const connecting = ref(false);
+const workspaceError = ref("");
 const showFiles = ref(true);
 const filesWidth = ref(268);
 const bindCwd = ref(true);
-const cwd = ref("/home/servbin/jswz_s4");
-const selectedDirPath = ref("/home/servbin/jswz_s4");
+const cwd = ref("/");
+const selectedDirPath = ref("/");
 const treeRoot = ref(null);
-const terminalLines = ref([]);
-const commandInput = ref("");
-const terminalScrollRef = ref(null);
+const terminalRef = ref(null);
+const lastTerminalSize = ref({ cols: 100, rows: 28 });
 
-const terminalFontSize = ref(14);
-const downloadDir = ref("/Users/shelby/Downloads/sshDownLoad");
-const compressReserve = ref(10);
-const whitelist = ref(getMockSshDefaultWhitelist());
+function readSavedSshSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SSH_SETTINGS_STORAGE_KEY) || "null");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const initialSettings = readSavedSshSettings();
+const terminalFontSize = ref(Math.max(12, Math.min(28, Number(initialSettings.fontSize) || 14)));
+const downloadDir = ref(String(initialSettings.downloadDir || ""));
+const compressReserve = ref(Math.max(0, Math.min(999, Number(initialSettings.compressReserve ?? 10))));
+const whitelist = ref(
+  Array.isArray(initialSettings.whitelist) && initialSettings.whitelist.length
+    ? initialSettings.whitelist
+    : [...DEFAULT_WHITELIST],
+);
+const externalEditorPath = ref(String(initialSettings.externalEditorPath || ""));
 
 const editorState = ref({ open: false, filePath: "", content: "", truncated: false, previewLineLimit: 500 });
-const externalEditors = ref(getMockSshExternalEditors());
-const externalEditorPath = ref(externalEditors.value[0]?.path || "");
+const externalEditors = ref([]);
+const externalTempPath = ref("");
 const monitorOpen = ref(false);
 const monitorSnapshot = ref(null);
 const transfersOpen = ref(false);
@@ -87,29 +92,70 @@ const dirMenu = ref({ open: false, x: 0, y: 0, node: null });
 const promptModal = ref({ open: false, kind: "", parentPath: "", title: "", value: "" });
 
 let splitterCleanup = null;
+let monitorTimer = null;
+let unlisteners = [];
+let pendingPromptTail = "";
 
-function buildDirTree(targetCwd) {
+function persistSshSettings() {
+  try {
+    localStorage.setItem(SSH_SETTINGS_STORAGE_KEY, JSON.stringify({
+      fontSize: terminalFontSize.value,
+      downloadDir: downloadDir.value,
+      compressReserve: compressReserve.value,
+      whitelist: whitelist.value,
+      externalEditorPath: externalEditorPath.value,
+    }));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
+function normalizeLinuxPath(raw) {
+  const cleaned = String(raw || "").trim().replace(/\/+/g, "/");
+  if (!cleaned) return "/";
+  if (cleaned.length > 1 && cleaned.endsWith("/")) return cleaned.slice(0, -1);
+  return cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
+}
+
+async function listRemoteDir(dirPath) {
+  try {
+    const entries = await invokeWorkbench("ssh_list_dir", {
+      sessionId: sessionId.value,
+      path: dirPath,
+    });
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
+  }
+}
+
+async function buildDirTree(targetCwd) {
   const root = { name: "/", path: "/", isDirectory: true, loaded: true, expanded: true, children: [] };
   const parts = String(targetCwd || "/").split("/").filter(Boolean);
   let cursor = root;
   let currentPath = "";
-  const populate = (node) => {
-    const entries = listMockSshDirectory(connectionId.value, node.path);
-    node.loaded = true;
-    node.children = entries.map((entry) => ({
-      ...entry,
-      loaded: false,
-      expanded: false,
-      children: [],
-    }));
-  };
-  populate(root);
+
+  const rootEntries = await listRemoteDir("/");
+  root.children = rootEntries.map((entry) => ({
+    ...entry,
+    loaded: false,
+    expanded: false,
+    children: [],
+  }));
+
   for (const part of parts) {
     currentPath = `${currentPath}/${part}`;
     const matched = cursor.children.find((item) => item.path === currentPath && item.isDirectory);
     if (!matched) break;
     matched.expanded = true;
-    populate(matched);
+    const subEntries = await listRemoteDir(matched.path);
+    matched.loaded = true;
+    matched.children = subEntries.map((entry) => ({
+      ...entry,
+      loaded: false,
+      expanded: false,
+      children: [],
+    }));
     cursor = matched;
   }
   treeRoot.value = root;
@@ -122,10 +168,10 @@ function patchNode(node, targetPath, patcher) {
   return { ...node, children: node.children.map((child) => patchNode(child, targetPath, patcher)) };
 }
 
-function toggleDirectory(node) {
+async function toggleDirectory(node) {
   if (!node.isDirectory) return;
   if (!node.loaded) {
-    const entries = listMockSshDirectory(connectionId.value, node.path);
+    const entries = await listRemoteDir(node.path);
     treeRoot.value = patchNode(treeRoot.value, node.path, (target) => ({
       ...target,
       loaded: true,
@@ -140,12 +186,20 @@ function toggleDirectory(node) {
   }));
 }
 
+function sendShellCommand(line) {
+  if (!connected.value || !sessionId.value) return;
+  void invokeWorkbench("ssh_write", {
+    sessionId: sessionId.value,
+    data: line,
+  }).catch(() => {});
+}
+
 function selectDirectory(node) {
   selectedDirPath.value = node.path;
-  if (bindCwd.value && node.path !== cwd.value) {
-    cwd.value = setMockSshCwd(sessionId.value, node.path);
-    terminalLines.value.push({ kind: "muted", text: `cd ${node.path}` });
-    scrollToBottom();
+  if (bindCwd.value && connected.value && node.path !== cwd.value) {
+    const quoted = `'${String(node.path).replace(/'/g, "'\\''")}'`;
+    cwd.value = node.path;
+    sendShellCommand(`cd ${quoted}\r`);
   }
 }
 
@@ -158,45 +212,132 @@ function collapseAllDirs() {
   if (treeRoot.value) treeRoot.value = collapse(treeRoot.value);
 }
 
-function refreshDirTree() {
-  buildDirTree(cwd.value);
-}
-
-function openRemoteFile(node) {
-  const file = readMockSshFile(connectionId.value, node.path);
-  editorState.value = { open: true, ...file };
-}
-
-function saveRemoteFile(nextContent) {
-  writeMockSshFile(connectionId.value, editorState.value.filePath, nextContent);
-  editorState.value.open = false;
-  terminalLines.value.push({ kind: "ok", text: `[SFTP] Saved ${editorState.value.filePath}` });
-  scrollToBottom();
-}
-
-function submitCommand() {
+async function refreshDirTree() {
   if (!connected.value) return;
-  const result = runMockSshCommand(connectionId.value, sessionId.value, commandInput.value, username.value);
-  commandInput.value = "";
-  if (result.clear) {
-    terminalLines.value = [];
-  } else {
-    terminalLines.value.push(...result.lines);
+  await buildDirTree(cwd.value);
+}
+
+async function openRemoteFile(node) {
+  if (!connected.value) return;
+  try {
+    const file = await invokeWorkbench("ssh_read_file_preview", {
+      sessionId: sessionId.value,
+      filePath: node.path,
+      maxLines: 500,
+    });
+    externalTempPath.value = "";
+    editorState.value = { open: true, ...file };
+    if (!externalEditors.value.length) {
+      await handleSearchEditors();
+    }
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "读取远程文件失败");
   }
-  if (result.cwd !== cwd.value) {
-    cwd.value = result.cwd;
-    selectedDirPath.value = result.cwd;
-    if (bindCwd.value) buildDirTree(result.cwd);
+}
+
+async function saveRemoteFile(nextContent) {
+  if (!editorState.value.filePath) return;
+  try {
+    await invokeWorkbench("ssh_write_file", {
+      sessionId: sessionId.value,
+      filePath: editorState.value.filePath,
+      content: nextContent,
+    });
+    editorState.value.open = false;
+    terminalRef.value?.write(`\r\n\x1b[32m[SFTP] Saved ${editorState.value.filePath}\x1b[0m\r\n`);
+    await refreshDirTree();
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "保存远程文件失败");
   }
-  scrollToBottom();
+}
+
+async function handleSearchEditors() {
+  try {
+    const list = await invokeWorkbench("ssh_search_external_editors");
+    externalEditors.value = Array.isArray(list) ? list : [];
+    if (!externalEditorPath.value && externalEditors.value.length) {
+      externalEditorPath.value = externalEditors.value[0].path;
+      persistSshSettings();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function handleBrowseEditor() {
+  try {
+    const picked = await invokeWorkbench("ssh_pick_external_editor");
+    if (picked?.path) {
+      if (!externalEditors.value.some((item) => item.path === picked.path)) {
+        externalEditors.value = [picked, ...externalEditors.value];
+      }
+      externalEditorPath.value = picked.path;
+      persistSshSettings();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function handleOpenExternalEditor(filePath) {
+  try {
+    if (!externalEditorPath.value) {
+      await handleSearchEditors();
+    }
+    if (!externalEditorPath.value) {
+      await handleBrowseEditor();
+    }
+    if (!externalEditorPath.value) return;
+    const res = await invokeWorkbench("ssh_open_external_editor", {
+      sessionId: sessionId.value,
+      filePath,
+      editorPath: externalEditorPath.value,
+    });
+    externalTempPath.value = String(res?.tempPath || "");
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "打开外部编辑器失败");
+  }
+}
+
+async function handleSyncExternalEditor() {
+  if (!externalTempPath.value) {
+    await saveRemoteFile(editorState.value.content);
+    return;
+  }
+  try {
+    const nextText = await invokeWorkbench("ssh_read_external_edit_file", {
+      tempPath: externalTempPath.value,
+    });
+    editorState.value.content = nextText;
+    await saveRemoteFile(nextText);
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "同步外部编辑内容失败");
+  }
+}
+
+function handleTerminalInput(data) {
+  if (!connected.value || !sessionId.value) return;
+  void invokeWorkbench("ssh_write", {
+    sessionId: sessionId.value,
+    data,
+  }).catch((err) => {
+    workspaceError.value = String(err?.message || err);
+  });
+}
+
+function handleTerminalResize({ cols, rows }) {
+  lastTerminalSize.value = { cols, rows };
+  if (!connected.value || !sessionId.value) return;
+  void invokeWorkbench("ssh_resize", {
+    sessionId: sessionId.value,
+    cols,
+    rows,
+  }).catch(() => {});
 }
 
 function scrollToBottom() {
-  void nextTick(() => {
-    if (terminalScrollRef.value) {
-      terminalScrollRef.value.scrollTop = terminalScrollRef.value.scrollHeight;
-    }
-  });
+  terminalRef.value?.scrollToBottom();
+  terminalRef.value?.focus();
 }
 
 const breadcrumbs = computed(() => {
@@ -211,17 +352,34 @@ const breadcrumbs = computed(() => {
 });
 
 function navigateBreadcrumb(path) {
-  cwd.value = setMockSshCwd(sessionId.value, path);
+  const quoted = `'${String(path).replace(/'/g, "'\\''")}'`;
+  cwd.value = path;
   selectedDirPath.value = path;
-  buildDirTree(path);
+  sendShellCommand(`cd ${quoted}\r`);
+  void buildDirTree(path);
 }
 
 const runningTransfers = computed(() => transferTasks.value.filter((item) => item.status === "running"));
 const activeTransfer = computed(() => runningTransfers.value[0] || null);
 
+function upsertTransferTask(task) {
+  if (!task?.transferId) return;
+  const idx = transferTasks.value.findIndex((item) => item.transferId === task.transferId);
+  if (idx >= 0) {
+    const next = [...transferTasks.value];
+    next[idx] = { ...next[idx], ...task };
+    transferTasks.value = next;
+  } else {
+    transferTasks.value = [task, ...transferTasks.value];
+  }
+}
+
 function isDirDeleteAllowed(dirPath) {
-  if (!dirPath || dirPath === "/") return false;
-  return whitelist.value.some((rootPath) => dirPath !== rootPath && dirPath.startsWith(`${rootPath}/`));
+  if (!dirPath || dirPath === "/" || String(dirPath).includes("..")) return false;
+  return whitelist.value.some((rootPath) => {
+    const normRoot = normalizeLinuxPath(rootPath);
+    return normRoot !== "/" && dirPath !== normRoot && dirPath.startsWith(`${normRoot}/`);
+  });
 }
 
 function onDirContextMenu({ event, node }) {
@@ -229,7 +387,7 @@ function onDirContextMenu({ event, node }) {
   dirMenu.value = {
     open: true,
     x: Math.min(event.clientX, window.innerWidth - 220),
-    y: Math.min(event.clientY, window.innerHeight - 280),
+    y: Math.min(event.clientY, window.innerHeight - 300),
     node,
   };
 }
@@ -251,12 +409,20 @@ function openCreatePrompt(kind, node) {
   };
 }
 
-function submitCreatePrompt() {
+async function submitCreatePrompt() {
   const { kind, parentPath, value } = promptModal.value;
   if (!value.trim()) return;
-  createMockSshEntry(connectionId.value, parentPath, value.trim(), kind === "dir");
-  promptModal.value.open = false;
-  buildDirTree(cwd.value);
+  try {
+    await invokeWorkbench(kind === "dir" ? "ssh_create_dir" : "ssh_create_file", {
+      sessionId: sessionId.value,
+      parentPath,
+      name: value.trim(),
+    });
+    promptModal.value.open = false;
+    await refreshDirTree();
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "创建失败");
+  }
 }
 
 async function handleDeleteNode(node) {
@@ -271,28 +437,121 @@ async function handleDeleteNode(node) {
     danger: true,
   });
   if (!ok) return;
-  deleteMockSshEntry(connectionId.value, node.path);
-  buildDirTree(cwd.value);
+  try {
+    if (isDir) {
+      await invokeWorkbench("ssh_delete_dir", {
+        sessionId: sessionId.value,
+        dirPath: node.path,
+        whitelist: whitelist.value,
+      });
+    } else {
+      await invokeWorkbench("ssh_delete_file", {
+        sessionId: sessionId.value,
+        filePath: node.path,
+      });
+    }
+    await refreshDirTree();
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "删除失败");
+  }
 }
 
-function triggerDownload(node, compressed) {
+async function triggerDownload(node, compressed, chooseDir = false) {
   dirMenu.value.open = false;
-  startMockSshDownload(connectionId.value, node.path, { compressed, localDir: downloadDir.value });
-  transferTasks.value = getMockSshTransfers(connectionId.value);
-  terminalLines.value.push({
-    kind: "muted",
-    text: `[传输] ${compressed ? "压缩下载" : "下载"} ${node.path} → ${downloadDir.value}`,
-  });
-  scrollToBottom();
+  let targetDir = downloadDir.value;
+  if (chooseDir) {
+    const picked = await invokeWorkbench("ssh_pick_download_dir").catch(() => null);
+    if (!picked) return;
+    targetDir = picked;
+  }
+  try {
+    const task = await invokeWorkbench("ssh_download_entry", {
+      sessionId: sessionId.value,
+      remotePath: node.path,
+      localDir: targetDir,
+      compressed,
+      compressReservePercent: compressReserve.value,
+    });
+    if (task) upsertTransferTask(task);
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "下载失败");
+  }
 }
 
-function handleCancelTransfer(transferId) {
-  transferTasks.value = cancelMockSshTransfer(transferId);
+async function triggerUpload(node) {
+  dirMenu.value.open = false;
+  const remoteDir = parentDirOf(node);
+  try {
+    const localPaths = await invokeWorkbench("ssh_pick_upload_files");
+    if (!Array.isArray(localPaths) || !localPaths.length) return;
+    const tasks = await invokeWorkbench("ssh_upload_files", {
+      sessionId: sessionId.value,
+      remoteDir,
+      localPaths,
+    });
+    if (Array.isArray(tasks)) {
+      tasks.forEach(upsertTransferTask);
+    }
+    await refreshDirTree();
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "上传失败");
+  }
 }
 
-function openMonitor() {
-  monitorSnapshot.value = getMockSshMonitorSnapshot(connectionId.value);
+async function handleCancelTransfer(transferId) {
+  try {
+    await invokeWorkbench("ssh_cancel_transfer", { transferId });
+    if (connected.value) {
+      sendShellCommand("\x1a");
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function refreshMonitorSnapshot() {
+  if (!connected.value || !sessionId.value) return;
+  try {
+    monitorSnapshot.value = await invokeWorkbench("ssh_monitor_snapshot", {
+      sessionId: sessionId.value,
+    });
+  } catch (err) {
+    workspaceError.value = String(err?.message || err || "采集监控数据失败");
+  }
+}
+
+function stopMonitorTimer() {
+  if (monitorTimer) {
+    window.clearInterval(monitorTimer);
+    monitorTimer = null;
+  }
+}
+
+async function openMonitor() {
   monitorOpen.value = true;
+  await refreshMonitorSnapshot();
+  stopMonitorTimer();
+  monitorTimer = window.setInterval(() => {
+    if (monitorOpen.value && connected.value) {
+      void refreshMonitorSnapshot();
+    }
+  }, 5000);
+}
+
+function closeMonitor() {
+  monitorOpen.value = false;
+  stopMonitorTimer();
+}
+
+async function handlePickDownloadDir(applyPicked) {
+  try {
+    const picked = await invokeWorkbench("ssh_pick_download_dir");
+    if (picked && typeof applyPicked === "function") {
+      applyPicked(picked);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function applySettings(next) {
@@ -303,6 +562,59 @@ function applySettings(next) {
     .split(/\r?\n|,/)
     .map((s) => s.trim())
     .filter((s) => s && s !== "/");
+  persistSshSettings();
+}
+
+function extractPromptCwdFromChunk(rawChunk) {
+  // Check OSC 7 first (`\x1b]7;file://host/path\x07`)
+  const oscMatch = String(rawChunk || "").match(/\x1b\]7;file:\/\/[^/\x07]*(\/[^\x07\x1b]*)/);
+  if (oscMatch?.[1]) {
+    try {
+      return decodeURIComponent(oscMatch[1]);
+    } catch {
+      return oscMatch[1];
+    }
+  }
+  const stripped = String(rawChunk || "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "");
+  pendingPromptTail = (pendingPromptTail + stripped).slice(-400);
+  const lastLine = pendingPromptTail.split(/\r?\n/).pop() || "";
+  const bracketMatch = lastLine.match(/\[[^\s@\]]+@[^\s\]]+\s+(\/[^\]]*)\]\s*[#$]\s*$/);
+  if (bracketMatch?.[1]) return bracketMatch[1];
+  const colonMatch = lastLine.match(/[^\s@:]+@[^\s:]+:(\/[^\s#$]*)\s*[#$]\s*$/);
+  if (colonMatch?.[1]) return colonMatch[1];
+  return "";
+}
+
+async function connectSession() {
+  if (!connectionId.value || !sessionId.value) return;
+  connecting.value = true;
+  workspaceError.value = "";
+  try {
+    const res = await invokeWorkbench("ssh_connect_session", {
+      connectionId: connectionId.value,
+      sessionId: sessionId.value,
+      cols: lastTerminalSize.value.cols,
+      rows: lastTerminalSize.value.rows,
+    });
+    connected.value = Boolean(res?.connected ?? true);
+    cwd.value = normalizeLinuxPath(res?.cwd || "/");
+    selectedDirPath.value = cwd.value;
+    await buildDirTree(cwd.value);
+    terminalRef.value?.focus();
+  } catch (err) {
+    connected.value = false;
+    workspaceError.value = String(err?.message || err || "SSH 会话连接失败");
+    terminalRef.value?.write(`\r\n\x1b[31m[SSH] ${workspaceError.value}\x1b[0m\r\n`);
+  } finally {
+    connecting.value = false;
+  }
+}
+
+async function reconnectSession() {
+  terminalRef.value?.reset("");
+  await connectSession();
 }
 
 function startResizeFiles(event) {
@@ -327,28 +639,87 @@ function closeDirMenuOnOutside(event) {
   }
 }
 
-onMounted(() => {
-  cwd.value = getMockSshCwd(sessionId.value);
-  selectedDirPath.value = cwd.value;
-  buildDirTree(cwd.value);
-  terminalLines.value = buildMockSshInitialTerminal({ username: username.value, host: host.value, port: port.value, sshCharset: charset.value });
-  transferTasks.value = getMockSshTransfers(connectionId.value);
-  monitorSnapshot.value = getMockSshMonitorSnapshot(connectionId.value);
+onMounted(async () => {
   document.addEventListener("pointerdown", closeDirMenuOnOutside, true);
+
+  if (!downloadDir.value) {
+    const fallbackDir = await invokeWorkbench("ssh_get_default_download_dir").catch(() => "");
+    if (fallbackDir) {
+      downloadDir.value = fallbackDir;
+      persistSshSettings();
+    }
+  }
+
+  unlisteners.push(
+    await listenWorkbenchEvent("ssh-data", (event) => {
+      const payload = event?.payload;
+      if (!payload || payload.sessionId !== sessionId.value) return;
+      terminalRef.value?.write(payload.data);
+      if (bindCwd.value) {
+        const detectedCwd = extractPromptCwdFromChunk(payload.data);
+        if (detectedCwd && detectedCwd !== cwd.value) {
+          cwd.value = normalizeLinuxPath(detectedCwd);
+          selectedDirPath.value = cwd.value;
+          void buildDirTree(cwd.value);
+        }
+      }
+    }),
+    await listenWorkbenchEvent("ssh-close", (event) => {
+      const payload = event?.payload;
+      if (!payload || payload.sessionId !== sessionId.value) return;
+      connected.value = false;
+      terminalRef.value?.write(`\r\n\x1b[90m[${payload.reason || "SSH 会话已关闭"}]\x1b[0m\r\n`);
+    }),
+    await listenWorkbenchEvent("ssh-error", (event) => {
+      const payload = event?.payload;
+      if (!payload || payload.sessionId !== sessionId.value) return;
+      workspaceError.value = String(payload.message || "SSH 会话出错");
+    }),
+    await listenWorkbenchEvent("ssh-transfer", (event) => {
+      const task = event?.payload;
+      if (!task || (task.connectionId && task.connectionId !== connectionId.value)) return;
+      upsertTransferTask(task);
+    }),
+  );
+
+  if (!isTauriRuntime()) {
+    const seedTransfers = await invokeWorkbench("ssh_list_mock_transfers", { connectionId: connectionId.value }).catch(() => []);
+    if (Array.isArray(seedTransfers) && seedTransfers.length) {
+      transferTasks.value = seedTransfers;
+    }
+  }
+
+  await connectSession();
 });
 
 onBeforeUnmount(() => {
   splitterCleanup?.();
+  stopMonitorTimer();
   document.removeEventListener("pointerdown", closeDirMenuOnOutside, true);
+  unlisteners.forEach((fn) => {
+    try {
+      fn?.();
+    } catch {
+      /* ignore */
+    }
+  });
+  unlisteners = [];
+  if (sessionId.value) {
+    void invokeWorkbench("ssh_disconnect_session", { sessionId: sessionId.value }).catch(() => {});
+  }
 });
 
 watch(
   () => props.tab.modalRequest?.seq,
   () => {
-    if (props.tab.modalRequest?.type === "monitor") openMonitor();
+    if (props.tab.modalRequest?.type === "monitor") void openMonitor();
   },
   { immediate: true },
 );
+
+watch(externalEditorPath, () => {
+  persistSshSettings();
+});
 </script>
 
 <template>
@@ -360,7 +731,7 @@ watch(
         <strong class="wb-ops-header-title">{{ tab.title }}</strong>
         <span class="wb-ops-status-pill" :class="{ 'is-online': connected }">
           <span class="wb-ops-status-dot" aria-hidden="true"></span>
-          <span>{{ connected ? t("ssh.connected") : t("ssh.disconnected") }}</span>
+          <span>{{ connecting ? t("ssh.connecting") : connected ? t("ssh.connected") : t("ssh.disconnected") }}</span>
         </span>
         <span class="wb-ops-meta-chip is-mono-cell">{{ username }}@{{ host }}:{{ port }}</span>
         <span class="wb-ops-meta-chip">{{ charset }}</span>
@@ -380,7 +751,7 @@ watch(
           <FolderTree :size="14" aria-hidden="true" />
           <span>{{ t("ssh.toggleFiles") }}</span>
         </button>
-        <button type="button" class="wb-ops-btn-subtle" @click="openMonitor">
+        <button type="button" class="wb-ops-btn-subtle" :disabled="!connected" @click="openMonitor">
           <Activity :size="14" aria-hidden="true" />
           <span>{{ t("ssh.monitor") }}</span>
         </button>
@@ -393,10 +764,21 @@ watch(
           <Settings2 :size="14" aria-hidden="true" />
           <span>{{ t("ssh.settings") }}</span>
         </button>
+        <button
+          v-if="!connected && !connecting"
+          type="button"
+          class="wb-ops-btn-primary"
+          @click="reconnectSession"
+        >
+          <RefreshCw :size="14" aria-hidden="true" />
+          <span>{{ t("ssh.reconnect") }}</span>
+        </button>
       </div>
     </header>
 
-    <!-- Main Split: SFTP File Tree + Terminal Surface -->
+    <p v-if="workspaceError" class="wb-dialog-error wb-ops-inline-error">{{ workspaceError }}</p>
+
+    <!-- Main Split: SFTP File Tree + Real xterm.js Surface -->
     <div class="wb-ops-split">
       <aside v-if="showFiles" class="wb-ssh-files" :style="{ width: `${filesWidth}px` }">
         <div class="wb-ssh-files-head">
@@ -427,12 +809,13 @@ watch(
             @open-file="openRemoteFile"
             @contextmenu="onDirContextMenu"
           />
+          <p v-else class="wb-ops-empty-hint">{{ connecting ? t("ssh.connecting") : t("ssh.emptyDir") }}</p>
         </div>
       </aside>
 
       <div v-if="showFiles" class="wb-ops-splitter" role="separator" aria-orientation="vertical" @pointerdown="startResizeFiles"></div>
 
-      <!-- Terminal Surface -->
+      <!-- Real PTY Terminal Surface -->
       <main class="wb-ssh-terminal-stage">
         <div class="wb-ssh-cwd-bar">
           <nav class="wb-ssh-breadcrumbs" aria-label="CWD">
@@ -445,26 +828,15 @@ watch(
           </nav>
         </div>
 
-        <div
-          ref="terminalScrollRef"
-          class="wb-ssh-terminal-viewport"
-          :style="{ fontSize: `${(terminalFontSize / 16).toFixed(4)}rem` }"
-        >
-          <div class="wb-ssh-terminal-lines">
-            <div v-for="(line, index) in terminalLines" :key="index" class="wb-ssh-term-line" :class="`is-${line.kind}`">
-              {{ line.text }}
-            </div>
-          </div>
-
-          <form class="wb-ssh-term-prompt-form" @submit.prevent="submitCommand">
-            <span class="wb-ssh-term-prompt-prefix">[{{ username }}@jswz-prod-s4 {{ cwd }}]#</span>
-            <input
-              v-model="commandInput"
-              class="wb-ssh-term-input"
-              :placeholder="t('ssh.terminalPlaceholder')"
-              spellcheck="false"
-            />
-          </form>
+        <div class="wb-ssh-terminal-viewport">
+          <SshTerminalCanvas
+            ref="terminalRef"
+            :font-size="terminalFontSize"
+            :canceling-transfer="Boolean(activeTransfer)"
+            :connected="connected"
+            @input="handleTerminalInput"
+            @resize="handleTerminalResize"
+          />
 
           <button type="button" class="wb-ssh-scroll-bottom" :title="t('ssh.scrollBottom')" @click="scrollToBottom">
             <ArrowDown :size="13" aria-hidden="true" />
@@ -475,7 +847,7 @@ watch(
           <div class="wb-ssh-status-left">
             <span class="is-mono-cell">{{ cwd }}</span>
             <span class="wb-ssh-status-sep">·</span>
-            <span>{{ t("ssh.zmodemReady") }}</span>
+            <span>{{ connected ? t("ssh.zmodemReady") : t("ssh.disconnected") }}</span>
           </div>
 
           <div class="wb-ssh-status-right">
@@ -484,7 +856,7 @@ watch(
               <div class="wb-ops-progress-track is-mini">
                 <div
                   class="wb-ops-progress-fill"
-                  :style="{ width: `${Math.round((activeTransfer.transferredBytes / activeTransfer.totalBytes) * 100)}%` }"
+                  :style="{ width: `${activeTransfer.totalBytes ? Math.round((activeTransfer.transferredBytes / activeTransfer.totalBytes) * 100) : 25}%` }"
                 ></div>
               </div>
               <button type="button" class="wb-ops-link-btn is-danger" @click="handleCancelTransfer(activeTransfer.transferId)">
@@ -493,11 +865,11 @@ watch(
             </div>
 
             <div class="wb-ssh-font-stepper">
-              <button type="button" class="wb-ops-icon-btn" @click="terminalFontSize = Math.max(12, terminalFontSize - 1)">
+              <button type="button" class="wb-ops-icon-btn" @click="terminalFontSize = Math.max(12, terminalFontSize - 1); persistSshSettings()">
                 <Minus :size="12" aria-hidden="true" />
               </button>
               <span>{{ t("ssh.fontSize", { size: terminalFontSize }) }}</span>
-              <button type="button" class="wb-ops-icon-btn" @click="terminalFontSize = Math.min(28, terminalFontSize + 1)">
+              <button type="button" class="wb-ops-icon-btn" @click="terminalFontSize = Math.min(28, terminalFontSize + 1); persistSshSettings()">
                 <Plus :size="12" aria-hidden="true" />
               </button>
             </div>
@@ -533,7 +905,7 @@ watch(
           type="button"
           role="menuitem"
           :disabled="dirMenu.node.path === '/'"
-          @click="triggerDownload(dirMenu.node, false)"
+          @click="triggerDownload(dirMenu.node, false, false)"
         >
           <Download :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("ssh.menuDownloadDefault") }}
         </button>
@@ -541,11 +913,27 @@ watch(
           type="button"
           role="menuitem"
           :disabled="dirMenu.node.path === '/'"
-          @click="triggerDownload(dirMenu.node, true)"
+          @click="triggerDownload(dirMenu.node, false, true)"
+        >
+          <Download :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("ssh.menuDownloadSelect") }}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          :disabled="dirMenu.node.path === '/'"
+          @click="triggerDownload(dirMenu.node, true, false)"
         >
           <Download :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("ssh.menuCompressDefault") }}
         </button>
-        <button type="button" role="menuitem" @click="dirMenu.open = false; terminalLines.push({ kind: 'muted', text: `[rz] 等待在 ${parentDirOf(dirMenu.node)} 选择上传文件…` })">
+        <button
+          type="button"
+          role="menuitem"
+          :disabled="dirMenu.node.path === '/'"
+          @click="triggerDownload(dirMenu.node, true, true)"
+        >
+          <Download :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("ssh.menuCompressSelect") }}
+        </button>
+        <button type="button" role="menuitem" @click="triggerUpload(dirMenu.node)">
           <Upload :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("ssh.menuUpload") }}
         </button>
         <hr class="wb-context-separator" role="separator" />
@@ -600,16 +988,18 @@ watch(
       v-model:external-editor-path="externalEditorPath"
       @close="editorState.open = false"
       @save="saveRemoteFile"
-      @search-editors="externalEditors = getMockSshExternalEditors()"
-      @open-external="() => {}"
+      @search-editors="handleSearchEditors"
+      @browse-editor="handleBrowseEditor"
+      @open-external="handleOpenExternalEditor"
+      @sync-external="handleSyncExternalEditor"
     />
 
     <SshMonitorModal
       :open="monitorOpen"
       :connection-name="tab.title"
       :snapshot="monitorSnapshot"
-      @close="monitorOpen = false"
-      @refresh="monitorSnapshot = getMockSshMonitorSnapshot(connectionId)"
+      @close="closeMonitor"
+      @refresh="refreshMonitorSnapshot"
     />
 
     <SshTransfersModal
@@ -627,6 +1017,7 @@ watch(
       :whitelist-text="whitelist.join('\n')"
       @close="settingsOpen = false"
       @apply="applySettings"
+      @pick-download-dir="handlePickDownloadDir"
     />
   </section>
 </template>

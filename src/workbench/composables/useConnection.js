@@ -1,4 +1,5 @@
 import { computed, customRef, reactive, ref, watch } from "vue";
+import { t } from "../i18n/index.js";
 import { normalizeTableName } from "../utils/normalize.js";
 import { loadWorkspaceSnapshot } from "../utils/workspacePersistence.js";
 import { markPerf, measureAsync } from "../utils/performanceMarks.js";
@@ -19,6 +20,7 @@ import {
   isConnTestReady,
   isReadOnlyKind,
   isSupportedConnectionKind,
+  isWorkspaceConnectionKind,
   normalizeConnectionKind,
 } from "../utils/connectionKinds.js";
 import { isPlaceholderConnectionId, savedConnectionKey } from "../utils/connectionIdentity.js";
@@ -54,6 +56,7 @@ const CACHED_DATABASES_KEY = "dbscout_cached_databases";
 const CLOSED_CONNECTIONS_KEY = "dbscout_closed_connections";
 const SCHEMA_LOAD_BATCH_SIZE = 80;
 const CONNECTION_TEST_TIMEOUT_MS = 4000;
+const OPS_CONNECTION_TEST_TIMEOUT_MS = 12000;
 const STARTUP_RESTORE_CONCURRENCY = 6;
 // Status writes kept until the notice watcher drains them after each task.
 const STATUS_JOURNAL_LIMIT = 20;
@@ -365,12 +368,33 @@ function sourcedSchema(schema, connectionId, database, readOnly = false, tableMe
   };
 }
 
-function withConnectionTestTimeout(promise) {
+function buildOpsConnectionOptions(kind, source) {
+  const normalizedKind = normalizeConnectionKind(kind, source?.url);
+  if (normalizedKind === CONNECTION_KINDS.redis.kind) {
+    return {
+      redisMode: source?.redisMode === "single" ? "single" : "cluster",
+    };
+  }
+  if (normalizedKind === CONNECTION_KINDS.ssh.kind) {
+    const authType = source?.sshAuthType === "privateKey" ? "privateKey" : "password";
+    return {
+      sshAuthType: authType,
+      sshPrivateKey: authType === "privateKey" ? String(source?.sshPrivateKey || "") : undefined,
+      sshPassphrase: authType === "privateKey" && source?.sshPassphrase
+        ? String(source.sshPassphrase)
+        : undefined,
+      sshCharset: source?.sshCharset === "gbk" ? "gbk" : "utf8",
+    };
+  }
+  return undefined;
+}
+
+function withConnectionTestTimeout(promise, timeoutMs = CONNECTION_TEST_TIMEOUT_MS) {
   let timer = null;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(
       () => reject(new Error("连接超时：请检查网络或防火墙设置")),
-      CONNECTION_TEST_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   return Promise.race([promise, timeout]).finally(() => {
@@ -381,14 +405,29 @@ function withConnectionTestTimeout(promise) {
 function formatConnectionTestError(error) {
   const message = String(error?.message || error || "").trim();
   if (!message) return "连接测试失败：请检查连接参数后重试";
-  if (/^认证失败|^权限不足|^无法连接|^连接超时|^无法解析|^数据库不存在|^安全连接失败|^连接失败|^连接测试失败/.test(message)) {
+  if (/^认证失败|^权限不足|^无法连接|^连接超时|^无法解析|^数据库不存在|^安全连接失败|^连接失败|^连接测试失败|^该实例|^私钥|^SSH/.test(message)) {
     return message;
   }
   if (/command\s+test_connection\s+not\s+found/i.test(message)) {
     return "测试连接功能不可用，请重启应用后重试";
   }
   const lower = message.toLowerCase();
-  if (lower.includes("access denied") || lower.includes("authentication")) {
+  if (lower.includes("cluster support disabled")) {
+    return "该 Redis 实例未开启 Cluster 集群模式，请切换为单机 Single";
+  }
+  if (lower.includes("decrypt") || lower.includes("passphrase")) {
+    return "私钥解密失败：请检查私钥或口令是否正确";
+  }
+  if (lower.includes("publickey") || lower.includes("私钥")) {
+    return "认证失败：用户名、密码或私钥错误";
+  }
+  if (
+    lower.includes("access denied")
+    || lower.includes("authentication")
+    || lower.includes("wrongpass")
+    || lower.includes("noauth")
+    || lower.includes("invalid password")
+  ) {
     return "认证失败：用户名或密码错误";
   }
   if (lower.includes("connection refused") || lower.includes("failed to connect")) {
@@ -403,7 +442,7 @@ function formatConnectionTestError(error) {
   if (lower.includes("401") || lower.includes("403") || lower.includes("unauthorized")) {
     return "认证失败：用户名或密码错误";
   }
-  return "连接测试失败：请检查连接参数后重试";
+  return message;
 }
 
 // Drivers word a failure their own way ("pool timed out while waiting for an
@@ -411,7 +450,7 @@ function formatConnectionTestError(error) {
 // so the socket error code is read as well. Unrecognised messages stay as
 // they are.
 const CONNECTION_ERROR_MEANINGS = [
-  [/access denied|authentication failed|auth failed|bad auth|unauthorized|\b(401|403|1045|1698)\b/, "认证失败：用户名或密码错误"],
+  [/wrongpass|noauth|invalid password|access denied|authentication failed|auth failed|bad auth|unauthorized|\b(401|403|1045|1698)\b/, "认证失败：用户名或密码错误"],
   [/connection refused|actively refused|os error (10061|111|61)\b/, "无法连接到服务器：请检查主机和端口是否正确"],
   [/no route to host|host is unreachable|network is unreachable|os error (10065|10051|113|101|65|51)\b/, "无法连接到服务器：请检查网络是否可达"],
   [/unknown host|failed to lookup|name or service not known|nodename nor servname|no such host|os error (11001|11004)\b/, "无法解析主机名：请检查主机地址是否正确"],
@@ -434,7 +473,7 @@ async function invokeWithTransientLanRetry(invokeWorkbench, command, payload) {
     } catch (error) {
       // macOS can briefly reject LAN routes while registering a cold app launch.
       const message = String(error?.message || error || "");
-      if (attempt >= retryDelays.length || !/no route to host|network is unreachable|host is unreachable|operation not permitted/i.test(message)) throw error;
+      if (attempt >= retryDelays.length || !/no route to host|network is unreachable|host is unreachable|operation not permitted|os error (10065|10051|113|101|65|51)\b/i.test(message)) throw error;
       await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
     }
   }
@@ -822,11 +861,13 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     const entries = saved.map((savedConn) => {
       const kind = normalizeConnectionKind(savedConn.kind, savedConn.url);
       const url = savedConn.url || buildConnectionUrl({ ...savedConn, kind });
+      const options = buildOpsConnectionOptions(kind, savedConn);
       return {
         kind,
         url: String(url || ""),
         closed: closedKeys.has(savedConnectionKey(savedConn)),
         id: savedConn.connectionId || undefined,
+        ...(options ? { options } : {}),
       };
     });
     try {
@@ -1248,10 +1289,12 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       // A connection the user closed only reserves its id: no network.
       let restoredDatabases = null;
       let registeredId = "";
+      const options = buildOpsConnectionOptions(kind, savedConn);
+      const reqPayload = options ? { kind, url, options } : { kind, url };
       if (closed) {
-        registeredId = String((await invokeWorkbench("register_connection", { kind, url })) || "");
+        registeredId = String((await invokeWorkbench("register_connection", reqPayload)) || "");
       } else {
-        restoredDatabases = await restoreRuntimeConnection(invokeWorkbench, { kind, url });
+        restoredDatabases = await restoreRuntimeConnection(invokeWorkbench, reqPayload);
       }
       return await runReconcileStep(async () => {
         const previousConnections = connections.value;
@@ -1886,9 +1929,18 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     connTestBusy.value = true;
     connDialog.error = "";
     resetConnTestState();
+    const options = buildOpsConnectionOptions(normalizedKind, connDialog);
+    const timeoutMs = isWorkspaceConnectionKind(normalizedKind)
+      ? OPS_CONNECTION_TEST_TIMEOUT_MS
+      : CONNECTION_TEST_TIMEOUT_MS;
     try {
       await withConnectionTestTimeout(
-        invokeWorkbench("test_connection", { kind: normalizedKind, url }),
+        invokeWithTransientLanRetry(
+          invokeWorkbench,
+          "test_connection",
+          options ? { kind: normalizedKind, url, options } : { kind: normalizedKind, url },
+        ),
+        timeoutMs,
       );
       connDialog.testPassed = true;
       connTestSuccessTimer = setTimeout(() => {
@@ -2033,7 +2085,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       } else {
         list = await measureAsync(
           "connection.open",
-          () => invokeWorkbench("open_connection", { connectionId }),
+          () => openRuntimeConnection(invokeWorkbench, { connectionId }),
           { connectionId },
         );
       }
@@ -2095,18 +2147,25 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       const existingRuntimeTarget = reconnectConnectionId ? connectionById(reconnectConnectionId) : null;
       let dbList;
       let newConnection;
+      const options = buildOpsConnectionOptions(normalizedKind, connDialog);
       if (existingRuntimeTarget && !isPlaceholderConnectionId(reconnectConnectionId)) {
         // Re-authenticating an existing runtime connection updates it in place
         // so its runtime id, aliases, decorations and rail pins never duplicate.
-        dbList = await invokeWorkbench("update_connection_credentials", {
-          connectionId: reconnectConnectionId,
-          kind: normalizedKind,
-          url,
-        });
+        dbList = await invokeWithTransientLanRetry(
+          invokeWorkbench,
+          "update_connection_credentials",
+          options
+            ? { connectionId: reconnectConnectionId, kind: normalizedKind, url, options }
+            : { connectionId: reconnectConnectionId, kind: normalizedKind, url },
+        );
         newConnection = connectionById(reconnectConnectionId) || existingRuntimeTarget;
       } else {
         const previousIds = new Set(connections.value.map((connection) => connection.id));
-        dbList = await invokeWorkbench("add_connection", { kind: normalizedKind, url });
+        dbList = await invokeWithTransientLanRetry(
+          invokeWorkbench,
+          "add_connection",
+          options ? { kind: normalizedKind, url, options } : { kind: normalizedKind, url },
+        );
         connections.value = applyConnectionOrder(
           mergeConnections(connections.value, await invokeWorkbench("list_connections")),
         );
@@ -2162,16 +2221,22 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         url,
         connectionId: newConnection && !isPlaceholderConnectionId(newConnection.id) ? newConnection.id : undefined,
       }, { replaces: replacedIdentity });
-      const importedDatabase = String(connDialog.importedDatabase || "").trim();
-      const database =
-        (importedDatabase && dbList.includes(importedDatabase) ? importedDatabase : "") ||
-        newConnection?.database ||
-        dbList[0] ||
-        "";
-      if (newConnection && database) await selectDatabase({ connectionId: newConnection.id, database });
-      statusText.value = isEditMode
-        ? `已更新连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`
-        : `已连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`;
+      if (isWorkspaceConnectionKind(normalizedKind)) {
+        statusText.value = isEditMode
+          ? `已更新连接 ${connectionKindLabel(normalizedKind)}`
+          : `已连接 ${connectionKindLabel(normalizedKind)}`;
+      } else {
+        const importedDatabase = String(connDialog.importedDatabase || "").trim();
+        const database =
+          (importedDatabase && dbList.includes(importedDatabase) ? importedDatabase : "") ||
+          newConnection?.database ||
+          dbList[0] ||
+          "";
+        if (newConnection && database) await selectDatabase({ connectionId: newConnection.id, database });
+        statusText.value = isEditMode
+          ? `已更新连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`
+          : `已连接 ${connectionKindLabel(normalizedKind)}，共 ${dbList.length} 个数据库`;
+      }
     } catch (error) {
       connDialog.error = describeConnectionError(error, String(error));
       statusText.value = `连接失败：${connDialog.error}`;

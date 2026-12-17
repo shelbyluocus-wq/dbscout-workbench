@@ -14,7 +14,7 @@ const props = defineProps({
   externalEditorPath: { type: String, default: "" },
 });
 
-const emit = defineEmits(["close", "save", "update:externalEditorPath", "search-editors", "open-external"]);
+const emit = defineEmits(["close", "save", "update:externalEditorPath", "search-editors", "browse-editor", "open-external", "sync-external"]);
 
 const dialogRef = ref(null);
 const draft = ref("");
@@ -42,8 +42,7 @@ function handleOpenExternal() {
 }
 
 function handleSyncExternal() {
-  externalNotice.value = "已同步外部编辑器修改并写入远程服务器";
-  emit("save", draft.value);
+  emit("sync-external", props.filePath);
 }
 </script>
 
@@ -76,6 +75,10 @@ function handleSyncExternal() {
         <button type="button" class="wb-ops-btn-subtle" @click="emit('search-editors')">
           <Search :size="13" aria-hidden="true" />
           <span>{{ t("ssh.editorSearch") }}</span>
+        </button>
+        <button type="button" class="wb-ops-btn-subtle" @click="emit('browse-editor')">
+          <FolderOpen :size="13" aria-hidden="true" />
+          <span>{{ t("ssh.editorBrowse") }}</span>
         </button>
         <button type="button" class="wb-ops-btn-subtle" @click="handleOpenExternal">
           <ExternalLink :size="13" aria-hidden="true" />

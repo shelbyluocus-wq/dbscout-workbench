@@ -23,6 +23,35 @@ import { DEFAULT_PAGE_SIZE } from "../constants.js";
 import { classifySqlStatement, splitSqlStatements } from "../utils/sqlStatements.js";
 import { compareSortValues } from "../utils/naturalSort.js";
 import { collectLocalDistinctValues, matchesColumnFilterRow, normalizeColumnFilters } from "../utils/columnFilter.js";
+import {
+  analyzeMockRedisMemory,
+  cancelMockSshTransfer,
+  connectMockSshSession,
+  createMockSshEntry,
+  deleteMockRedisKey,
+  deleteMockSshEntry,
+  disconnectMockSshSession,
+  getMockRedisConnectionMeta,
+  getMockRedisKeyDetail,
+  getMockRedisServerStatus,
+  getMockSshExternalEditors,
+  getMockSshMonitorSnapshot,
+  getMockSshTransfers,
+  handleMockSshInput,
+  isMockDirDeleteAllowed,
+  listMockSshDirectory,
+  openMockExternalEditor,
+  readMockExternalEditFile,
+  readMockSshFile,
+  readMockSshFileContent,
+  saveMockRedisKey,
+  scanMockRedisKeys,
+  startMockSshDownload,
+  uploadMockSshFiles,
+  writeMockSshFile,
+} from "./mockOpsTools.js";
+
+const mockSshSessionConnections = new Map();
 
 let mockSessionSeq = 0;
 let mockObjectIdSeq = 0x1000;
@@ -496,8 +525,12 @@ function normalizeConnectionKind(kind, url = "") {
   const normalized = String(kind || "").trim().toLowerCase();
   if (normalized === "clickhouse" || normalized === "ch") return "clickhouse";
   if (normalized === "mongodb" || normalized === "mongo") return "mongodb";
+  if (normalized === "redis" || normalized === "rediss") return "redis";
+  if (normalized === "ssh" || normalized === "sftp") return "ssh";
   const source = String(url || "").trim().toLowerCase();
   if (source.startsWith("mongodb://") || source.startsWith("mongodb+srv://")) return "mongodb";
+  if (source.startsWith("redis://") || source.startsWith("rediss://")) return "redis";
+  if (source.startsWith("ssh://")) return "ssh";
   return source.startsWith("http") ? "clickhouse" : "mysql";
 }
 
@@ -520,7 +553,7 @@ function rejectMockMongo(connectionId, feature) {
   }
 }
 
-function mockConnectionFromUrl(url, kind) {
+function mockConnectionFromUrl(url, kind, options = null) {
   const normalizedKind = normalizeConnectionKind(kind, url);
   const defaults = {
     mysql: { port: 3306, user: "root", prefix: "mysql", label: "MySQL" },
@@ -529,6 +562,13 @@ function mockConnectionFromUrl(url, kind) {
     redis: { port: 6379, user: "", prefix: "redis", label: "Redis" },
     ssh: { port: 22, user: "root", prefix: "ssh", label: "SSH" },
   }[normalizedKind] || { port: 3306, user: "root", prefix: "mysql", label: "MySQL" };
+  const extra = {};
+  if (normalizedKind === "redis") extra.redisMode = options?.redisMode === "single" ? "single" : "cluster";
+  if (normalizedKind === "ssh") {
+    extra.sshAuthType = options?.sshAuthType === "privateKey" ? "privateKey" : "password";
+    extra.sshCharset = options?.sshCharset === "gbk" ? "gbk" : "utf8";
+  }
+  const defaultDb = (normalizedKind === "redis" || normalizedKind === "ssh") ? "" : "game_db";
   try {
     const parsed = new URL(url);
     const username = decodeURIComponent(parsed.username || defaults.user);
@@ -539,9 +579,10 @@ function mockConnectionFromUrl(url, kind) {
       host: parsed.hostname,
       port: parsed.port || String(defaults.port),
       username,
-      database: "game_db",
+      database: defaultDb,
       connected: true,
       readOnly: normalizedKind === "clickhouse",
+      ...extra,
     };
   } catch {
     return {
@@ -551,9 +592,10 @@ function mockConnectionFromUrl(url, kind) {
       host: "127.0.0.1",
       port: String(defaults.port),
       username: defaults.user,
-      database: "game_db",
+      database: defaultDb,
       connected: true,
       readOnly: normalizedKind === "clickhouse",
+      ...extra,
     };
   }
 }
@@ -565,8 +607,8 @@ function assertMockConnectionOpen(connectionId) {
   }
 }
 
-function upsertMockConnection(url, kind, { closed = false } = {}) {
-  const next = mockConnectionFromUrl(url, kind);
+function upsertMockConnection(url, kind, { closed = false, options = null } = {}) {
+  const next = mockConnectionFromUrl(url, kind, options);
   const existing = mockConnections.find((connection) =>
     normalizeConnectionKind(connection.kind) === next.kind &&
     connection.host === next.host &&
@@ -576,6 +618,9 @@ function upsertMockConnection(url, kind, { closed = false } = {}) {
   if (existing) {
     existing.kind = next.kind;
     existing.readOnly = next.readOnly;
+    if (next.redisMode) existing.redisMode = next.redisMode;
+    if (next.sshAuthType) existing.sshAuthType = next.sshAuthType;
+    if (next.sshCharset) existing.sshCharset = next.sshCharset;
     if (!closed) {
       existing.connected = true;
       existing.closed = false;
@@ -1851,23 +1896,32 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
     if (!connection) throw new Error("连接不存在");
     connection.closed = false;
     connection.connected = true;
+    const kind = normalizeConnectionKind(connection.kind);
+    if (kind === "redis" || kind === "ssh") return [];
     return [...(mockConnectionDatabases[connectionId] || ["game_db"])];
   }
   if (command === "register_connection") {
-    return upsertMockConnection(payload.url, payload.kind, { closed: true }).id;
+    return upsertMockConnection(payload.url, payload.kind, { closed: true, options: payload.options }).id;
   }
   if (command === "update_connection_credentials") {
     const connectionId = String(payload.connectionId || payload.connection_id || "");
     const connection = mockConnections.find((item) => String(item.id) === connectionId);
     if (!connection) throw new Error("连接不存在");
     const parsed = parseMockUrl(payload.url || "");
-    connection.kind = String(payload.kind || connection.kind || "mysql");
+    const kind = normalizeConnectionKind(payload.kind || connection.kind || "mysql", payload.url || "");
+    connection.kind = kind;
     connection.host = parsed.host || connection.host;
     connection.port = parsed.port || connection.port;
     connection.username = parsed.username || connection.username;
     connection.url = payload.url;
+    if (kind === "redis" && payload.options?.redisMode) connection.redisMode = payload.options.redisMode;
+    if (kind === "ssh") {
+      if (payload.options?.sshAuthType) connection.sshAuthType = payload.options.sshAuthType;
+      if (payload.options?.sshCharset) connection.sshCharset = payload.options.sshCharset;
+    }
     connection.closed = false;
     connection.connected = true;
+    if (kind === "redis" || kind === "ssh") return [];
     return [...(mockConnectionDatabases[connectionId] || ["game_db"])];
   }
   if (command === "list_server_charsets") {
@@ -2895,7 +2949,7 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
     return null;
   }
   if (command === "add_connection" || command === "restore_connection") {
-    const connection = upsertMockConnection(payload.url, payload.kind);
+    const connection = upsertMockConnection(payload.url, payload.kind, { options: payload.options });
     // Mirror the real backend: the returned list equals list_databases.
     const kind = normalizeConnectionKind(connection.kind);
     if (kind === "redis" || kind === "ssh") return [];
@@ -3927,6 +3981,193 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
   }
   if (command === "macos_titlebar_double_click_action") return "zoom";
   if (command === "macos_accent_color") return "#007AFF";
+
+  // ── Redis Workspace (Mock Parity) ───────────────────────────────────────
+  if (command === "redis_connect") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    const meta = getMockRedisConnectionMeta(connectionId);
+    return { connected: true, warnings: [], ...meta };
+  }
+  if (command === "redis_disconnect") return null;
+  if (command === "redis_status") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    return getMockRedisServerStatus(connectionId);
+  }
+  if (command === "redis_scan_keys") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    return scanMockRedisKeys(connectionId, {
+      pattern: payload.pattern ?? "*",
+      limit: Number(payload.limit) || 50,
+      typeFilter: payload.typeFilter ?? payload.type_filter ?? "all",
+    });
+  }
+  if (command === "redis_get_key") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    const detail = getMockRedisKeyDetail(connectionId, payload.key);
+    if (!detail) throw new Error(`Key "${payload.key}" 不存在或已过期`);
+    if (payload.safePreview === false && detail.preview?.truncated) {
+      return { ...detail, editable: true, preview: { ...detail.preview, truncated: false } };
+    }
+    return detail;
+  }
+  if (command === "redis_set_key") {
+    const req = payload.request || payload;
+    const connectionId = String(req.connectionId || req.connection_id || "");
+    return saveMockRedisKey(connectionId, {
+      key: req.key,
+      type: req.type,
+      value: req.value,
+      ttl: req.ttl,
+      recordHistory: false,
+    });
+  }
+  if (command === "redis_delete_key") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    return deleteMockRedisKey(connectionId, payload.key);
+  }
+  if (command === "redis_analyze_memory") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    const meta = getMockRedisConnectionMeta(connectionId);
+    emitMockEvent("redis-memory-progress", {
+      connectionId,
+      node: meta.nodes[0] || "Redis",
+      nodeIndex: 0,
+      nodeTotal: meta.nodes.length || 1,
+      scanned: meta.totalKeys,
+      percent: 100,
+    });
+    return analyzeMockRedisMemory(connectionId, payload.pattern || "*");
+  }
+
+  // ── SSH Workspace (Mock Parity) ─────────────────────────────────────────
+  if (command === "ssh_connect_session") {
+    const connectionId = String(payload.connectionId || payload.connection_id || "");
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const conn = mockConnections.find((item) => String(item.id) === connectionId) || {};
+    mockSshSessionConnections.set(sessionId, connectionId);
+    const res = connectMockSshSession({
+      connectionId,
+      sessionId,
+      username: conn.username || "root",
+      host: conn.host || "192.168.1.243",
+      port: conn.port || "22",
+      sshCharset: conn.sshCharset || "utf8",
+    });
+    setTimeout(() => {
+      emitMockEvent("ssh-data", { sessionId, data: res.initialAnsi });
+    }, 10);
+    return { sessionId: res.sessionId, connected: true, cwd: res.cwd, charset: res.charset };
+  }
+  if (command === "ssh_disconnect_session") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    disconnectMockSshSession(sessionId);
+    mockSshSessionConnections.delete(sessionId);
+    return null;
+  }
+  if (command === "ssh_write") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const out = handleMockSshInput(sessionId, payload.data || "");
+    if (out) emitMockEvent("ssh-data", { sessionId, data: out });
+    return null;
+  }
+  if (command === "ssh_resize") return null;
+  if (command === "ssh_list_dir") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return listMockSshDirectory(connectionId, payload.path || "/");
+  }
+  if (command === "ssh_read_file_preview") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return readMockSshFile(connectionId, payload.filePath || payload.file_path);
+  }
+  if (command === "ssh_read_file_content") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return readMockSshFileContent(connectionId, payload.filePath || payload.file_path);
+  }
+  if (command === "ssh_write_file") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    writeMockSshFile(connectionId, payload.filePath || payload.file_path, payload.content);
+    return null;
+  }
+  if (command === "ssh_create_dir") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return createMockSshEntry(connectionId, payload.parentPath || payload.parent_path, payload.name, true);
+  }
+  if (command === "ssh_create_file") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return createMockSshEntry(connectionId, payload.parentPath || payload.parent_path, payload.name, false);
+  }
+  if (command === "ssh_delete_file") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    deleteMockSshEntry(connectionId, payload.filePath || payload.file_path);
+    return null;
+  }
+  if (command === "ssh_delete_dir") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    const dirPath = payload.dirPath || payload.dir_path;
+    if (!isMockDirDeleteAllowed(dirPath, payload.whitelist)) {
+      throw new Error("安全拦截：只能删除白名单父目录下的子目录");
+    }
+    deleteMockSshEntry(connectionId, dirPath);
+    return null;
+  }
+  if (command === "ssh_download_entry") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    const task = startMockSshDownload(connectionId, payload.remotePath || payload.remote_path, {
+      compressed: Boolean(payload.compressed),
+      localDir: payload.localDir || payload.local_dir || "/Users/shelby/Downloads/sshDownLoad",
+    });
+    emitMockEvent("ssh-transfer", task);
+    return task;
+  }
+  if (command === "ssh_upload_files") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    const tasks = uploadMockSshFiles(
+      connectionId,
+      payload.remoteDir || payload.remote_dir || "/",
+      payload.localPaths || payload.local_paths || [],
+    );
+    tasks.forEach((task) => emitMockEvent("ssh-transfer", task));
+    return tasks;
+  }
+  if (command === "ssh_cancel_transfer") {
+    const transferId = String(payload.transferId || payload.transfer_id || "");
+    const queue = cancelMockSshTransfer(transferId);
+    const updated = queue.find((item) => item.transferId === transferId);
+    if (updated) emitMockEvent("ssh-transfer", updated);
+    return Boolean(updated);
+  }
+  if (command === "ssh_monitor_snapshot") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return getMockSshMonitorSnapshot(connectionId);
+  }
+  if (command === "ssh_get_default_download_dir") return "/Users/shelby/Downloads/sshDownLoad";
+  if (command === "ssh_pick_download_dir") return "/Users/shelby/Downloads/sshDownLoad";
+  if (command === "ssh_pick_upload_files") return ["/Users/shelby/Desktop/hotfix_patch.json"];
+  if (command === "ssh_search_external_editors") return getMockSshExternalEditors();
+  if (command === "ssh_pick_external_editor") return getMockSshExternalEditors()[0] || null;
+  if (command === "ssh_open_external_editor") {
+    const sessionId = String(payload.sessionId || payload.session_id || "");
+    const connectionId = mockSshSessionConnections.get(sessionId) || String(payload.connectionId || "demo-ssh-s4");
+    return openMockExternalEditor(connectionId, payload.filePath || payload.file_path);
+  }
+  if (command === "ssh_read_external_edit_file") {
+    return readMockExternalEditFile(payload.tempPath || payload.temp_path);
+  }
+  if (command === "ssh_list_mock_transfers") {
+    return getMockSshTransfers(String(payload.connectionId || "demo-ssh-s4"));
+  }
+
   return null;
 }
 

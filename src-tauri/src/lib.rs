@@ -33,6 +33,7 @@ mod navicat_import;
 mod path_reveal;
 mod perf;
 mod perf_fixture;
+mod redis_ops;
 mod release_flow;
 mod release_paths;
 mod replace;
@@ -41,6 +42,7 @@ pub mod schema_cache;
 mod schema_comment;
 mod sql_console;
 mod sql_history;
+mod ssh_ops;
 mod svn_updater;
 mod svn_client;
 mod svn_workspace;
@@ -403,6 +405,37 @@ pub fn run() {
             control_server::control_update_context,
             control_server::control_complete_ui_action,
             frontend_log::log_frontend_error,
+            redis_ops::redis_connect,
+            redis_ops::redis_disconnect,
+            redis_ops::redis_status,
+            redis_ops::redis_scan_keys,
+            redis_ops::redis_get_key,
+            redis_ops::redis_set_key,
+            redis_ops::redis_delete_key,
+            redis_ops::redis_analyze_memory,
+            ssh_ops::ssh_connect_session,
+            ssh_ops::ssh_disconnect_session,
+            ssh_ops::ssh_write,
+            ssh_ops::ssh_resize,
+            ssh_ops::ssh_list_dir,
+            ssh_ops::ssh_read_file_preview,
+            ssh_ops::ssh_read_file_content,
+            ssh_ops::ssh_write_file,
+            ssh_ops::ssh_create_dir,
+            ssh_ops::ssh_create_file,
+            ssh_ops::ssh_delete_file,
+            ssh_ops::ssh_delete_dir,
+            ssh_ops::ssh_download_entry,
+            ssh_ops::ssh_upload_files,
+            ssh_ops::ssh_cancel_transfer,
+            ssh_ops::ssh_monitor_snapshot,
+            ssh_ops::ssh_get_default_download_dir,
+            ssh_ops::ssh_pick_download_dir,
+            ssh_ops::ssh_pick_upload_files,
+            ssh_ops::ssh_search_external_editors,
+            ssh_ops::ssh_pick_external_editor,
+            ssh_ops::ssh_open_external_editor,
+            ssh_ops::ssh_read_external_edit_file,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build 黑猫")

@@ -1584,6 +1584,9 @@ mod tests {
             mysql_url: Some("mysql://private-user:private-password@db.example:3307/test".into()),
             clickhouse_url: None,
             mongodb_url: None,
+            redis_url: None,
+            ssh_url: None,
+            ops_options: None,
             database: Some("test".into()),
         };
         assert_eq!(connection_summary(&connection), serde_json::json!({

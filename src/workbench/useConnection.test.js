@@ -2127,3 +2127,154 @@ test("openEditConnectionDialog pre-fills saved credentials and updates entry wit
     conn.dispose();
   }
 });
+
+test("submitConnDialog retries add_connection on transient LAN error and fails immediately on auth errors", async () => {
+  installLocalStorage();
+  let transientAttempts = 0;
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "add_connection") {
+      transientAttempts += 1;
+      if (transientAttempts < 3) throw new Error("No route to host (os error 65)");
+      return [];
+    }
+    if (command === "list_connections") {
+      return [{ id: "redis-1", kind: "redis", label: "192.168.1.243:7701", host: "192.168.1.243", port: 7701, connected: true }];
+    }
+    return [];
+  });
+  try {
+    conn.connDialog.kind = "redis";
+    conn.connDialog.redisMode = "cluster";
+    conn.connDialog.host = "192.168.1.243";
+    conn.connDialog.port = "7701";
+    conn.connDialog.password = "secret";
+    await conn.submitConnDialog();
+    assert.equal(transientAttempts, 3);
+    assert.equal(conn.connDialog.open, false);
+    assert.equal(conn.connDialog.error, "");
+  } finally {
+    conn.dispose();
+  }
+
+  let authAttempts = 0;
+  const authConn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "add_connection") {
+      authAttempts += 1;
+      throw new Error("WRONGPASS invalid username-password pair");
+    }
+    return [];
+  });
+  try {
+    authConn.connDialog.kind = "redis";
+    authConn.connDialog.redisMode = "cluster";
+    authConn.connDialog.host = "192.168.1.243";
+    authConn.connDialog.port = "7701";
+    authConn.connDialog.password = "wrong";
+    await authConn.submitConnDialog();
+    assert.equal(authAttempts, 1);
+    assert.equal(authConn.connDialog.error, "认证失败：用户名或密码错误");
+  } finally {
+    authConn.dispose();
+  }
+});
+
+test("submitConnDialog retries update_connection_credentials on transient LAN error", async () => {
+  installLocalStorage({
+    dbscout_connections: JSON.stringify([
+      { kind: "redis", host: "192.168.1.243", port: "7701", username: "", password: "old", redisMode: "cluster" },
+    ]),
+  });
+  let attempts = 0;
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "update_connection_credentials") {
+      attempts += 1;
+      if (attempts < 3) throw new Error("No route to host (os error 65)");
+      return [];
+    }
+    return [];
+  });
+  conn.connections.value = [
+    { id: "redis-1", kind: "redis", label: "192.168.1.243:7701", host: "192.168.1.243", port: "7701", username: "", connected: true, saved: true },
+  ];
+  try {
+    conn.openEditConnectionDialog("redis-1");
+    conn.connDialog.password = "new";
+    await conn.submitConnDialog();
+    assert.equal(attempts, 3);
+    assert.equal(conn.connDialog.open, false);
+    assert.equal(conn.connDialog.error, "");
+  } finally {
+    conn.dispose();
+  }
+});
+
+test("testConnDialog retries test_connection on transient LAN error and fails immediately on auth errors", async () => {
+  let transientAttempts = 0;
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "test_connection") {
+      transientAttempts += 1;
+      if (transientAttempts < 3) throw new Error("No route to host (os error 65)");
+    }
+    return [];
+  });
+  try {
+    conn.connDialog.kind = "redis";
+    conn.connDialog.redisMode = "cluster";
+    conn.connDialog.host = "192.168.1.243";
+    conn.connDialog.port = "7701";
+    conn.connDialog.password = "secret";
+    await conn.testConnDialog();
+    assert.equal(transientAttempts, 3);
+    assert.equal(conn.connDialog.testPassed, true);
+    assert.equal(conn.connDialog.error, "");
+  } finally {
+    conn.dispose();
+  }
+
+  let authAttempts = 0;
+  const authConn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "test_connection") {
+      authAttempts += 1;
+      throw new Error("WRONGPASS invalid password");
+    }
+    return [];
+  });
+  try {
+    authConn.connDialog.kind = "redis";
+    authConn.connDialog.redisMode = "cluster";
+    authConn.connDialog.host = "192.168.1.243";
+    authConn.connDialog.port = "7701";
+    authConn.connDialog.password = "wrong";
+    await authConn.testConnDialog();
+    assert.equal(authAttempts, 1);
+    assert.equal(authConn.connDialog.testPassed, false);
+    assert.equal(authConn.connDialog.error, "认证失败：用户名或密码错误");
+  } finally {
+    authConn.dispose();
+  }
+});
+
+test("openConnection retries open_connection on transient LAN error", async () => {
+  installLocalStorage();
+  let attempts = 0;
+  const conn = useConnection(createWorkspaceState(), async (command) => {
+    if (command === "open_connection") {
+      attempts += 1;
+      if (attempts < 3) throw new Error("No route to host (os error 65)");
+      return ["app_db"];
+    }
+    return [];
+  });
+  conn.connections.value = [
+    { id: "mysql-1", kind: "mysql", label: "MySQL 1", host: "192.168.1.243", port: 3306, username: "root", connected: false, closed: true },
+  ];
+  try {
+    const result = await conn.openConnection("mysql-1");
+    assert.equal(attempts, 3);
+    assert.equal(result.ok, true);
+    assert.equal(conn.connections.value[0].connected, true);
+    assert.equal(conn.connections.value[0].closed, false);
+  } finally {
+    conn.dispose();
+  }
+});
