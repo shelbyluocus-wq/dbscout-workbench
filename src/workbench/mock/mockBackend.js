@@ -4017,11 +4017,21 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
   }
   if (command === "redis_scan_keys") {
     const connectionId = String(payload.connectionId || payload.connection_id || "");
-    return scanMockRedisKeys(connectionId, {
+    const meta = getMockRedisConnectionMeta(connectionId);
+    const keys = scanMockRedisKeys(connectionId, {
       pattern: payload.pattern ?? "*",
       limit: Number(payload.limit) || 50,
       typeFilter: payload.typeFilter ?? payload.type_filter ?? "all",
     });
+    return {
+      keys,
+      warnings: [],
+      truncated: false,
+      partialFailure: false,
+      scannedNodes: meta.nodes.length,
+      totalNodes: meta.nodes.length,
+      reconnected: false,
+    };
   }
   if (command === "redis_get_key") {
     const connectionId = String(payload.connectionId || payload.connection_id || "");

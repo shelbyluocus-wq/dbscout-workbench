@@ -761,6 +761,21 @@
   margin-right: 8px;
 }
 
+.wb-redis-workspace-banner {
+  margin: 8px 14px 0;
+}
+
+.wb-redis-warning-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wb-redis-warning-list strong {
+  margin-right: 0;
+}
+
 .wb-ops-inline-notice {
   margin: 6px 10px 0;
   padding: 6px 9px;

@@ -252,9 +252,16 @@ export function scanMockRedisKeys(connectionId, { pattern = "*", limit = 50, typ
   initRedisSeed(connectionId);
   const items = redisStores.get(connectionId) || [];
   const raw = String(pattern || "*").trim();
-  const filteredByType = typeFilter === "all"
-    ? items
-    : items.filter((item) => item.type === typeFilter);
+  const normalizedFilter = String(typeFilter || "all").trim().toLowerCase();
+  const matchesType = (itemType) => {
+    if (!normalizedFilter || normalizedFilter === "all") return true;
+    const lowerType = String(itemType || "").toLowerCase();
+    if (normalizedFilter === "rejson-rl" || normalizedFilter === "json") {
+      return lowerType === "rejson-rl" || lowerType === "json";
+    }
+    return lowerType === normalizedFilter;
+  };
+  const filteredByType = items.filter((item) => matchesType(item.type));
 
   if (!raw || raw === "*") {
     return filteredByType.slice(0, limit).map((item) => ({
@@ -268,17 +275,28 @@ export function scanMockRedisKeys(connectionId, { pattern = "*", limit = 50, typ
   }
 
   let matched;
-  if (raw.includes("*")) {
-    const escaped = raw.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  if (raw.includes("*") || raw.includes("?")) {
+    const escaped = raw
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*/g, ".*")
+      .replace(/\?/g, ".");
     const regex = new RegExp(`^${escaped}$`, "i");
     matched = filteredByType.filter((item) => regex.test(item.key));
   } else {
-    const exact = filteredByType.filter((item) => item.key === raw);
-    const prefix = filteredByType.filter((item) => item.key !== raw && item.key.startsWith(raw));
-    const contains = filteredByType.filter(
-      (item) => item.key !== raw && !item.key.startsWith(raw) && item.key.toLowerCase().includes(raw.toLowerCase()),
-    );
-    matched = [...exact, ...prefix, ...contains];
+    const lowerRaw = raw.toLowerCase();
+    const rank = (key) => {
+      if (key === raw) return 0;
+      const lowerKey = key.toLowerCase();
+      if (lowerKey === lowerRaw) return 1;
+      if (key.startsWith(raw)) return 2;
+      if (lowerKey.startsWith(lowerRaw)) return 3;
+      if (key.includes(raw)) return 4;
+      if (lowerKey.includes(lowerRaw)) return 5;
+      return 6;
+    };
+    matched = filteredByType
+      .filter((item) => item.key.toLowerCase().includes(lowerRaw))
+      .sort((a, b) => rank(a.key) - rank(b.key));
   }
   return matched.slice(0, limit).map((item) => ({
     key: item.key,

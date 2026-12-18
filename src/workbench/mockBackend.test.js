@@ -2417,3 +2417,54 @@ test("mock redis_mutate_item supports atomic per-item edits for hash, zset, list
   assert.equal(largeEdit.detail.preview.truncated, true);
   assert.equal(largeEdit.detail.value.boss_id, "90099");
 });
+
+test("mock redis_scan_keys returns structured result with case-insensitive search, match ranking, and json type parity", async () => {
+  const allRes = await mockWorkbenchInvoke("redis_scan_keys", {
+    connectionId: "demo-redis-cluster",
+    pattern: "*",
+    limit: 50,
+    typeFilter: "all",
+  });
+  assert.equal(Array.isArray(allRes.keys), true);
+  assert.deepEqual(allRes.warnings, []);
+  assert.equal(allRes.truncated, false);
+  assert.equal(allRes.partialFailure, false);
+  assert.equal(allRes.scannedNodes, 3);
+  assert.equal(allRes.totalNodes, 3);
+  assert.equal(allRes.reconnected, false);
+
+  const upperRes = await mockWorkbenchInvoke("redis_scan_keys", {
+    connectionId: "demo-redis-cluster",
+    pattern: "GUILD",
+    limit: 50,
+    typeFilter: "all",
+  });
+  const lowerRes = await mockWorkbenchInvoke("redis_scan_keys", {
+    connectionId: "demo-redis-cluster",
+    pattern: "guild",
+    limit: 50,
+    typeFilter: "all",
+  });
+  assert.equal(upperRes.keys.length >= 2, true);
+  assert.deepEqual(
+    upperRes.keys.map((k) => k.key),
+    lowerRes.keys.map((k) => k.key),
+  );
+  assert.equal(upperRes.keys[0].key, "guild:war:4001:state");
+
+  const wildcardUpper = await mockWorkbenchInvoke("redis_scan_keys", {
+    connectionId: "demo-redis-cluster",
+    pattern: "*GUILD*",
+    limit: 50,
+    typeFilter: "all",
+  });
+  assert.equal(wildcardUpper.keys.length >= 2, true);
+
+  const jsonRes = await mockWorkbenchInvoke("redis_scan_keys", {
+    connectionId: "demo-redis-cluster",
+    pattern: "*",
+    limit: 50,
+    typeFilter: "json",
+  });
+  assert.equal(jsonRes.keys.some((k) => k.type === "ReJSON-RL"), true);
+});

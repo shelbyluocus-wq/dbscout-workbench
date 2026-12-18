@@ -22,11 +22,15 @@ use crate::types::{AppState, DatabaseKind, OpsConnectionOptions};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CMD_TIMEOUT: Duration = Duration::from_secs(12);
+const PING_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 const SLOW_LINK_THRESHOLD: Duration = Duration::from_millis(5000);
 const LARGE_KEY_BYTES_THRESHOLD: i64 = 2 * 1024 * 1024;
 const PREVIEW_STRING_BYTES: usize = 4096;
 const PREVIEW_COLLECTION_COUNT: usize = 50;
 const FULL_STREAM_MAX_COUNT: usize = 500;
+const INTERACTIVE_SCAN_BATCH_SIZE: usize = 1000;
+const INTERACTIVE_SCAN_MAX_ITERATIONS: usize = 10_000;
+const INTERACTIVE_SCAN_TIME_BUDGET: Duration = Duration::from_secs(20);
 const MEMORY_ANALYZE_BATCH_SIZE: usize = 500;
 const MEMORY_ANALYZE_MAX_KEYS_PER_NODE: usize = 200_000;
 const REDIS_MEMORY_PROGRESS_EVENT: &str = "redis-memory-progress";
@@ -241,6 +245,35 @@ pub struct RedisKeySummary {
     pub bytes: i64,
     pub memory_human: String,
     pub node: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScanResult {
+    pub keys: Vec<RedisKeySummary>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub truncated: bool,
+    pub partial_failure: bool,
+    pub scanned_nodes: usize,
+    pub total_nodes: usize,
+    pub reconnected: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NodeScanOutcome {
+    pub keys: Vec<String>,
+    pub total_scanned: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ClusterScanBatch {
+    pub candidates: Vec<(String, usize)>,
+    pub node_errors: Vec<(String, String)>,
+    pub truncated_nodes: Vec<String>,
+    pub scanned_nodes: usize,
+    pub total_nodes: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -601,6 +634,168 @@ pub fn is_transient_lan_error(msg: &str) -> bool {
     false
 }
 
+pub(crate) fn is_recoverable_connection_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("wrongpass")
+        || lower.contains("noauth")
+        || lower.contains("noperm")
+        || lower.contains("invalid password")
+        || lower.contains("authentication")
+        || lower.contains("unknown command")
+        || lower.contains("syntax error")
+        || lower.contains("wrongtype")
+        || lower.contains("cluster support disabled")
+        || lower.contains("wrong number of arguments")
+    {
+        return false;
+    }
+    lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connection closed")
+        || lower.contains("connection refused")
+        || lower.contains("actively refused")
+        || lower.contains("unexpected eof")
+        || lower.contains("channel closed")
+        || lower.contains("connection dropped")
+        || lower.contains("io error")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("超时")
+        || lower.contains("无法连接到 redis")
+        || lower.contains("disconnected")
+        || lower.contains("not connected")
+        || lower.contains("no route to host")
+        || lower.contains("host is unreachable")
+        || lower.contains("network is unreachable")
+        || lower.contains("os error")
+        || lower.contains("eof")
+}
+
+pub(crate) fn is_scan_type_unsupported_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("syntax error") || lower.contains("wrong number of arguments")
+}
+
+pub(crate) fn matches_type_filter(actual_type: &str, filter: &str) -> bool {
+    if filter.eq_ignore_ascii_case("ReJSON-RL") || filter.eq_ignore_ascii_case("json") {
+        actual_type.eq_ignore_ascii_case("ReJSON-RL") || actual_type.eq_ignore_ascii_case("json")
+    } else {
+        actual_type.eq_ignore_ascii_case(filter)
+    }
+}
+
+fn native_scan_type_arg(filter: &str) -> Option<&'static str> {
+    match filter.trim().to_ascii_lowercase().as_str() {
+        "string" => Some("string"),
+        "hash" => Some("hash"),
+        "zset" => Some("zset"),
+        "list" => Some("list"),
+        "set" => Some("set"),
+        "stream" => Some("stream"),
+        _ => None,
+    }
+}
+
+fn push_case_insensitive_glob_body(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        if ch == '\\' {
+            out.push_str("\\\\");
+        } else if ch.is_ascii_alphabetic() {
+            out.push('[');
+            out.push(ch.to_ascii_lowercase());
+            out.push(ch.to_ascii_uppercase());
+            out.push(']');
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+pub(crate) fn build_scan_glob(raw_pattern: &str) -> (String, bool) {
+    let trimmed = raw_pattern.trim();
+    if trimmed.is_empty() || trimmed == "*" {
+        return ("*".to_string(), false);
+    }
+    let has_glob = trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[');
+    if has_glob {
+        if trimmed.contains('[') || trimmed.contains('\\') || trimmed.chars().count() > 128 {
+            return (trimmed.to_string(), false);
+        }
+        let mut expanded = String::with_capacity(trimmed.len() * 2);
+        push_case_insensitive_glob_body(&mut expanded, trimmed);
+        return (expanded, false);
+    }
+
+    let mut glob = String::with_capacity(trimmed.len() * 4 + 2);
+    glob.push('*');
+    if trimmed.chars().count() > 128 {
+        for ch in trimmed.chars() {
+            if ch == '\\' {
+                glob.push_str("\\\\");
+            } else {
+                glob.push(ch);
+            }
+        }
+    } else {
+        push_case_insensitive_glob_body(&mut glob, trimmed);
+    }
+    glob.push('*');
+    (glob, true)
+}
+
+pub(crate) fn rank_key_match(key: &str, query: &str) -> u8 {
+    if key == query {
+        0
+    } else if key.eq_ignore_ascii_case(query) {
+        1
+    } else if key.starts_with(query) {
+        2
+    } else if key
+        .to_ascii_lowercase()
+        .starts_with(&query.to_ascii_lowercase())
+    {
+        3
+    } else if key.contains(query) {
+        4
+    } else {
+        5
+    }
+}
+
+pub(crate) fn finalize_cluster_scan(
+    batch: ClusterScanBatch,
+    limit: usize,
+) -> Result<(Vec<(String, usize)>, Vec<String>, bool, bool, usize, usize), String> {
+    if batch.scanned_nodes == 0 && !batch.node_errors.is_empty() {
+        return Err(format!(
+            "扫描 Redis Key 失败（{}/{} 个节点异常）：{}",
+            batch.node_errors.len(),
+            batch.total_nodes,
+            batch.node_errors[0].1
+        ));
+    }
+
+    let mut warnings = Vec::new();
+    for (addr, err) in &batch.node_errors {
+        warnings.push(format!("节点 {addr} 扫描失败，该节点 Key 可能未展示：{err}"));
+    }
+    if !batch.truncated_nodes.is_empty() {
+        warnings.push(
+            "部分节点 Key 数量极大，已达到单次扫描上限，可能仍有未扫到的 Key，建议输入更精确的前缀或通配符"
+                .to_string(),
+        );
+    }
+
+    Ok((
+        batch.candidates.into_iter().take(limit).collect(),
+        warnings,
+        !batch.truncated_nodes.is_empty(),
+        !batch.node_errors.is_empty(),
+        batch.scanned_nodes,
+        batch.total_nodes,
+    ))
+}
+
 fn matches_entry_endpoint(config: &RedisConnectionConfig, conn_host: &str, conn_port: u16) -> bool {
     conn_port == config.port && conn_host.trim().eq_ignore_ascii_case(config.host.trim())
 }
@@ -650,14 +845,8 @@ pub(crate) async fn build_session(config: RedisConnectionConfig) -> Result<Activ
             slots: vec![(0, 16383)],
             conn: entry_conn,
         };
-        let mut warnings = Vec::new();
+        let warnings = Vec::new();
         let slow_link = elapsed >= SLOW_LINK_THRESHOLD;
-        if slow_link {
-            warnings.push(format!(
-                "检测到慢连接（{} ms），已自动启用大 Key 安全预览保护",
-                elapsed.as_millis()
-            ));
-        }
         return Ok(ActiveRedisSession {
             config,
             nodes: vec![node],
@@ -678,12 +867,6 @@ pub(crate) async fn build_session(config: RedisConnectionConfig) -> Result<Activ
     }
     let nat_host_map = should_map_cluster_nodes_to_entry_host(&config.host, &masters);
     let mut warnings = Vec::new();
-    if !nat_host_map.is_empty() {
-        warnings.push(format!(
-            "检测到同机 NAT 集群映射，已自动将集群内部地址映射到 {}",
-            config.host
-        ));
-    }
 
     let mut entry_conn_opt = Some(entry_conn);
     let mut nodes = Vec::new();
@@ -748,12 +931,6 @@ pub(crate) async fn build_session(config: RedisConnectionConfig) -> Result<Activ
     }
 
     let slow_link = started.elapsed() >= SLOW_LINK_THRESHOLD;
-    if slow_link {
-        warnings.push(format!(
-            "检测到慢连接（{} ms），已自动启用大 Key 安全预览保护",
-            started.elapsed().as_millis()
-        ));
-    }
 
     Ok(ActiveRedisSession {
         config,
@@ -766,6 +943,44 @@ pub(crate) async fn build_session(config: RedisConnectionConfig) -> Result<Activ
 
 pub async fn test_connection(config: &RedisConnectionConfig) -> Result<(), String> {
     build_session(config.clone()).await.map(|_| ())
+}
+
+async fn resolve_connection_config(
+    connection_id: &str,
+    state: &AppState,
+) -> Result<RedisConnectionConfig, String> {
+    let (url, ops_options) = {
+        let rt = state.runtime.lock().await;
+        let connection = rt
+            .connections
+            .get(connection_id)
+            .ok_or_else(|| "Redis 连接不存在".to_string())?;
+        if connection.kind != DatabaseKind::Redis {
+            return Err(connection.kind.unsupported_feature("Redis 操作"));
+        }
+        let url = connection
+            .redis_url
+            .clone()
+            .ok_or_else(|| "Redis 连接地址未配置".to_string())?;
+        (url, connection.ops_options.clone())
+    };
+    RedisConnectionConfig::from_url_and_options(&url, ops_options.as_ref())
+}
+
+async fn verify_connections_alive(conns: &[MultiplexedConnection]) -> bool {
+    if conns.is_empty() {
+        return false;
+    }
+    let checks = conns.iter().map(|c| {
+        let mut conn = c.clone();
+        async move {
+            matches!(
+                timeout(PING_HEALTH_TIMEOUT, cmd("PING").query_async::<String>(&mut conn)).await,
+                Ok(Ok(_))
+            )
+        }
+    });
+    join_all(checks).await.into_iter().all(|ok| ok)
 }
 
 impl RedisManager {
@@ -789,30 +1004,12 @@ impl RedisManager {
         self.sessions.lock().await.remove(connection_id);
     }
 
-    async fn get_or_connect_session(
+    async fn reconnect_session(
         &self,
         connection_id: &str,
         state: &AppState,
     ) -> Result<Arc<Mutex<ActiveRedisSession>>, String> {
-        if let Some(existing) = self.sessions.lock().await.get(connection_id).cloned() {
-            return Ok(existing);
-        }
-        let (url, ops_options) = {
-            let rt = state.runtime.lock().await;
-            let connection = rt
-                .connections
-                .get(connection_id)
-                .ok_or_else(|| "Redis 连接不存在".to_string())?;
-            if connection.kind != DatabaseKind::Redis {
-                return Err(connection.kind.unsupported_feature("Redis 操作"));
-            }
-            let url = connection
-                .redis_url
-                .clone()
-                .ok_or_else(|| "Redis 连接地址未配置".to_string())?;
-            (url, connection.ops_options.clone())
-        };
-        let config = RedisConnectionConfig::from_url_and_options(&url, ops_options.as_ref())?;
+        let config = resolve_connection_config(connection_id, state).await?;
         let session = build_session(config).await?;
         let arc = Arc::new(Mutex::new(session));
         self.sessions
@@ -821,40 +1018,139 @@ impl RedisManager {
             .insert(connection_id.to_string(), arc.clone());
         Ok(arc)
     }
+
+    async fn get_healthy_session(
+        &self,
+        connection_id: &str,
+        state: &AppState,
+    ) -> Result<(Arc<Mutex<ActiveRedisSession>>, bool), String> {
+        let existing = self.sessions.lock().await.get(connection_id).cloned();
+        if let Some(session_arc) = existing {
+            let conns: Vec<MultiplexedConnection> = {
+                let guard = session_arc.lock().await;
+                guard.nodes.iter().map(|n| n.conn.clone()).collect()
+            };
+            if verify_connections_alive(&conns).await {
+                return Ok((session_arc, false));
+            }
+            let fresh = self.reconnect_session(connection_id, state).await?;
+            return Ok((fresh, true));
+        }
+        let fresh = self.reconnect_session(connection_id, state).await?;
+        Ok((fresh, false))
+    }
+
+    async fn get_or_connect_session(
+        &self,
+        connection_id: &str,
+        state: &AppState,
+    ) -> Result<Arc<Mutex<ActiveRedisSession>>, String> {
+        if let Some(existing) = self.sessions.lock().await.get(connection_id).cloned() {
+            return Ok(existing);
+        }
+        self.reconnect_session(connection_id, state).await
+    }
 }
 
 async fn compute_connect_summary(session: &ActiveRedisSession) -> RedisConnectSummary {
+    let nodes: Vec<String> = session.nodes.iter().map(|n| n.display_addr.clone()).collect();
+    let tasks = session.nodes.iter().enumerate().map(|(idx, node)| {
+        let addr = node.display_addr.clone();
+        let mut conn = node.conn.clone();
+        async move {
+            let mut node_keys = 0_u64;
+            let mut node_mem = 0_u64;
+            let mut node_mem_human: Option<String> = None;
+            let mut node_warning: Option<String> = None;
+
+            match timeout(
+                CMD_TIMEOUT,
+                cmd("INFO").arg("keyspace").query_async::<String>(&mut conn),
+            )
+            .await
+            {
+                Ok(Ok(keyspace_raw)) => {
+                    for item in parse_keyspace_entries(&addr, &keyspace_raw) {
+                        node_keys = node_keys.saturating_add(item.keys);
+                    }
+                }
+                Ok(Err(err)) => {
+                    if let Ok(Ok(dbsize)) =
+                        timeout(CMD_TIMEOUT, cmd("DBSIZE").query_async::<u64>(&mut conn)).await
+                    {
+                        node_keys = dbsize;
+                    }
+                    node_warning = Some(format!(
+                        "节点 {addr} 获取 Key 统计失败: {}",
+                        format_redis_error(&err)
+                    ));
+                }
+                Err(_) => {
+                    if let Ok(Ok(dbsize)) =
+                        timeout(CMD_TIMEOUT, cmd("DBSIZE").query_async::<u64>(&mut conn)).await
+                    {
+                        node_keys = dbsize;
+                    }
+                    node_warning = Some(format!("节点 {addr} 获取 Key 统计超时"));
+                }
+            }
+
+            match timeout(
+                CMD_TIMEOUT,
+                cmd("INFO").arg("memory").query_async::<String>(&mut conn),
+            )
+            .await
+            {
+                Ok(Ok(mem_raw)) => {
+                    let map = parse_info_map(&mem_raw);
+                    if let Some(bytes) = map.get("used_memory").and_then(|v| v.parse::<u64>().ok()) {
+                        node_mem = bytes;
+                    }
+                    if let Some(human) = map.get("used_memory_human") {
+                        node_mem_human = Some(human.clone());
+                    }
+                }
+                Ok(Err(err)) => {
+                    if node_warning.is_none() {
+                        node_warning = Some(format!(
+                            "节点 {addr} 获取内存统计失败: {}",
+                            format_redis_error(&err)
+                        ));
+                    }
+                }
+                Err(_) => {
+                    if node_warning.is_none() {
+                        node_warning = Some(format!("节点 {addr} 获取内存统计超时"));
+                    }
+                }
+            }
+
+            (idx, node_keys, node_mem, node_mem_human, node_warning)
+        }
+    });
+
     let mut total_keys = 0_u64;
     let mut used_memory = 0_u64;
     let mut used_memory_human = String::from("-");
-    let nodes: Vec<String> = session.nodes.iter().map(|n| n.display_addr.clone()).collect();
+    let mut warnings = Vec::new();
+    let mut seen_warnings = HashSet::new();
+    for w in &session.warnings {
+        if seen_warnings.insert(w.clone()) {
+            warnings.push(w.clone());
+        }
+    }
 
-    for (idx, node) in session.nodes.iter().enumerate() {
-        let mut conn = node.conn.clone();
-        if let Ok(Ok(keyspace_raw)) = timeout(
-            CMD_TIMEOUT,
-            cmd("INFO").arg("keyspace").query_async::<String>(&mut conn),
-        )
-        .await
-        {
-            for item in parse_keyspace_entries(&node.display_addr, &keyspace_raw) {
-                total_keys = total_keys.saturating_add(item.keys);
+    for (_idx, node_keys, node_mem, node_mem_human, node_warning) in join_all(tasks).await {
+        total_keys = total_keys.saturating_add(node_keys);
+        used_memory = used_memory.saturating_add(node_mem);
+        if used_memory_human == "-" {
+            if let Some(human) = node_mem_human {
+                used_memory_human = human;
             }
         }
-        if let Ok(Ok(mem_raw)) = timeout(
-            CMD_TIMEOUT,
-            cmd("INFO").arg("memory").query_async::<String>(&mut conn),
-        )
-        .await
-        {
-            let map = parse_info_map(&mem_raw);
-            if let Some(bytes) = map.get("used_memory").and_then(|v| v.parse::<u64>().ok()) {
-                used_memory = used_memory.saturating_add(bytes);
-            }
-            if idx == 0 && used_memory_human == "-" {
-                if let Some(human) = map.get("used_memory_human") {
-                    used_memory_human = human.clone();
-                }
+        if let Some(w) = node_warning {
+            if seen_warnings.insert(w.clone()) {
+                warnings.push(w);
             }
         }
     }
@@ -868,7 +1164,7 @@ async fn compute_connect_summary(session: &ActiveRedisSession) -> RedisConnectSu
         mode: session.config.mode.as_str().to_string(),
         nodes,
         slow_link: session.slow_link,
-        warnings: session.warnings.clone(),
+        warnings,
         used_memory_human,
         total_keys,
     }
@@ -1010,41 +1306,93 @@ async fn scan_single_node(
     pattern: &str,
     limit: usize,
     max_keys_cap: usize,
+    type_filter: Option<&str>,
+    batch_size: usize,
+    max_iterations: usize,
+    time_budget: Option<Duration>,
     on_batch: Option<(&AppHandle, String, String, usize, usize)>,
-) -> Result<(Vec<String>, u64), String> {
+) -> Result<NodeScanOutcome, String> {
     let mut cursor = String::from("0");
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
     let mut total_scanned = 0_u64;
     let mut iterations = 0_usize;
+    let started = Instant::now();
+    let mut server_type_filter = type_filter.and_then(native_scan_type_arg);
 
     loop {
         iterations += 1;
-        let reply: Value = timeout(
-            CMD_TIMEOUT,
-            cmd("SCAN")
-                .arg(&cursor)
-                .arg("MATCH")
-                .arg(pattern)
-                .arg("COUNT")
-                .arg(MEMORY_ANALYZE_BATCH_SIZE)
-                .query_async(&mut conn),
-        )
-        .await
-        .map_err(|_| "SCAN 命令执行超时".to_string())?
-        .map_err(|e| format_redis_error(&e))?;
+        let mut scan_cmd = cmd("SCAN");
+        scan_cmd
+            .arg(&cursor)
+            .arg("MATCH")
+            .arg(pattern)
+            .arg("COUNT")
+            .arg(batch_size);
+        if let Some(tf) = server_type_filter {
+            scan_cmd.arg("TYPE").arg(tf);
+        }
+
+        let reply: Value = match timeout(CMD_TIMEOUT, scan_cmd.query_async::<Value>(&mut conn)).await {
+            Ok(Ok(val)) => val,
+            Ok(Err(err)) => {
+                let raw_msg = err.to_string();
+                if server_type_filter.is_some() && is_scan_type_unsupported_error(&raw_msg) {
+                    server_type_filter = None;
+                    iterations = iterations.saturating_sub(1);
+                    continue;
+                }
+                return Err(format_redis_error(&err));
+            }
+            Err(_) => return Err("SCAN 命令执行超时".to_string()),
+        };
 
         let (next_cursor, batch) = parse_scan_reply(&reply)
             .ok_or_else(|| "无法解析 Redis SCAN 响应".to_string())?;
+        total_scanned = total_scanned.saturating_add(batch.len() as u64);
+
+        let mut fresh_keys = Vec::with_capacity(batch.len());
         for k in batch {
-            total_scanned += 1;
             if seen.insert(k.clone()) {
-                keys.push(k);
-            }
-            if keys.len() >= limit || keys.len() >= max_keys_cap {
-                break;
+                fresh_keys.push(k);
             }
         }
+
+        if let (Some(tf), None) = (type_filter, server_type_filter) {
+            if !fresh_keys.is_empty() {
+                for chunk in fresh_keys.chunks(200) {
+                    let mut pipe = redis::pipe();
+                    for key in chunk {
+                        pipe.cmd("TYPE").arg(key);
+                    }
+                    let types = timeout(CMD_TIMEOUT, pipe.query_async::<Vec<Value>>(&mut conn))
+                        .await
+                        .map_err(|_| "TYPE 检查超时".to_string())?
+                        .map_err(|e| format_redis_error(&e))?;
+                    for (key, val) in chunk.iter().zip(types.iter()) {
+                        if let Some(actual_type) = redis_value_to_string(val) {
+                            if matches_type_filter(&actual_type, tf) {
+                                keys.push(key.clone());
+                                if keys.len() >= limit || keys.len() >= max_keys_cap {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if keys.len() >= limit || keys.len() >= max_keys_cap {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for k in fresh_keys {
+                keys.push(k);
+                if keys.len() >= limit || keys.len() >= max_keys_cap {
+                    break;
+                }
+            }
+        }
+
         if let Some((app, ref conn_id, ref node_label, node_idx, node_total)) = on_batch {
             let base = (node_idx * 100) / node_total.max(1);
             let span = 100 / node_total.max(1);
@@ -1061,81 +1409,137 @@ async fn scan_single_node(
                 },
             );
         }
-        if next_cursor == "0" || keys.len() >= limit || keys.len() >= max_keys_cap || iterations > 5000 {
-            break;
+
+        let reached_limit = keys.len() >= limit || keys.len() >= max_keys_cap;
+        let hit_cap = iterations >= max_iterations;
+        let hit_budget = time_budget.is_some_and(|budget| started.elapsed() >= budget);
+        if next_cursor == "0" || reached_limit || hit_cap || hit_budget {
+            let truncated = next_cursor != "0" && !reached_limit;
+            return Ok(NodeScanOutcome {
+                keys,
+                total_scanned,
+                truncated,
+            });
         }
         cursor = next_cursor;
     }
-
-    Ok((keys, total_scanned))
 }
 
 async fn scan_pattern_across_nodes(
-    session: &ActiveRedisSession,
+    nodes: &[(String, MultiplexedConnection)],
     pattern: &str,
     limit: usize,
-) -> Result<Vec<(String, usize)>, String> {
-    let per_node_cap = if session.nodes.len() > 1 {
-        ((limit * 2) / session.nodes.len()).max(limit.min(50))
-    } else {
-        limit
-    };
-    let tasks = session.nodes.iter().enumerate().map(|(idx, node)| {
-        let conn = node.conn.clone();
+    merge_limit: usize,
+    type_filter: Option<&str>,
+) -> ClusterScanBatch {
+    let total_nodes = nodes.len();
+    let per_node_cap = limit.max(1);
+    let tasks = nodes.iter().enumerate().map(|(idx, (addr, conn))| {
+        let addr = addr.clone();
+        let conn = conn.clone();
         let pat = pattern.to_string();
+        let tf = type_filter.map(str::to_string);
         async move {
-            let (keys, _) = scan_single_node(conn, &pat, per_node_cap, per_node_cap, None).await?;
-            Ok::<Vec<(String, usize)>, String>(keys.into_iter().map(|k| (k, idx)).collect())
+            let res = scan_single_node(
+                conn,
+                &pat,
+                per_node_cap,
+                per_node_cap,
+                tf.as_deref(),
+                INTERACTIVE_SCAN_BATCH_SIZE,
+                INTERACTIVE_SCAN_MAX_ITERATIONS,
+                Some(INTERACTIVE_SCAN_TIME_BUDGET),
+                None,
+            )
+            .await;
+            (idx, addr, res)
         }
     });
+
     let mut per_node_results = Vec::new();
-    for res in join_all(tasks).await {
-        if let Ok(list) = res {
-            per_node_results.push(list);
+    let mut node_errors = Vec::new();
+    let mut truncated_nodes = Vec::new();
+    let mut scanned_nodes = 0_usize;
+
+    for (idx, addr, res) in join_all(tasks).await {
+        match res {
+            Ok(outcome) => {
+                scanned_nodes += 1;
+                if outcome.truncated {
+                    truncated_nodes.push(addr);
+                }
+                per_node_results.push(outcome.keys.into_iter().map(|k| (k, idx)).collect());
+            }
+            Err(err) => {
+                node_errors.push((addr, err));
+            }
         }
     }
-    Ok(round_robin_merge(per_node_results, limit))
+
+    ClusterScanBatch {
+        candidates: round_robin_merge(per_node_results, merge_limit),
+        node_errors,
+        truncated_nodes,
+        scanned_nodes,
+        total_nodes,
+    }
 }
 
 async fn enrich_keys_batch(
-    node: &RedisNodeEntry,
+    display_addr: &str,
+    conn: &MultiplexedConnection,
     keys: &[String],
 ) -> Vec<RedisKeySummary> {
     let mut out = Vec::with_capacity(keys.len());
     for chunk in keys.chunks(100) {
-        let mut pipe = redis::pipe();
+        let mut meta_pipe = redis::pipe();
         for key in chunk {
-            pipe.cmd("TYPE").arg(key);
-            pipe.cmd("TTL").arg(key);
-            pipe.cmd("MEMORY").arg("USAGE").arg(key).arg("SAMPLES").arg(0);
+            meta_pipe.cmd("TYPE").arg(key);
+            meta_pipe.cmd("TTL").arg(key);
         }
-        let mut conn = node.conn.clone();
-        let Ok(Ok(values)) = timeout(CMD_TIMEOUT, pipe.query_async::<Vec<Value>>(&mut conn)).await else {
+        let mut meta_conn = conn.clone();
+        let Ok(Ok(meta_values)) =
+            timeout(CMD_TIMEOUT, meta_pipe.query_async::<Vec<Value>>(&mut meta_conn)).await
+        else {
             for key in chunk {
                 out.push(RedisKeySummary {
                     key: key.clone(),
-                    key_type: "string".to_string(),
+                    key_type: "unknown".to_string(),
                     ttl: -1,
                     bytes: 0,
                     memory_human: "0 B".to_string(),
-                    node: node.display_addr.clone(),
+                    node: display_addr.to_string(),
                 });
             }
             continue;
         };
 
+        let mut mem_pipe = redis::pipe();
+        for key in chunk {
+            mem_pipe.cmd("MEMORY").arg("USAGE").arg(key).arg("SAMPLES").arg(0);
+        }
+        let mut mem_conn = conn.clone();
+        let mem_values = timeout(CMD_TIMEOUT, mem_pipe.query_async::<Vec<Value>>(&mut mem_conn))
+            .await
+            .ok()
+            .and_then(Result::ok);
+
         for (i, key) in chunk.iter().enumerate() {
-            let base = i * 3;
-            let key_type = values
+            let base = i * 2;
+            let key_type = meta_values
                 .get(base)
                 .and_then(redis_value_to_string)
                 .unwrap_or_else(|| "none".to_string());
             if key_type == "none" {
                 continue;
             }
-            let ttl = values.get(base + 1).and_then(redis_value_to_i64).unwrap_or(-1);
-            let bytes = values
-                .get(base + 2)
+            let ttl = meta_values
+                .get(base + 1)
+                .and_then(redis_value_to_i64)
+                .unwrap_or(-1);
+            let bytes = mem_values
+                .as_ref()
+                .and_then(|vals| vals.get(i))
                 .and_then(redis_value_to_i64)
                 .unwrap_or(0)
                 .max(0);
@@ -1145,7 +1549,7 @@ async fn enrich_keys_batch(
                 ttl,
                 bytes,
                 memory_human: format_bytes(bytes),
-                node: node.display_addr.clone(),
+                node: display_addr.to_string(),
             });
         }
     }
@@ -1633,9 +2037,9 @@ pub async fn redis_connect(
     connection_id: String,
     state: State<'_, AppState>,
 ) -> Result<RedisConnectSummary, String> {
-    let session_arc = state
+    let (session_arc, _) = state
         .redis
-        .get_or_connect_session(&connection_id, &state)
+        .get_healthy_session(&connection_id, &state)
         .await?;
     let session = session_arc.lock().await;
     Ok(compute_connect_summary(&session).await)
@@ -1655,9 +2059,9 @@ pub async fn redis_status(
     connection_id: String,
     state: State<'_, AppState>,
 ) -> Result<RedisServerStatus, String> {
-    let session_arc = state
+    let (session_arc, _) = state
         .redis
-        .get_or_connect_session(&connection_id, &state)
+        .get_healthy_session(&connection_id, &state)
         .await?;
     let session = session_arc.lock().await;
     let nodes: Vec<String> = session.nodes.iter().map(|n| n.display_addr.clone()).collect();
@@ -1735,93 +2139,169 @@ pub async fn redis_scan_keys(
     limit: Option<usize>,
     type_filter: Option<String>,
     state: State<'_, AppState>,
-) -> Result<Vec<RedisKeySummary>, String> {
-    let session_arc = state
-        .redis
-        .get_or_connect_session(&connection_id, &state)
-        .await?;
-    let mut session = session_arc.lock().await;
+) -> Result<RedisScanResult, String> {
     let limit = limit.unwrap_or(50).clamp(1, 10_000);
     let raw_pattern = pattern.unwrap_or_else(|| "*".to_string());
     let trimmed = raw_pattern.trim();
     let type_filter = type_filter
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s != "all");
+    let (scan_glob, is_plain_keyword) = build_scan_glob(trimmed);
 
-    let mut candidate_keys: Vec<(String, usize)> = Vec::new();
-    let mut seen = HashSet::new();
+    for attempt in 0..2 {
+        let reconnected = attempt > 0;
+        let session_arc = if attempt == 0 {
+            state
+                .redis
+                .get_or_connect_session(&connection_id, &state)
+                .await?
+        } else {
+            state
+                .redis
+                .reconnect_session(&connection_id, &state)
+                .await?
+        };
 
-    if trimmed.is_empty() || trimmed == "*" {
-        candidate_keys = scan_pattern_across_nodes(&session, "*", limit * if type_filter.is_some() { 4 } else { 1 }).await?;
-    } else if trimmed.contains('*') || trimmed.contains('?') || trimmed.contains('[') {
-        candidate_keys = scan_pattern_across_nodes(&session, trimmed, limit * if type_filter.is_some() { 4 } else { 1 }).await?;
-    } else {
-        // Exact -> Prefix -> Contains priority
-        if let Ok((exact_type, exact_node)) = query_key_cmd::<String>(&mut session, trimmed, {
-            let mut c = cmd("TYPE");
-            c.arg(trimmed);
-            c
-        })
-        .await
+        let (exact_hit, node_snapshots) = {
+            let mut session = session_arc.lock().await;
+            let mut exact_hit = None;
+            if is_plain_keyword {
+                match query_key_cmd::<String>(&mut session, trimmed, {
+                    let mut c = cmd("TYPE");
+                    c.arg(trimmed);
+                    c
+                })
+                .await
+                {
+                    Ok((exact_type, exact_node)) => {
+                        if exact_type != "none"
+                            && type_filter
+                                .as_deref()
+                                .is_none_or(|tf| matches_type_filter(&exact_type, tf))
+                        {
+                            exact_hit = Some((trimmed.to_string(), exact_node));
+                        }
+                    }
+                    Err(err) => {
+                        if attempt == 0 && is_recoverable_connection_error(&err) {
+                            continue;
+                        }
+                    }
+                }
+            }
+            let snapshots: Vec<(String, MultiplexedConnection)> = session
+                .nodes
+                .iter()
+                .map(|n| (n.display_addr.clone(), n.conn.clone()))
+                .collect();
+            (exact_hit, snapshots)
+        };
+
+        let total_nodes = node_snapshots.len();
+        let batch = if limit == 1 && exact_hit.is_some() {
+            ClusterScanBatch {
+                candidates: Vec::new(),
+                node_errors: Vec::new(),
+                truncated_nodes: Vec::new(),
+                scanned_nodes: total_nodes,
+                total_nodes,
+            }
+        } else {
+            let merge_cap = limit.saturating_mul(total_nodes.max(1));
+            scan_pattern_across_nodes(
+                &node_snapshots,
+                &scan_glob,
+                limit,
+                merge_cap,
+                type_filter.as_deref(),
+            )
+            .await
+        };
+
+        if attempt == 0
+            && batch
+                .node_errors
+                .iter()
+                .any(|(_, err)| is_recoverable_connection_error(err))
         {
-            if exact_type != "none" && seen.insert(trimmed.to_string()) {
-                candidate_keys.push((trimmed.to_string(), exact_node));
+            continue;
+        }
+
+        let (scan_candidates, warnings, truncated, partial_failure, scanned_nodes, total_nodes) =
+            if exact_hit.is_some() && batch.scanned_nodes == 0 && !batch.node_errors.is_empty() {
+                let mut warns = Vec::new();
+                for (addr, err) in &batch.node_errors {
+                    warns.push(format!("节点 {addr} 扫描失败，该节点 Key 可能未展示：{err}"));
+                }
+                (
+                    Vec::new(),
+                    warns,
+                    false,
+                    true,
+                    batch.scanned_nodes,
+                    batch.total_nodes,
+                )
+            } else {
+                finalize_cluster_scan(batch, usize::MAX)?
+            };
+
+        let mut candidate_keys: Vec<(String, usize)> = Vec::new();
+        let mut seen = HashSet::new();
+        if let Some((exact_key, exact_node)) = exact_hit {
+            if seen.insert(exact_key.clone()) {
+                candidate_keys.push((exact_key, exact_node));
             }
         }
-        let target_candidates = limit * if type_filter.is_some() { 4 } else { 1 };
-        if candidate_keys.len() < target_candidates {
-            let prefix_pat = format!("{trimmed}*");
-            for (k, node_idx) in scan_pattern_across_nodes(&session, &prefix_pat, target_candidates).await? {
-                if seen.insert(k.clone()) {
-                    candidate_keys.push((k, node_idx));
-                    if candidate_keys.len() >= target_candidates {
-                        break;
+        for (k, node_idx) in scan_candidates {
+            if seen.insert(k.clone()) {
+                candidate_keys.push((k, node_idx));
+            }
+        }
+        if is_plain_keyword {
+            candidate_keys.sort_by_key(|(k, _)| rank_key_match(k, trimmed));
+        }
+        candidate_keys.truncate(limit);
+
+        let mut by_node: HashMap<usize, Vec<String>> = HashMap::new();
+        for (k, idx) in &candidate_keys {
+            by_node.entry(*idx).or_default().push(k.clone());
+        }
+        let mut summary_map: HashMap<String, RedisKeySummary> = HashMap::new();
+        for (idx, node_keys) in by_node {
+            if let Some((addr, conn)) = node_snapshots.get(idx) {
+                for item in enrich_keys_batch(addr, conn, &node_keys).await {
+                    summary_map.insert(item.key.clone(), item);
+                }
+            }
+        }
+
+        let mut ordered = Vec::new();
+        for (k, _) in candidate_keys {
+            if let Some(item) = summary_map.remove(&k) {
+                if let Some(ref tf) = type_filter {
+                    if !matches_type_filter(&item.key_type, tf) {
+                        continue;
                     }
                 }
-            }
-        }
-        if candidate_keys.len() < target_candidates {
-            let contains_pat = format!("*{trimmed}*");
-            for (k, node_idx) in scan_pattern_across_nodes(&session, &contains_pat, target_candidates).await? {
-                if seen.insert(k.clone()) {
-                    candidate_keys.push((k, node_idx));
-                    if candidate_keys.len() >= target_candidates {
-                        break;
-                    }
+                ordered.push(item);
+                if ordered.len() >= limit {
+                    break;
                 }
             }
         }
+
+        return Ok(RedisScanResult {
+            keys: ordered,
+            warnings,
+            truncated,
+            partial_failure,
+            scanned_nodes,
+            total_nodes,
+            reconnected,
+        });
     }
 
-    // Group candidate keys by node while preserving final priority order
-    let mut by_node: HashMap<usize, Vec<String>> = HashMap::new();
-    for (k, idx) in &candidate_keys {
-        by_node.entry(*idx).or_default().push(k.clone());
-    }
-    let mut summary_map: HashMap<String, RedisKeySummary> = HashMap::new();
-    for (idx, node_keys) in by_node {
-        if let Some(node) = session.nodes.get(idx) {
-            for item in enrich_keys_batch(node, &node_keys).await {
-                summary_map.insert(item.key.clone(), item);
-            }
-        }
-    }
-
-    let mut ordered = Vec::new();
-    for (k, _) in candidate_keys {
-        if let Some(item) = summary_map.remove(&k) {
-            if let Some(ref tf) = type_filter {
-                if !item.key_type.eq_ignore_ascii_case(tf) {
-                    continue;
-                }
-            }
-            ordered.push(item);
-            if ordered.len() >= limit {
-                break;
-            }
-        }
-    }
-    Ok(ordered)
+    Err("扫描 Redis Key 失败".to_string())
 }
 
 #[tauri::command]
@@ -1831,12 +2311,149 @@ pub async fn redis_get_key(
     safe_preview: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<RedisKeyDetail, String> {
-    let session_arc = state
-        .redis
-        .get_or_connect_session(&connection_id, &state)
-        .await?;
-    let mut session = session_arc.lock().await;
-    read_key_detail_internal(&mut session, &key, safe_preview).await
+    for attempt in 0..2 {
+        let session_arc = if attempt == 0 {
+            state
+                .redis
+                .get_or_connect_session(&connection_id, &state)
+                .await?
+        } else {
+            state
+                .redis
+                .reconnect_session(&connection_id, &state)
+                .await?
+        };
+        let mut session = session_arc.lock().await;
+        match read_key_detail_internal(&mut session, &key, safe_preview).await {
+            Ok(detail) => return Ok(detail),
+            Err(err) if attempt == 0 && is_recoverable_connection_error(&err) => {
+                drop(session);
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err("读取 Key 详情失败".to_string())
+}
+
+async fn set_key_internal(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    prepared: PreparedWrite,
+    ttl: i64,
+) -> Result<RedisKeyDetail, String> {
+    match prepared {
+        PreparedWrite::String(val) => {
+            let mut c = cmd("SET");
+            c.arg(key).arg(&val);
+            let _: Value = query_key_cmd(session, key, c).await?.0;
+        }
+        PreparedWrite::ReJson(json_str) => {
+            let mut c = cmd("JSON.SET");
+            c.arg(key).arg("$").arg(&json_str);
+            if let Err(err) = query_key_cmd::<Value>(session, key, c).await {
+                let mut legacy = cmd("JSON.SET");
+                legacy.arg(key).arg(".").arg(&json_str);
+                query_key_cmd::<Value>(session, key, legacy)
+                    .await
+                    .map_err(|_| err)?;
+            }
+        }
+        PreparedWrite::Hash(pairs) => {
+            let _ = query_key_cmd::<Value>(session, key, {
+                let mut d = cmd("DEL");
+                d.arg(key);
+                d
+            })
+            .await?;
+            if !pairs.is_empty() {
+                for chunk in pairs.chunks(200) {
+                    let mut c = cmd("HSET");
+                    c.arg(key);
+                    for (f, v) in chunk {
+                        c.arg(f).arg(v);
+                    }
+                    let _: Value = query_key_cmd(session, key, c).await?.0;
+                }
+            }
+        }
+        PreparedWrite::List(items) => {
+            let _ = query_key_cmd::<Value>(session, key, {
+                let mut d = cmd("DEL");
+                d.arg(key);
+                d
+            })
+            .await?;
+            for chunk in items.chunks(200) {
+                let mut c = cmd("RPUSH");
+                c.arg(key);
+                for item in chunk {
+                    c.arg(item);
+                }
+                let _: Value = query_key_cmd(session, key, c).await?.0;
+            }
+        }
+        PreparedWrite::Set(members) => {
+            let _ = query_key_cmd::<Value>(session, key, {
+                let mut d = cmd("DEL");
+                d.arg(key);
+                d
+            })
+            .await?;
+            for chunk in members.chunks(200) {
+                let mut c = cmd("SADD");
+                c.arg(key);
+                for member in chunk {
+                    c.arg(member);
+                }
+                let _: Value = query_key_cmd(session, key, c).await?.0;
+            }
+        }
+        PreparedWrite::ZSet(pairs) => {
+            let _ = query_key_cmd::<Value>(session, key, {
+                let mut d = cmd("DEL");
+                d.arg(key);
+                d
+            })
+            .await?;
+            for chunk in pairs.chunks(200) {
+                let mut c = cmd("ZADD");
+                c.arg(key);
+                for (score, member) in chunk {
+                    c.arg(score).arg(member);
+                }
+                let _: Value = query_key_cmd(session, key, c).await?.0;
+            }
+        }
+        PreparedWrite::Stream(entries) => {
+            let _ = query_key_cmd::<Value>(session, key, {
+                let mut d = cmd("DEL");
+                d.arg(key);
+                d
+            })
+            .await?;
+            for (id, kvs) in entries {
+                let mut c = cmd("XADD");
+                c.arg(key).arg(&id);
+                for (k, v) in &kvs {
+                    c.arg(k).arg(v);
+                }
+                let _: Value = query_key_cmd(session, key, c).await?.0;
+            }
+        }
+    }
+
+    if ttl >= 0 {
+        let mut c = cmd("EXPIRE");
+        c.arg(key).arg(ttl);
+        let _: Value = query_key_cmd(session, key, c).await?.0;
+    } else {
+        let mut c = cmd("PERSIST");
+        c.arg(key);
+        let _ = query_key_cmd::<Value>(session, key, c).await;
+    }
+
+    read_key_detail_internal(session, key, Some(false)).await
 }
 
 #[tauri::command]
@@ -1854,119 +2471,16 @@ pub async fn redis_set_key(
         .get_or_connect_session(&request.connection_id, &state)
         .await?;
     let mut session = session_arc.lock().await;
-
-    match prepared {
-        PreparedWrite::String(val) => {
-            let mut c = cmd("SET");
-            c.arg(&key).arg(&val);
-            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-        }
-        PreparedWrite::ReJson(json_str) => {
-            let mut c = cmd("JSON.SET");
-            c.arg(&key).arg("$").arg(&json_str);
-            if let Err(err) = query_key_cmd::<Value>(&mut session, &key, c).await {
-                let mut legacy = cmd("JSON.SET");
-                legacy.arg(&key).arg(".").arg(&json_str);
-                query_key_cmd::<Value>(&mut session, &key, legacy)
-                    .await
-                    .map_err(|_| err)?;
+    match set_key_internal(&mut session, &key, prepared, request.ttl).await {
+        Ok(detail) => Ok(detail),
+        Err(err) => {
+            drop(session);
+            if is_recoverable_connection_error(&err) {
+                state.redis.disconnect(&request.connection_id).await;
             }
-        }
-        PreparedWrite::Hash(pairs) => {
-            let _ = query_key_cmd::<Value>(&mut session, &key, {
-                let mut d = cmd("DEL");
-                d.arg(&key);
-                d
-            })
-            .await?;
-            if !pairs.is_empty() {
-                for chunk in pairs.chunks(200) {
-                    let mut c = cmd("HSET");
-                    c.arg(&key);
-                    for (f, v) in chunk {
-                        c.arg(f).arg(v);
-                    }
-                    let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-                }
-            }
-        }
-        PreparedWrite::List(items) => {
-            let _ = query_key_cmd::<Value>(&mut session, &key, {
-                let mut d = cmd("DEL");
-                d.arg(&key);
-                d
-            })
-            .await?;
-            for chunk in items.chunks(200) {
-                let mut c = cmd("RPUSH");
-                c.arg(&key);
-                for item in chunk {
-                    c.arg(item);
-                }
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-            }
-        }
-        PreparedWrite::Set(members) => {
-            let _ = query_key_cmd::<Value>(&mut session, &key, {
-                let mut d = cmd("DEL");
-                d.arg(&key);
-                d
-            })
-            .await?;
-            for chunk in members.chunks(200) {
-                let mut c = cmd("SADD");
-                c.arg(&key);
-                for member in chunk {
-                    c.arg(member);
-                }
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-            }
-        }
-        PreparedWrite::ZSet(pairs) => {
-            let _ = query_key_cmd::<Value>(&mut session, &key, {
-                let mut d = cmd("DEL");
-                d.arg(&key);
-                d
-            })
-            .await?;
-            for chunk in pairs.chunks(200) {
-                let mut c = cmd("ZADD");
-                c.arg(&key);
-                for (score, member) in chunk {
-                    c.arg(score).arg(member);
-                }
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-            }
-        }
-        PreparedWrite::Stream(entries) => {
-            let _ = query_key_cmd::<Value>(&mut session, &key, {
-                let mut d = cmd("DEL");
-                d.arg(&key);
-                d
-            })
-            .await?;
-            for (id, kvs) in entries {
-                let mut c = cmd("XADD");
-                c.arg(&key).arg(&id);
-                for (k, v) in &kvs {
-                    c.arg(k).arg(v);
-                }
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-            }
+            Err(err)
         }
     }
-
-    if request.ttl >= 0 {
-        let mut c = cmd("EXPIRE");
-        c.arg(&key).arg(request.ttl);
-        let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
-    } else {
-        let mut c = cmd("PERSIST");
-        c.arg(&key);
-        let _ = query_key_cmd::<Value>(&mut session, &key, c).await;
-    }
-
-    read_key_detail_internal(&mut session, &key, Some(false)).await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2190,36 +2704,12 @@ async fn verify_list_slot(
     }
 }
 
-#[tauri::command]
-pub async fn redis_mutate_item(
-    request: RedisMutateItemRequest,
-    state: State<'_, AppState>,
+async fn mutate_item_execute(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    mutation: ValidatedItemMutation,
+    safe_preview: Option<bool>,
 ) -> Result<RedisMutateItemResult, String> {
-    let key = request.key.trim().to_string();
-    let mutation = validate_mutate_item_request(&request)?;
-    let session_arc = state
-        .redis
-        .get_or_connect_session(&request.connection_id, &state)
-        .await?;
-    let mut session = session_arc.lock().await;
-
-    let (actual_type, _) = query_key_cmd::<String>(&mut session, &key, {
-        let mut c = cmd("TYPE");
-        c.arg(&key);
-        c
-    })
-    .await?;
-    if actual_type == "none" {
-        return Err(format!("Key \"{key}\" 不存在或已过期"));
-    }
-    if let Some(expected_type) = mutation.expected_redis_type() {
-        if actual_type != expected_type {
-            return Err(format!(
-                "Key \"{key}\" 类型已变更为 {actual_type}，请刷新后重试"
-            ));
-        }
-    }
-
     let mut message: Option<String> = None;
 
     match mutation {
@@ -2229,20 +2719,20 @@ pub async fn redis_mutate_item(
             old_field,
         } => {
             let mut c = cmd("HSET");
-            c.arg(&key).arg(&field).arg(&value);
-            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            c.arg(key).arg(&field).arg(&value);
+            let _: Value = query_key_cmd(session, key, c).await?.0;
             if let Some(old) = old_field {
                 if old != field {
                     let mut del = cmd("HDEL");
-                    del.arg(&key).arg(&old);
-                    let _: Value = query_key_cmd(&mut session, &key, del).await?.0;
+                    del.arg(key).arg(&old);
+                    let _: Value = query_key_cmd(session, key, del).await?.0;
                 }
             }
         }
         ValidatedItemMutation::HashDel { field } => {
             let mut del = cmd("HDEL");
-            del.arg(&key).arg(&field);
-            let _: Value = query_key_cmd(&mut session, &key, del).await?.0;
+            del.arg(key).arg(&field);
+            let _: Value = query_key_cmd(session, key, del).await?.0;
         }
         ValidatedItemMutation::ZSetSet {
             member,
@@ -2250,20 +2740,20 @@ pub async fn redis_mutate_item(
             old_member,
         } => {
             let mut c = cmd("ZADD");
-            c.arg(&key).arg(&score).arg(&member);
-            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            c.arg(key).arg(&score).arg(&member);
+            let _: Value = query_key_cmd(session, key, c).await?.0;
             if let Some(old) = old_member {
                 if old != member {
                     let mut rem = cmd("ZREM");
-                    rem.arg(&key).arg(&old);
-                    let _: Value = query_key_cmd(&mut session, &key, rem).await?.0;
+                    rem.arg(key).arg(&old);
+                    let _: Value = query_key_cmd(session, key, rem).await?.0;
                 }
             }
         }
         ValidatedItemMutation::ZSetDel { member } => {
             let mut rem = cmd("ZREM");
-            rem.arg(&key).arg(&member);
-            let _: Value = query_key_cmd(&mut session, &key, rem).await?.0;
+            rem.arg(key).arg(&member);
+            let _: Value = query_key_cmd(session, key, rem).await?.0;
         }
         ValidatedItemMutation::ListSet {
             index,
@@ -2271,16 +2761,16 @@ pub async fn redis_mutate_item(
             old_value,
         } => {
             if let Some(expected) = old_value {
-                verify_list_slot(&mut session, &key, index, &expected).await?;
+                verify_list_slot(session, key, index, &expected).await?;
             }
             let mut c = cmd("LSET");
-            c.arg(&key).arg(index).arg(&value);
-            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            c.arg(key).arg(index).arg(&value);
+            let _: Value = query_key_cmd(session, key, c).await?.0;
         }
         ValidatedItemMutation::ListPush { value, head } => {
             let mut c = cmd(if head { "LPUSH" } else { "RPUSH" });
-            c.arg(&key).arg(&value);
-            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            c.arg(key).arg(&value);
+            let _: Value = query_key_cmd(session, key, c).await?.0;
         }
         ValidatedItemMutation::ListDel { index, old_value } => {
             let sentinel = format!(
@@ -2293,11 +2783,11 @@ pub async fn redis_mutate_item(
             eval_cmd
                 .arg(lua_script)
                 .arg(1)
-                .arg(&key)
+                .arg(key)
                 .arg(index)
                 .arg(&old_value)
                 .arg(&sentinel);
-            match query_key_cmd::<i64>(&mut session, &key, eval_cmd).await {
+            match query_key_cmd::<i64>(session, key, eval_cmd).await {
                 Ok((-2, _)) => {
                     return Err("列表索引已越界，可能已被其他端修改，请刷新后重试".to_string());
                 }
@@ -2311,13 +2801,13 @@ pub async fn redis_mutate_item(
                         || lower.contains("unknown command")
                         || lower.contains("not allowed")
                     {
-                        verify_list_slot(&mut session, &key, index, &old_value).await?;
+                        verify_list_slot(session, key, index, &old_value).await?;
                         let mut set_sentinel = cmd("LSET");
-                        set_sentinel.arg(&key).arg(index).arg(&sentinel);
-                        let _: Value = query_key_cmd(&mut session, &key, set_sentinel).await?.0;
+                        set_sentinel.arg(key).arg(index).arg(&sentinel);
+                        let _: Value = query_key_cmd(session, key, set_sentinel).await?.0;
                         let mut rem_sentinel = cmd("LREM");
-                        rem_sentinel.arg(&key).arg(1).arg(&sentinel);
-                        let _: Value = query_key_cmd(&mut session, &key, rem_sentinel).await?.0;
+                        rem_sentinel.arg(key).arg(1).arg(&sentinel);
+                        let _: Value = query_key_cmd(session, key, rem_sentinel).await?.0;
                     } else {
                         return Err(err);
                     }
@@ -2326,8 +2816,8 @@ pub async fn redis_mutate_item(
         }
         ValidatedItemMutation::SetAdd { member } => {
             let mut c = cmd("SADD");
-            c.arg(&key).arg(&member);
-            let (added, _) = query_key_cmd::<i64>(&mut session, &key, c).await?;
+            c.arg(key).arg(&member);
+            let (added, _) = query_key_cmd::<i64>(session, key, c).await?;
             if added == 0 {
                 message = Some("该成员已存在于 Set 中".to_string());
             }
@@ -2335,34 +2825,34 @@ pub async fn redis_mutate_item(
         ValidatedItemMutation::SetReplace { old_member, member } => {
             if old_member != member {
                 let mut add_cmd = cmd("SADD");
-                add_cmd.arg(&key).arg(&member);
-                let _: Value = query_key_cmd(&mut session, &key, add_cmd).await?.0;
+                add_cmd.arg(key).arg(&member);
+                let _: Value = query_key_cmd(session, key, add_cmd).await?.0;
                 let mut rem_cmd = cmd("SREM");
-                rem_cmd.arg(&key).arg(&old_member);
-                let _: Value = query_key_cmd(&mut session, &key, rem_cmd).await?.0;
+                rem_cmd.arg(key).arg(&old_member);
+                let _: Value = query_key_cmd(session, key, rem_cmd).await?.0;
             }
         }
         ValidatedItemMutation::SetDel { member } => {
             let mut rem_cmd = cmd("SREM");
-            rem_cmd.arg(&key).arg(&member);
-            let _: Value = query_key_cmd(&mut session, &key, rem_cmd).await?.0;
+            rem_cmd.arg(key).arg(&member);
+            let _: Value = query_key_cmd(session, key, rem_cmd).await?.0;
         }
         ValidatedItemMutation::SetTtl { ttl } => {
             if ttl < 0 {
                 let mut c = cmd("PERSIST");
-                c.arg(&key);
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+                c.arg(key);
+                let _: Value = query_key_cmd(session, key, c).await?.0;
             } else {
                 let mut c = cmd("EXPIRE");
-                c.arg(&key).arg(ttl);
-                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+                c.arg(key).arg(ttl);
+                let _: Value = query_key_cmd(session, key, c).await?.0;
             }
         }
     }
 
-    let (post_type, _) = query_key_cmd::<String>(&mut session, &key, {
+    let (post_type, _) = query_key_cmd::<String>(session, key, {
         let mut c = cmd("TYPE");
-        c.arg(&key);
+        c.arg(key);
         c
     })
     .await?;
@@ -2374,12 +2864,75 @@ pub async fn redis_mutate_item(
         });
     }
 
-    let detail = read_key_detail_internal(&mut session, &key, request.safe_preview).await?;
+    let detail = read_key_detail_internal(session, key, safe_preview).await?;
     Ok(RedisMutateItemResult {
         key_deleted: false,
         detail: Some(detail),
         message,
     })
+}
+
+#[tauri::command]
+pub async fn redis_mutate_item(
+    request: RedisMutateItemRequest,
+    state: State<'_, AppState>,
+) -> Result<RedisMutateItemResult, String> {
+    let key = request.key.trim().to_string();
+    let mutation = validate_mutate_item_request(&request)?;
+
+    let mut session_arc = state
+        .redis
+        .get_or_connect_session(&request.connection_id, &state)
+        .await?;
+
+    let mut session = session_arc.lock().await;
+    let actual_type = match query_key_cmd::<String>(&mut session, &key, {
+        let mut c = cmd("TYPE");
+        c.arg(&key);
+        c
+    })
+    .await
+    {
+        Ok((t, _)) => t,
+        Err(err) if is_recoverable_connection_error(&err) => {
+            drop(session);
+            session_arc = state
+                .redis
+                .reconnect_session(&request.connection_id, &state)
+                .await?;
+            session = session_arc.lock().await;
+            query_key_cmd::<String>(&mut session, &key, {
+                let mut c = cmd("TYPE");
+                c.arg(&key);
+                c
+            })
+            .await?
+            .0
+        }
+        Err(err) => return Err(err),
+    };
+
+    if actual_type == "none" {
+        return Err(format!("Key \"{key}\" 不存在或已过期"));
+    }
+    if let Some(expected_type) = mutation.expected_redis_type() {
+        if actual_type != expected_type {
+            return Err(format!(
+                "Key \"{key}\" 类型已变更为 {actual_type}，请刷新后重试"
+            ));
+        }
+    }
+
+    match mutate_item_execute(&mut session, &key, mutation, request.safe_preview).await {
+        Ok(result) => Ok(result),
+        Err(err) => {
+            drop(session);
+            if is_recoverable_connection_error(&err) {
+                state.redis.disconnect(&request.connection_id).await;
+            }
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -2397,13 +2950,22 @@ pub async fn redis_delete_key(
         .get_or_connect_session(&connection_id, &state)
         .await?;
     let mut session = session_arc.lock().await;
-    let (deleted, _) = query_key_cmd::<u64>(&mut session, &key, {
+    match query_key_cmd::<u64>(&mut session, &key, {
         let mut c = cmd("DEL");
         c.arg(&key);
         c
     })
-    .await?;
-    Ok(deleted)
+    .await
+    {
+        Ok((deleted, _)) => Ok(deleted),
+        Err(err) => {
+            drop(session);
+            if is_recoverable_connection_error(&err) {
+                state.redis.disconnect(&connection_id).await;
+            }
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -2413,9 +2975,9 @@ pub async fn redis_analyze_memory(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RedisMemoryAnalysisResult, String> {
-    let session_arc = state
+    let (session_arc, _) = state
         .redis
-        .get_or_connect_session(&connection_id, &state)
+        .get_healthy_session(&connection_id, &state)
         .await?;
     let node_snapshots: Vec<(String, MultiplexedConnection)> = {
         let session = session_arc.lock().await;
@@ -2443,15 +3005,20 @@ pub async fn redis_analyze_memory(
     let mut top_heap: BinaryHeap<Reverse<(i64, String, String)>> = BinaryHeap::new();
 
     for (node_idx, (node_label, mut conn)) in node_snapshots.into_iter().enumerate() {
-        let (keys, node_scanned) = scan_single_node(
+        let outcome = scan_single_node(
             conn.clone(),
             &scan_pattern,
             MEMORY_ANALYZE_MAX_KEYS_PER_NODE,
             MEMORY_ANALYZE_MAX_KEYS_PER_NODE,
+            None,
+            MEMORY_ANALYZE_BATCH_SIZE,
+            5000,
+            None,
             Some((&app, connection_id.clone(), node_label.clone(), node_idx, node_total)),
         )
         .await?;
-        total_scanned = total_scanned.saturating_add(node_scanned);
+        let keys = outcome.keys;
+        total_scanned = total_scanned.saturating_add(outcome.total_scanned);
 
         for chunk in keys.chunks(MEMORY_ANALYZE_BATCH_SIZE) {
             let mut pipe = redis::pipe();
@@ -2813,5 +3380,124 @@ node4 127.0.0.1:7004@17004 slave node1 0 0 1 connected
 
         let unknown = base_mutate_req("bogus", "hash");
         assert!(validate_mutate_item_request(&unknown).is_err());
+    }
+
+    #[test]
+    fn build_scan_glob_handles_plain_wildcards_explicit_brackets_and_unicode() {
+        assert_eq!(build_scan_glob(""), ("*".into(), false));
+        assert_eq!(build_scan_glob(" * "), ("*".into(), false));
+        assert_eq!(
+            build_scan_glob("union"),
+            ("*[uU][nN][iI][oO][nN]*".into(), true)
+        );
+        assert_eq!(
+            build_scan_glob("player:100842"),
+            ("*[pP][lL][aA][yY][eE][rR]:100842*".into(), true)
+        );
+        assert_eq!(
+            build_scan_glob("union*"),
+            ("[uU][nN][iI][oO][nN]*".into(), false)
+        );
+        assert_eq!(
+            build_scan_glob("u?ion"),
+            ("[uU]?[iI][oO][nN]".into(), false)
+        );
+        assert_eq!(
+            build_scan_glob("user:[0-9]*"),
+            ("user:[0-9]*".into(), false)
+        );
+        assert_eq!(build_scan_glob("公会_union"), ("*公会_[uU][nN][iI][oO][nN]*".into(), true));
+    }
+
+    #[test]
+    fn rank_key_match_orders_exact_prefix_and_contains_with_case_priority() {
+        let query = "union";
+        let mut keys = vec![
+            "player:Union:1",
+            "player:union:1",
+            "Union:1",
+            "union:1",
+            "UNION",
+            "union",
+        ];
+        keys.sort_by_key(|k| rank_key_match(k, query));
+        assert_eq!(
+            keys,
+            vec![
+                "union",
+                "UNION",
+                "union:1",
+                "Union:1",
+                "player:union:1",
+                "player:Union:1",
+            ]
+        );
+    }
+
+    #[test]
+    fn matches_type_filter_handles_native_and_json_aliases() {
+        assert!(matches_type_filter("string", "string"));
+        assert!(matches_type_filter("HASH", "hash"));
+        assert!(!matches_type_filter("hash", "string"));
+        assert!(matches_type_filter("ReJSON-RL", "ReJSON-RL"));
+        assert!(matches_type_filter("ReJSON-RL", "json"));
+        assert!(matches_type_filter("json", "ReJSON-RL"));
+    }
+
+    #[test]
+    fn recoverable_connection_error_classifies_transport_vs_auth_and_command_errors() {
+        assert!(is_recoverable_connection_error("Broken pipe (os error 32)"));
+        assert!(is_recoverable_connection_error("Connection reset by peer"));
+        assert!(is_recoverable_connection_error("unexpected eof"));
+        assert!(is_recoverable_connection_error("SCAN 命令执行超时"));
+        assert!(is_recoverable_connection_error("channel closed"));
+
+        assert!(!is_recoverable_connection_error("WRONGPASS invalid username-password pair"));
+        assert!(!is_recoverable_connection_error("NOAUTH Authentication required"));
+        assert!(!is_recoverable_connection_error("NOPERM User has no permissions to run the 'scan' command"));
+        assert!(!is_recoverable_connection_error("ERR syntax error"));
+        assert!(!is_recoverable_connection_error("WRONGTYPE Operation against a key holding the wrong kind of value"));
+    }
+
+    #[test]
+    fn scan_type_unsupported_error_detects_redis5_syntax_fallback() {
+        assert!(is_scan_type_unsupported_error("ERR syntax error"));
+        assert!(is_scan_type_unsupported_error("ERR wrong number of arguments for 'scan' command"));
+        assert!(!is_scan_type_unsupported_error("NOPERM this user has no permissions"));
+        assert!(!is_scan_type_unsupported_error("Broken pipe"));
+    }
+
+    #[test]
+    fn finalize_cluster_scan_errors_on_total_failure_and_warns_on_partial_or_truncated() {
+        let total_fail = ClusterScanBatch {
+            candidates: Vec::new(),
+            node_errors: vec![
+                ("192.168.1.243:7701".into(), "SCAN 命令执行超时".into()),
+                ("192.168.1.243:7702".into(), "Broken pipe".into()),
+            ],
+            truncated_nodes: Vec::new(),
+            scanned_nodes: 0,
+            total_nodes: 2,
+        };
+        let err = finalize_cluster_scan(total_fail, 50).unwrap_err();
+        assert!(err.contains("2/2 个节点异常"));
+
+        let partial = ClusterScanBatch {
+            candidates: vec![("k1".into(), 0), ("k2".into(), 0), ("k3".into(), 0)],
+            node_errors: vec![("192.168.1.243:7702".into(), "Broken pipe".into())],
+            truncated_nodes: vec!["192.168.1.243:7701".into()],
+            scanned_nodes: 1,
+            total_nodes: 2,
+        };
+        let (keys, warnings, truncated, partial_failure, scanned_nodes, total_nodes) =
+            finalize_cluster_scan(partial, 2).unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(truncated);
+        assert!(partial_failure);
+        assert_eq!(scanned_nodes, 1);
+        assert_eq!(total_nodes, 2);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("192.168.1.243:7702"));
+        assert!(warnings[1].contains("单次扫描上限"));
     }
 }

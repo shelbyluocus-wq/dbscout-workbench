@@ -57,12 +57,14 @@ const connectSummary = ref({
   usedMemoryHuman: "-",
   totalKeys: 0,
 });
-const connected = ref(true);
+const connected = ref(false);
 const connecting = ref(false);
 const scanning = ref(false);
 const loadingDetail = ref(false);
 const saving = ref(false);
 const workspaceError = ref("");
+const scanWarnings = ref([]);
+const scanTruncated = ref(false);
 const pattern = ref("*");
 const limit = ref(50);
 const typeFilter = ref("all");
@@ -204,21 +206,45 @@ function recordLocalHistory(entry, action) {
   }
 }
 
+const activeWarnings = computed(() => Array.from(new Set([
+  ...(connectSummary.value.warnings || []),
+  ...scanWarnings.value,
+].filter(Boolean))));
+
+function applyConnectSummary(summary) {
+  connectSummary.value = {
+    mode: summary?.mode || (props.tab.redisMode === "single" ? "single" : "cluster"),
+    nodes: Array.isArray(summary?.nodes) ? summary.nodes : [],
+    slowLink: Boolean(summary?.slowLink),
+    warnings: Array.isArray(summary?.warnings) ? summary.warnings : [],
+    usedMemoryHuman: summary?.usedMemoryHuman || "-",
+    totalKeys: Number(summary?.totalKeys || 0),
+  };
+}
+
+async function refreshConnectSummaryOnly() {
+  const cid = connectionId.value;
+  if (!cid || !connected.value) return;
+  try {
+    const summary = await invokeWorkbench("redis_connect", { connectionId: cid });
+    if (cid !== connectionId.value) return;
+    applyConnectSummary(summary);
+  } catch {
+    /* ignore background summary refresh errors */
+  }
+}
+
 async function connectWorkspace(selectFirst = true) {
   const cid = connectionId.value;
   if (!cid) return;
   connecting.value = true;
   workspaceError.value = "";
+  serverStatus.value = null;
+  scanWarnings.value = [];
+  scanTruncated.value = false;
   try {
     const summary = await invokeWorkbench("redis_connect", { connectionId: cid });
-    connectSummary.value = {
-      mode: summary?.mode || (props.tab.redisMode === "single" ? "single" : "cluster"),
-      nodes: Array.isArray(summary?.nodes) ? summary.nodes : [],
-      slowLink: Boolean(summary?.slowLink),
-      warnings: Array.isArray(summary?.warnings) ? summary.warnings : [],
-      usedMemoryHuman: summary?.usedMemoryHuman || "-",
-      totalKeys: Number(summary?.totalKeys || 0),
-    };
+    applyConnectSummary(summary);
     connected.value = true;
     await runScan(selectFirst);
   } catch (err) {
@@ -261,12 +287,20 @@ async function runScan(selectFirst = false) {
       typeFilter: typeFilter.value,
     });
     if (token !== activeScanToken) return;
-    keys.value = Array.isArray(result) ? result : [];
+    const list = Array.isArray(result) ? result : (Array.isArray(result?.keys) ? result.keys : []);
+    keys.value = list;
+    scanWarnings.value = Array.isArray(result?.warnings) ? result.warnings : [];
+    scanTruncated.value = Boolean(result?.truncated);
+    if (result?.reconnected) {
+      void refreshConnectSummaryOnly();
+    }
     if (selectFirst && keys.value.length && !keys.value.some((k) => k.key === selectedKey.value)) {
       await selectKey(keys.value[0].key);
     }
   } catch (err) {
     if (token !== activeScanToken) return;
+    scanWarnings.value = [];
+    scanTruncated.value = false;
     workspaceError.value = String(err?.message || err || "扫描 Redis Key 失败");
   } finally {
     if (token === activeScanToken) scanning.value = false;
@@ -350,6 +384,10 @@ watch([connectionId], () => {
   selectedKey.value = "";
   detail.value = null;
   keys.value = [];
+  serverStatus.value = null;
+  workspaceError.value = "";
+  scanWarnings.value = [];
+  scanTruncated.value = false;
   void connectWorkspace(true);
 });
 
@@ -1011,6 +1049,13 @@ function startResizeLeft(event) {
     </header>
 
     <p v-if="workspaceError" class="wb-dialog-error wb-ops-inline-error">{{ workspaceError }}</p>
+    <div v-if="activeWarnings.length" class="wb-ops-banner is-warning wb-redis-workspace-banner" role="status">
+      <Info :size="14" aria-hidden="true" />
+      <div class="wb-redis-warning-list">
+        <strong>{{ t("redis.warningBannerTitle") }}</strong>
+        <span v-for="(warn, idx) in activeWarnings" :key="idx">{{ warn }}</span>
+      </div>
+    </div>
 
     <!-- Main 2-pane split -->
     <div v-if="connected" class="wb-ops-split">
@@ -1068,7 +1113,7 @@ function startResizeLeft(event) {
         <p v-else class="wb-ops-empty-hint">{{ t("redis.emptyKeys") }}</p>
 
         <footer class="wb-redis-sidebar-foot is-tabular">
-          <span>{{ t("redis.matchedCount", { count: keys.length, limit }) }}</span>
+          <span>{{ t("redis.matchedCount", { count: keys.length, limit }) }}<template v-if="scanTruncated"> · {{ t("redis.scanTruncatedTag") }}</template></span>
         </footer>
       </aside>
 
