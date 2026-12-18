@@ -339,6 +339,73 @@ export function createTableFolderStore({ storage = defaultStorage(), initialFold
     folders.value = loadTableFolders(storage);
   }
 
+  // Moves folders and favorites from a placeholder connection ID (`saved-…`)
+  // onto the assigned runtime ID, merging duplicate names cleanly.
+  function migrateConnectionId(fromConnectionId, toConnectionId) {
+    const from = String(fromConnectionId || "").trim();
+    const to = String(toConnectionId || "").trim();
+    if (!from || !to || from === to) return false;
+    const hasFrom = folders.value.some((folder) => String(folder.connectionId || "") === from);
+    if (!hasFrom) return false;
+
+    const timestamp = now();
+    const next = [];
+    const targetFavoritesByDb = new Map();
+    const targetUserByKey = new Map();
+
+    for (const folder of folders.value) {
+      if (String(folder.connectionId || "") !== to) continue;
+      if (folder.kind === FAVORITES_FOLDER_KIND) {
+        targetFavoritesByDb.set(folder.database, { ...folder, tableNames: [...folder.tableNames] });
+      } else if (folder.kind === USER_FOLDER_KIND) {
+        const key = `${folder.database}\u001f${folderNameKey(folder.name)}`;
+        targetUserByKey.set(key, { ...folder, tableNames: [...folder.tableNames] });
+      }
+    }
+
+    for (const folder of folders.value) {
+      if (String(folder.connectionId || "") === to) continue;
+      if (String(folder.connectionId || "") !== from) {
+        next.push(folder);
+        continue;
+      }
+      if (folder.kind === FAVORITES_FOLDER_KIND) {
+        const existingFav = targetFavoritesByDb.get(folder.database);
+        if (existingFav) {
+          existingFav.tableNames = uniqueNames([...existingFav.tableNames, ...folder.tableNames]);
+          existingFav.updatedAt = timestamp;
+        } else {
+          targetFavoritesByDb.set(folder.database, {
+            ...folder,
+            id: favoritesFolderId(to, folder.database),
+            connectionId: to,
+            updatedAt: timestamp,
+          });
+        }
+        continue;
+      }
+      const key = `${folder.database}\u001f${folderNameKey(folder.name)}`;
+      const existingUser = targetUserByKey.get(key);
+      if (existingUser) {
+        existingUser.tableNames = uniqueNames([...existingUser.tableNames, ...folder.tableNames]);
+        existingUser.updatedAt = timestamp;
+      } else {
+        targetUserByKey.set(key, {
+          ...folder,
+          connectionId: to,
+          updatedAt: timestamp,
+        });
+      }
+    }
+
+    commit([
+      ...next,
+      ...targetFavoritesByDb.values(),
+      ...targetUserByKey.values(),
+    ]);
+    return true;
+  }
+
   return {
     folders,
     foldersFor,
@@ -358,6 +425,7 @@ export function createTableFolderStore({ storage = defaultStorage(), initialFold
     isFavorite,
     toggleFavorite,
     renameFavorite,
+    migrateConnectionId,
     reload,
   };
 }

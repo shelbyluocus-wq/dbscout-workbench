@@ -7,6 +7,9 @@ import { filterVisibleConnections } from "../utils/connectionDisplay.js";
 import { syncDatabaseHomeTabs } from "../workspaceState.js";
 import { useAliases } from "./aliasStore.js";
 import { useDatabaseDecorations } from "./databaseDecorationStore.js";
+import { useConnectionGroupStore } from "./connectionGroupStore.js";
+import { useTableFolderStore } from "./tableFolderStore.js";
+import { useSqlQueryDocumentStore } from "./sqlQueryDocumentStore.js";
 import { useSchemaMetadata } from "./useSchemaMetadata.js";
 import { mergeTableModifiedTimes } from "./tableModifiedTimeRefresh.js";
 import {
@@ -25,6 +28,7 @@ import {
 } from "../utils/connectionKinds.js";
 import { isPlaceholderConnectionId, savedConnectionKey } from "../utils/connectionIdentity.js";
 import {
+  applyNavicatExtras,
   buildImportedConnectionRecord,
   hasConnectableCredentials,
   injectPasswordIntoConnectionUrl,
@@ -488,7 +492,16 @@ async function openRuntimeConnection(invokeWorkbench, payload) {
 }
 
 
-export function useConnection(workspace, invokeWorkbench, { schemaMetadata: providedSchemaMetadata = null } = {}) {
+export function useConnection(
+  workspace,
+  invokeWorkbench,
+  {
+    schemaMetadata: providedSchemaMetadata = null,
+    connectionGroups: providedConnectionGroups = null,
+    tableFolders: providedTableFolders = null,
+    sqlDocuments: providedSqlDocuments = null,
+  } = {},
+) {
   // A forced read follows a schema edit. Older background/jump reads must
   // neither publish their old comments nor return them to their callers.
   const schemaRefreshes = new Map();
@@ -496,6 +509,8 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
   const schemaKey = (connectionId, database, tableName) =>
     [connectionId, database, tableName].map((value) => String(value || "").toLowerCase()).join("\u001f");
   const schemaMetadata = providedSchemaMetadata || useSchemaMetadata(invokeWorkbench);
+  let activeTableFoldersStore = providedTableFolders;
+  let activeSqlDocumentsStore = providedSqlDocuments;
   const connections = ref([]);
   const visibleConnections = computed(() => filterVisibleConnections(connections.value));
   const databases = ref([]);
@@ -974,6 +989,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
       if (!entry.connected) entry.closed = closed;
       if (runtimeId !== placeholderId) {
         migratePlaceholderAlias(placeholderId, runtimeId, savedConn.alias);
+        migratePlaceholderConnectionMetadata(placeholderId, runtimeId);
         replaceConnectionOrderId(placeholderId, runtimeId);
         byId.delete(placeholderId);
       } else if (savedConn.alias && !aliases.getConnectionAlias(entry.id)) {
@@ -1247,6 +1263,13 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     }
   }
 
+  function migratePlaceholderConnectionMetadata(placeholderId, runtimeId) {
+    if (!placeholderId || !runtimeId || placeholderId === runtimeId) return;
+    databaseDecorations.migrateConnectionId(placeholderId, runtimeId);
+    (activeTableFoldersStore || useTableFolderStore()).migrateConnectionId(placeholderId, runtimeId);
+    (activeSqlDocumentsStore || useSqlQueryDocumentStore()).migrateConnectionId(placeholderId, runtimeId);
+  }
+
   function replaceConnectionOrderId(previousId, nextId) {
     if (!previousId || !nextId || previousId === nextId) return;
     const order = readJsonStorage(CONNECTION_ORDER_KEY, []);
@@ -1273,6 +1296,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     if (existing?.connected || existing?.closed) {
       applySavedMetadata(existing, savedConn);
       migratePlaceholderAlias(placeholderId, existing.id, savedConn.alias);
+      migratePlaceholderConnectionMetadata(placeholderId, existing.id);
       replaceConnectionOrderId(placeholderId, existing.id);
       connections.value = connections.value.filter((connection) => connection.id !== placeholderId);
       return existing;
@@ -1332,6 +1356,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
             delete databaseFetchErrors[placeholderId];
           }
           migratePlaceholderAlias(placeholderId, restored.id, savedConn.alias);
+          migratePlaceholderConnectionMetadata(placeholderId, restored.id);
           replaceConnectionOrderId(placeholderId, restored.id);
           if (selectedConnectionId.value === placeholderId) {
             selectedConnectionId.value = restored.id;
@@ -2192,6 +2217,7 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
           sshCharset: normalizedKind === CONNECTION_KINDS.ssh.kind ? connDialog.sshCharset : undefined,
         });
         migratePlaceholderAlias(reconnectPlaceholderId, newConnection.id, reconnectAlias);
+        migratePlaceholderConnectionMetadata(reconnectPlaceholderId, newConnection.id);
         newConnection.connected = true;
         newConnection.closed = false;
         delete newConnection.restoreError;
@@ -2249,15 +2275,35 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
     return readSavedConnections();
   }
 
-  async function importNavicatConnections(items, { onFirstConnected = null } = {}) {
+  async function importNavicatConnections(
+    items,
+    {
+      onFirstConnected = null,
+      migrateSettings = true,
+      groupOrder = [],
+      connectionGroups = null,
+      tableFolders = null,
+      sqlDocuments = null,
+    } = {},
+  ) {
     const list = Array.isArray(items) ? items : [];
-    if (!list.length) return { added: 0, updated: 0, skipped: 0, total: 0 };
+    const emptyExtras = {
+      groupsCreated: 0,
+      connectionsGrouped: 0,
+      tableFoldersCreated: 0,
+      tableFoldersMerged: 0,
+      tablesAdded: 0,
+      sqlQueriesAdded: 0,
+    };
+    if (!list.length) return { added: 0, updated: 0, skipped: 0, total: 0, ...emptyExtras };
 
     await whenConnectionsRestored();
 
     const hadConnectedServer = connections.value.some((connection) => connection?.connected);
     const seenKeys = new Set();
     const toRestore = [];
+    const importedItems = [];
+    const connectionIdByKey = new Map();
     let added = 0;
     let updated = 0;
     let skipped = 0;
@@ -2285,9 +2331,11 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
 
       writeSavedConnection(mergedRecord);
 
+      let targetConnId = "";
       if (existingConn || existingSaved) {
         updated += 1;
         if (existingConn) {
+          targetConnId = existingConn.id;
           if (mergedRecord.alias && !aliases.getConnectionAlias(existingConn.id)) {
             aliases.setConnectionAlias(existingConn.id, mergedRecord.alias);
           }
@@ -2296,17 +2344,38 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
             if (hasConnectableCredentials(mergedRecord)) toRestore.push(mergedRecord);
           }
         } else {
-          upsertSavedConnectionPlaceholder(mergedRecord, false);
+          const placeholder = upsertSavedConnectionPlaceholder(mergedRecord, false);
+          targetConnId = placeholder.id;
           if (hasConnectableCredentials(mergedRecord)) toRestore.push(mergedRecord);
         }
       } else {
         added += 1;
-        upsertSavedConnectionPlaceholder(mergedRecord, false);
+        const placeholder = upsertSavedConnectionPlaceholder(mergedRecord, false);
+        targetConnId = placeholder.id;
         if (hasConnectableCredentials(mergedRecord)) toRestore.push(mergedRecord);
       }
+      if (targetConnId) connectionIdByKey.set(key, targetConnId);
+      importedItems.push(rawItem);
     }
 
     writeJsonStorage(CONNECTION_ORDER_KEY, connections.value.map((connection) => connection.id));
+
+    let extrasSummary = { ...emptyExtras };
+    if (migrateSettings !== false && importedItems.length > 0) {
+      const resolvedConnectionGroups = connectionGroups || providedConnectionGroups || useConnectionGroupStore();
+      const resolvedTableFolders = tableFolders || providedTableFolders || useTableFolderStore();
+      const resolvedSqlDocuments = sqlDocuments || providedSqlDocuments || useSqlQueryDocumentStore();
+      activeTableFoldersStore = resolvedTableFolders;
+      activeSqlDocumentsStore = resolvedSqlDocuments;
+      extrasSummary = applyNavicatExtras({
+        items: importedItems,
+        groupOrder,
+        connectionIdByKey,
+        connectionGroups: resolvedConnectionGroups,
+        tableFolders: resolvedTableFolders,
+        sqlDocuments: resolvedSqlDocuments,
+      });
+    }
 
     if (toRestore.length > 0) {
       const restorePromise = restoreSavedConnectionsInOrder(toRestore, { readyWhen: () => true });
@@ -2326,15 +2395,32 @@ export function useConnection(workspace, invokeWorkbench, { schemaMetadata: prov
         .catch(() => null);
     }
 
+    const extrasParts = [];
+    if (extrasSummary.groupsCreated > 0 || extrasSummary.connectionsGrouped > 0) {
+      extrasParts.push(
+        extrasSummary.groupsCreated > 0
+          ? `${extrasSummary.groupsCreated} 个连接分组`
+          : `${extrasSummary.connectionsGrouped} 个分组归类`,
+      );
+    }
+    const folderTouchCount = extrasSummary.tableFoldersCreated + extrasSummary.tableFoldersMerged;
+    if (folderTouchCount > 0) {
+      extrasParts.push(`${folderTouchCount} 个表文件夹`);
+    }
+    if (extrasSummary.sqlQueriesAdded > 0) {
+      extrasParts.push(`${extrasSummary.sqlQueriesAdded} 个查询`);
+    }
+    const extrasSuffix = extrasParts.length ? `，同步 ${extrasParts.join("、")}` : "";
+
     const total = added + updated;
     if (added > 0 && updated > 0) {
-      statusText.value = `已从 Navicat 导入 ${added} 个新连接，更新 ${updated} 个已有连接`;
+      statusText.value = `已从 Navicat 导入 ${added} 个新连接，更新 ${updated} 个已有连接${extrasSuffix}`;
     } else if (added > 0) {
-      statusText.value = `已从 Navicat 导入 ${added} 个连接`;
+      statusText.value = `已从 Navicat 导入 ${added} 个连接${extrasSuffix}`;
     } else if (updated > 0) {
-      statusText.value = `已更新 ${updated} 个 Navicat 连接`;
+      statusText.value = `已更新 ${updated} 个 Navicat 连接${extrasSuffix}`;
     }
-    return { added, updated, skipped, total };
+    return { added, updated, skipped, total, ...extrasSummary };
   }
 
   return {

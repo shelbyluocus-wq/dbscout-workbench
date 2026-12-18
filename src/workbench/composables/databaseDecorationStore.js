@@ -127,12 +127,32 @@ export function createDatabaseDecorationStore({ storage = globalThis.localStorag
     writeStorage(storage, next);
   }
 
+  function migrateConnectionId(fromConnectionId, toConnectionId) {
+    const from = String(fromConnectionId || "").trim();
+    const to = String(toConnectionId || "").trim();
+    if (!from || !to || from === to) return false;
+    const fromKey = scopeKey(from);
+    const toKey = scopeKey(to);
+    const fromScope = decorations.value?.[fromKey];
+    if (!fromScope || typeof fromScope !== "object") return false;
+    const next = { ...(decorations.value || {}) };
+    next[toKey] = {
+      ...fromScope,
+      ...(next[toKey] && typeof next[toKey] === "object" ? next[toKey] : {}),
+    };
+    delete next[fromKey];
+    decorations.value = next;
+    writeStorage(storage, next);
+    return true;
+  }
+
   return {
     decorations,
     getDatabaseDecoration,
     setDatabaseDecoration,
     pruneDatabaseDecorations,
     removeConnectionDecorations,
+    migrateConnectionId,
   };
 }
 

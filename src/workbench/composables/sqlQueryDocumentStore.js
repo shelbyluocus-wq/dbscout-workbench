@@ -242,6 +242,20 @@ export function createSqlQueryDocumentStore({
     return previous;
   }
 
+  function migrateConnectionId(fromConnectionId, toConnectionId) {
+    const from = String(fromConnectionId || "").trim();
+    const to = String(toConnectionId || "").trim();
+    if (!from || !to || from === to) return false;
+    const hasFrom = documents.value.some((document) => String(document.connectionId || "") === from);
+    if (!hasFrom) return false;
+    commit(documents.value.map((document) => (
+      String(document.connectionId || "") === from
+        ? { ...document, connectionId: to }
+        : document
+    )));
+    return true;
+  }
+
   return {
     documents,
     findDocument,
@@ -252,6 +266,7 @@ export function createSqlQueryDocumentStore({
     markOpened,
     duplicateDocument,
     removeDocument,
+    migrateConnectionId,
   };
 }
 

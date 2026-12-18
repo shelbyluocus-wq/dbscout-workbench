@@ -2186,9 +2186,17 @@ function closeNavicatImport() {
   navicatInitialNcx.value = null;
 }
 
-async function handleNavicatImport(items) {
+async function handleNavicatImport(payload) {
   closeNavicatImport();
+  const items = Array.isArray(payload) ? payload : (Array.isArray(payload?.items) ? payload.items : []);
+  const groupOrder = Array.isArray(payload?.groupOrder) ? payload.groupOrder : [];
+  const migrateSettings = payload?.migrateSettings !== false;
   await importNavicatConnections(items, {
+    groupOrder,
+    migrateSettings,
+    connectionGroups,
+    tableFolders,
+    sqlDocuments: sqlDocumentStore,
     onFirstConnected: async () => {
       if (selectedDatabase.value) {
         await restorePendingStartupOrEnsureHome();

@@ -40,6 +40,7 @@ import {
   handleMockSshInput,
   isMockDirDeleteAllowed,
   listMockSshDirectory,
+  mutateMockRedisItem,
   openMockExternalEditor,
   readMockExternalEditFile,
   readMockSshFile,
@@ -2962,6 +2963,7 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
       source: "registry",
       skippedUnsupported: 1,
       notice: "",
+      groupOrder: ["正式环境", "测试环境"],
       connections: [
         {
           id: "registry:mysql:0",
@@ -2977,6 +2979,13 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
           warnings: [],
           source: "registry",
           sourceLabel: "MySQL",
+          groupName: "正式环境",
+          tableFolders: [
+            { database: "newsg_4cfg", name: "核心配置表", tableNames: ["heroprop", "skillprop"] },
+          ],
+          sqlQueries: [
+            { title: "英雄表排查", database: "newsg_4cfg", sql: "SELECT * FROM heroprop LIMIT 20;", filePath: "C:/Navicat/4区配置库/newsg_4cfg/英雄表排查.sql" },
+          ],
         },
         {
           id: "registry:mysql:1",
@@ -2992,6 +3001,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
           warnings: [],
           source: "registry",
           sourceLabel: "MySQL",
+          groupName: "测试环境",
+          tableFolders: [],
+          sqlQueries: [],
         },
         {
           id: "registry:mongodb:2",
@@ -3007,6 +3019,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
           warnings: [],
           source: "registry",
           sourceLabel: "MongoDB",
+          groupName: "正式环境",
+          tableFolders: [],
+          sqlQueries: [],
         },
         {
           id: "registry:mongodb:3",
@@ -3022,6 +3037,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
           warnings: [],
           source: "registry",
           sourceLabel: "MongoDB",
+          groupName: "",
+          tableFolders: [],
+          sqlQueries: [],
         },
       ],
     };
@@ -3088,6 +3106,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
         warnings: [],
         source: "ncx",
         sourceLabel: connType === "MARIADB" ? "MariaDB" : kind === "mongodb" ? "MongoDB" : "MySQL",
+        groupName: String(attrs.group || attrs.groupname || attrs.vgroup || "").trim(),
+        tableFolders: [],
+        sqlQueries: [],
       });
     }
     return {
@@ -3096,6 +3117,7 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
       source: "ncx",
       skippedUnsupported,
       notice: "",
+      groupOrder: [...new Set(parsed.map((item) => item.groupName).filter(Boolean))],
       connections: parsed,
     };
   }
@@ -4020,6 +4042,11 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
       ttl: req.ttl,
       recordHistory: false,
     });
+  }
+  if (command === "redis_mutate_item") {
+    const req = payload.request || payload;
+    const connectionId = String(req.connectionId || req.connection_id || "");
+    return mutateMockRedisItem(connectionId, req);
   }
   if (command === "redis_delete_key") {
     const connectionId = String(payload.connectionId || payload.connection_id || "");

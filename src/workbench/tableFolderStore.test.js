@@ -176,3 +176,25 @@ test("scopes list databases that hold folders or favorites", () => {
     { connectionId: "live", database: "game" },
   ]);
 });
+
+test("migrateConnectionId moves user folders and merges duplicate names and favorites cleanly", () => {
+  const storage = createStorage();
+  const store = createTableFolderStore({ storage });
+
+  store.toggleFavorite("saved-mysql:1", "game", "hero");
+  store.toggleFavorite("mysql-1", "game", "skill");
+  store.createFolder({ connectionId: "saved-mysql:1", database: "game", name: "核心", tableNames: ["hero", "item"] });
+  store.createFolder({ connectionId: "saved-mysql:1", database: "game", name: "活动", tableNames: ["act"] });
+  store.createFolder({ connectionId: "mysql-1", database: "game", name: "核心", tableNames: ["skill", "hero"] });
+
+  assert.equal(store.migrateConnectionId("saved-mysql:1", "mysql-1"), true);
+  assert.equal(store.migrateConnectionId("saved-mysql:1", "mysql-1"), false);
+
+  const migrated = store.foldersFor("mysql-1", "game");
+  assert.deepEqual(migrated[0].tableNames, ["skill", "hero"]);
+  const core = migrated.find((f) => f.name === "核心");
+  const act = migrated.find((f) => f.name === "活动");
+  assert.deepEqual(core?.tableNames, ["skill", "hero", "item"]);
+  assert.deepEqual(act?.tableNames, ["act"]);
+  assert.equal(store.folders.value.some((f) => f.connectionId === "saved-mysql:1"), false);
+});

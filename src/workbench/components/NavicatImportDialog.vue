@@ -1,11 +1,15 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { FileUp, LoaderCircle, RefreshCw } from "lucide-vue-next";
+import { FileUp, Folder, LoaderCircle, RefreshCw } from "lucide-vue-next";
 import { DefaultDatabaseIcon as Database } from "./DefaultDatabaseIcon.js";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
 import { invokeWorkbench } from "../utils/tauriBridge.js";
-import { annotateNavicatCandidates, isNavicatNcxFileName } from "../utils/navicatImport.js";
+import {
+  annotateNavicatCandidates,
+  isNavicatNcxFileName,
+  summarizeNavicatExtras,
+} from "../utils/navicatImport.js";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -26,6 +30,8 @@ const sourceKind = ref("registry");
 const sourceSupported = ref(true);
 const skippedUnsupported = ref(0);
 const rawCandidates = ref([]);
+const groupOrder = ref([]);
+const migrateSettings = ref(true);
 const selectedIds = ref(new Set());
 const activeFilter = ref("all");
 
@@ -49,6 +55,16 @@ const selectedItems = computed(() =>
 
 const selectedCount = computed(() => selectedItems.value.length);
 const hasNewCandidates = computed(() => annotatedCandidates.value.some((item) => !item.alreadyExists && !item.duplicateInBatch));
+const anyCandidateHasExtras = computed(() => annotatedCandidates.value.some((item) => item.hasExtras));
+const selectedExtrasSummary = computed(() => summarizeNavicatExtras(selectedItems.value));
+const formattedExtrasSummary = computed(() => {
+  const { groupCount, tableFolderCount, sqlQueryCount } = selectedExtrasSummary.value;
+  const parts = [];
+  if (groupCount > 0) parts.push(t("navicatImport.extrasGroups", { count: groupCount }));
+  if (tableFolderCount > 0) parts.push(t("navicatImport.extrasTableFolders", { count: tableFolderCount }));
+  if (sqlQueryCount > 0) parts.push(t("navicatImport.extrasSqlQueries", { count: sqlQueryCount }));
+  return parts.join(" · ");
+});
 const hasSelectedWithoutPassword = computed(() =>
   selectedItems.value.some((item) => item.passwordStatus === "missing" || item.passwordStatus === "unreadable"),
 );
@@ -58,9 +74,17 @@ function applyScanResult(result) {
   sourceKind.value = String(result?.source || "registry");
   skippedUnsupported.value = Number(result?.skippedUnsupported || 0);
   rawCandidates.value = Array.isArray(result?.connections) ? result.connections : [];
+  groupOrder.value = Array.isArray(result?.groupOrder) ? result.groupOrder : [];
   activeFilter.value = "all";
   const annotated = annotateNavicatCandidates(rawCandidates.value, props.existingConnections, props.savedConnections);
-  selectedIds.value = new Set(annotated.filter((item) => item.defaultSelected).map((item) => item.id));
+  const defaultIds = annotated.filter((item) => item.defaultSelected).map((item) => item.id);
+  if (defaultIds.length > 0) {
+    selectedIds.value = new Set(defaultIds);
+  } else {
+    selectedIds.value = new Set(
+      annotated.filter((item) => !item.duplicateInBatch && item.hasExtras).map((item) => item.id),
+    );
+  }
 }
 
 async function scanLocalNavicat() {
@@ -171,7 +195,11 @@ function submitImport() {
   if (importing.value || scanning.value || selectedCount.value === 0) return;
   importing.value = true;
   try {
-    emit("import", selectedItems.value.map((item) => ({ ...item })));
+    emit("import", {
+      items: selectedItems.value.map((item) => ({ ...item })),
+      groupOrder: [...groupOrder.value],
+      migrateSettings: migrateSettings.value,
+    });
   } finally {
     importing.value = false;
   }
@@ -311,6 +339,21 @@ function kindLabel(item) {
             </div>
           </div>
 
+          <div v-if="anyCandidateHasExtras" class="wb-navicat-extras-bar">
+            <label class="wb-navicat-extras-toggle">
+              <input
+                v-model="migrateSettings"
+                type="checkbox"
+                class="wb-navicat-checkbox"
+                :disabled="importing"
+              />
+              <span>{{ t('navicatImport.migrateExtrasLabel') }}</span>
+            </label>
+            <span v-if="migrateSettings && formattedExtrasSummary" class="wb-navicat-extras-summary">
+              {{ formattedExtrasSummary }}
+            </span>
+          </div>
+
           <ul class="wb-navicat-list" role="list">
             <li
               v-for="item in filteredCandidates"
@@ -331,6 +374,10 @@ function kindLabel(item) {
               <div class="wb-navicat-item-copy">
                 <div class="wb-navicat-item-title-row">
                   <span class="wb-navicat-item-name" :title="item.name">{{ item.name }}</span>
+                  <span v-if="item.groupName" class="wb-navicat-group-tag" :title="item.groupName">
+                    <Folder :size="11" aria-hidden="true" />
+                    <span>{{ item.groupName }}</span>
+                  </span>
                 </div>
                 <div class="wb-navicat-item-meta" :title="item.addressLabel">
                   <span>{{ item.addressLabel }}</span>
@@ -338,6 +385,12 @@ function kindLabel(item) {
                 </div>
               </div>
               <div class="wb-navicat-badges">
+                <span v-if="item.tableFolders.length > 0" class="wb-navicat-badge is-muted">
+                  {{ t('navicatImport.badgeTableFolders', { count: item.tableFolders.length }) }}
+                </span>
+                <span v-if="item.sqlQueries.length > 0" class="wb-navicat-badge is-muted">
+                  {{ t('navicatImport.badgeSqlQueries', { count: item.sqlQueries.length }) }}
+                </span>
                 <span v-if="item.alreadyExists && selectedIds.has(item.id)" class="wb-navicat-badge is-accent">
                   {{ t('navicatImport.badgeWillUpdate') }}
                 </span>

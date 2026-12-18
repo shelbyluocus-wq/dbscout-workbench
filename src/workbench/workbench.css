@@ -2052,6 +2052,34 @@ label:has(input[type="checkbox"]:disabled) {
   text-decoration: underline;
 }
 
+.wb-navicat-extras-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--wb-line);
+  border-radius: 7px;
+  background: var(--wb-pane-header);
+  font-size: var(--wb-fs-caption);
+}
+
+.wb-navicat-extras-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wb-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.wb-navicat-extras-summary {
+  color: var(--wb-accent-strong);
+  font-size: var(--wb-fs-caption);
+  white-space: nowrap;
+}
+
 .wb-navicat-list {
   flex: 1 1 auto;
   margin: 0;
@@ -2135,6 +2163,28 @@ label:has(input[type="checkbox"]:disabled) {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.wb-navicat-group-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 180px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--wb-line);
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-micro);
+  line-height: 1;
+}
+
+.wb-navicat-group-tag > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wb-navicat-item-name {
