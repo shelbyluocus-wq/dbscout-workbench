@@ -320,10 +320,25 @@
   cursor: pointer;
 }
 
-.wb-ops-icon-btn:hover {
+.wb-ops-icon-btn:hover:not(:disabled) {
   border-color: var(--wb-border);
   background: var(--wb-control);
   color: var(--wb-text);
+}
+
+.wb-ops-icon-btn.is-danger {
+  color: var(--wb-danger);
+}
+
+.wb-ops-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--wb-danger-border);
+  background: var(--wb-danger-surface);
+  color: var(--wb-danger-text);
+}
+
+.wb-ops-icon-btn:disabled {
+  color: var(--wb-disabled);
+  cursor: not-allowed;
 }
 
 .wb-ops-link-btn {
@@ -756,6 +771,34 @@
   font-size: var(--wb-fs-caption);
 }
 
+.wb-ops-inline-notice.is-detail-notice {
+  margin: 8px 16px 0;
+}
+
+.wb-redis-ttl-edit-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wb-quiet-text);
+  cursor: pointer;
+}
+
+.wb-redis-ttl-edit-btn:hover:not(:disabled) {
+  background: var(--wb-control);
+  color: var(--wb-text);
+}
+
+.wb-redis-ttl-edit-btn:disabled {
+  color: var(--wb-disabled);
+  cursor: not-allowed;
+}
+
 .wb-ops-inline-error {
   margin: 8px 16px 0;
 }
@@ -902,13 +945,20 @@
 .wb-ops-tree-val.is-boolean { color: var(--wb-code-keyword); }
 .wb-ops-tree-val.is-null { color: var(--wb-quiet-text); font-style: italic; }
 
+.wb-ops-tree-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+
 .wb-ops-tree-copy {
   display: inline-grid;
   place-items: center;
   width: 22px;
   height: 22px;
   min-height: 22px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -916,6 +966,192 @@
   color: var(--wb-quiet-text);
   opacity: 0;
   cursor: pointer;
+}
+
+/* Redis Collection Item Table & Inline Editor */
+.wb-redis-items-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-redis-items-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.wb-redis-items-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.wb-redis-items-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.wb-redis-items-table {
+  table-layout: fixed;
+}
+
+.wb-redis-items-table th {
+  z-index: 2;
+}
+
+.wb-redis-items-table th.is-col-key {
+  width: 210px;
+}
+
+.wb-redis-items-table th.is-col-score {
+  width: 120px;
+}
+
+.wb-redis-items-table th.is-col-actions {
+  width: 104px;
+}
+
+.wb-redis-item-row:hover td {
+  background: var(--wb-list-hover);
+}
+
+.wb-redis-item-key-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--wb-code-key);
+}
+
+.wb-redis-item-value-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-redis-item-value-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-redis-item-score-cell {
+  color: var(--wb-code-number);
+  font-weight: 600;
+}
+
+.wb-redis-json-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--wb-hit-value-border);
+  border-radius: 4px;
+  background: var(--wb-hit-value-bg);
+  color: var(--wb-hit-value-text);
+  font-size: var(--wb-fs-micro);
+  font-weight: 600;
+}
+
+.wb-redis-item-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.wb-redis-item-edit-cell {
+  padding: 8px 12px !important;
+  background: var(--wb-field-surface);
+}
+
+.wb-redis-item-editor-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--wb-border-strong);
+  border-radius: 8px;
+  background: var(--wb-table-surface);
+}
+
+.wb-redis-item-editor-card.is-add {
+  margin: 10px 16px 6px;
+  background: var(--wb-field-surface);
+}
+
+.wb-redis-editor-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.wb-redis-editor-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.wb-redis-editor-field {
+  display: grid;
+  gap: 4px;
+  font-size: var(--wb-fs-caption);
+  color: var(--wb-secondary-text);
+}
+
+.wb-redis-editor-field.is-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wb-redis-editor-field.is-score {
+  flex: 0 0 150px;
+}
+
+.wb-redis-editor-field input {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  background: var(--wb-table-surface);
+  color: var(--wb-text);
+  font-size: var(--wb-fs-caption);
+}
+
+.wb-redis-editor-field input:focus {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: -1px;
+}
+
+.wb-redis-editor-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-redis-json-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-redis-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-ops-inline-error.is-compact {
+  margin: 0;
 }
 
 .wb-ops-tree-row:hover .wb-ops-tree-copy,

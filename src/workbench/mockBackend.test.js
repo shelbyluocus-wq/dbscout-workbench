@@ -2142,3 +2142,278 @@ test("mock MongoDB connection can browse and edit documents without entering MyS
     /不支持表设计/,
   );
 });
+
+test("mock redis_mutate_item supports atomic per-item edits for hash, zset, list, set, ttl, and truncated large keys", async () => {
+  // Hash: add, update, rename, delete, and delete-last -> keyDeleted
+  const hAdd = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "player:profile:100842",
+      type: "hash",
+      operation: "hash_set",
+      field: "server_zone",
+      value: "S4",
+    },
+  });
+  assert.equal(hAdd.keyDeleted, false);
+  assert.equal(hAdd.detail.value.server_zone, "S4");
+  assert.equal(hAdd.detail.value.nickname, "炽羽长风");
+
+  const hRename = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "player:profile:100842",
+      type: "hash",
+      operation: "hash_set",
+      field: "zone_id",
+      oldField: "server_zone",
+      value: "S4-CN",
+    },
+  });
+  assert.equal(hRename.detail.value.zone_id, "S4-CN");
+  assert.equal(Object.prototype.hasOwnProperty.call(hRename.detail.value, "server_zone"), false);
+
+  const hDel = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "player:profile:100842",
+      type: "hash",
+      operation: "hash_del",
+      field: "zone_id",
+    },
+  });
+  assert.equal(hDel.keyDeleted, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(hDel.detail.value, "zone_id"), false);
+
+  // Single-field hash deleted last item -> keyDeleted: true
+  await mockWorkbenchInvoke("redis_set_key", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "tmp:single_hash",
+      type: "hash",
+      value: { only_field: "1" },
+      ttl: -1,
+    },
+  });
+  const hLast = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "tmp:single_hash",
+      type: "hash",
+      operation: "hash_del",
+      field: "only_field",
+    },
+  });
+  assert.equal(hLast.keyDeleted, true);
+  assert.equal(hLast.detail, null);
+
+  // ZSet: add, score update re-sorts, rename, delete
+  const zAdd = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "rank:guild_power:s4",
+      type: "zset",
+      operation: "zset_set",
+      member: "guild:4099:新锐军团",
+      score: "150000000",
+    },
+  });
+  assert.equal(zAdd.detail.value[zAdd.detail.value.length - 1].member, "guild:4099:新锐军团");
+
+  const zRename = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "rank:guild_power:s4",
+      type: "zset",
+      operation: "zset_set",
+      member: "guild:4099:巅峰军团",
+      oldMember: "guild:4099:新锐军团",
+      score: "100",
+    },
+  });
+  assert.equal(zRename.detail.value[0].member, "guild:4099:巅峰军团");
+  assert.equal(zRename.detail.value.some((r) => r.member === "guild:4099:新锐军团"), false);
+
+  const zDel = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "rank:guild_power:s4",
+      type: "zset",
+      operation: "zset_del",
+      member: "guild:4099:巅峰军团",
+    },
+  });
+  assert.equal(zDel.detail.value.some((r) => r.member === "guild:4099:巅峰军团"), false);
+
+  // List: push head/tail, edit index with stale guard, delete index with stale guard
+  const lHead = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "mail:queue:broadcast",
+      type: "list",
+      operation: "list_push",
+      position: "head",
+      value: "urgent_head",
+    },
+  });
+  assert.equal(lHead.detail.value[0], "urgent_head");
+
+  const lEdit = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "mail:queue:broadcast",
+      type: "list",
+      operation: "list_set",
+      index: 0,
+      oldValue: "urgent_head",
+      value: "updated_head",
+    },
+  });
+  assert.equal(lEdit.detail.value[0], "updated_head");
+
+  await assert.rejects(
+    mockWorkbenchInvoke("redis_mutate_item", {
+      request: {
+        connectionId: "demo-redis-cluster",
+        key: "mail:queue:broadcast",
+        type: "list",
+        operation: "list_set",
+        index: 0,
+        oldValue: "stale_value",
+        value: "should_fail",
+      },
+    }),
+    /已变化/,
+  );
+
+  await assert.rejects(
+    mockWorkbenchInvoke("redis_mutate_item", {
+      request: {
+        connectionId: "demo-redis-cluster",
+        key: "mail:queue:broadcast",
+        type: "list",
+        operation: "list_del",
+        index: 0,
+        oldValue: "stale_value",
+      },
+    }),
+    /已变化/,
+  );
+
+  const lDel = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "mail:queue:broadcast",
+      type: "list",
+      operation: "list_del",
+      index: 0,
+      oldValue: "updated_head",
+    },
+  });
+  assert.equal(lDel.detail.value.includes("updated_head"), false);
+
+  // Set: add, duplicate notice, replace, delete
+  const sAdd = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "activity:double_drop:claimed",
+      type: "set",
+      operation: "set_add",
+      member: "109999",
+    },
+  });
+  assert.equal(sAdd.detail.value.includes("109999"), true);
+
+  const sDup = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "activity:double_drop:claimed",
+      type: "set",
+      operation: "set_add",
+      member: "109999",
+    },
+  });
+  assert.match(String(sDup.message), /已存在/);
+
+  const sRep = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "activity:double_drop:claimed",
+      type: "set",
+      operation: "set_replace",
+      oldMember: "109999",
+      member: "108888",
+    },
+  });
+  assert.equal(sRep.detail.value.includes("108888"), true);
+  assert.equal(sRep.detail.value.includes("109999"), false);
+
+  const sDel = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "activity:double_drop:claimed",
+      type: "set",
+      operation: "set_del",
+      member: "108888",
+    },
+  });
+  assert.equal(sDel.detail.value.includes("108888"), false);
+
+  // TTL: set positive, persist (-1), ttl=0 deletes key
+  const tSet = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "player:profile:100842",
+      type: "hash",
+      operation: "set_ttl",
+      ttl: 3600,
+    },
+  });
+  assert.equal(tSet.detail.ttl, 3600);
+
+  const tPersist = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "player:profile:100842",
+      type: "hash",
+      operation: "set_ttl",
+      ttl: -1,
+    },
+  });
+  assert.equal(tPersist.detail.ttl, -1);
+
+  await mockWorkbenchInvoke("redis_set_key", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "tmp:ttl_expire",
+      type: "string",
+      value: "bye",
+      ttl: 60,
+    },
+  });
+  const tExpire = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "tmp:ttl_expire",
+      type: "string",
+      operation: "set_ttl",
+      ttl: 0,
+    },
+  });
+  assert.equal(tExpire.keyDeleted, true);
+
+  // Truncated large hash preserves safe preview truncation while mutating single field safely
+  const largeEdit = await mockWorkbenchInvoke("redis_mutate_item", {
+    request: {
+      connectionId: "demo-redis-cluster",
+      key: "cache:snapshot:world_boss_s4",
+      type: "hash",
+      operation: "hash_set",
+      field: "boss_id",
+      value: "90099",
+      safePreview: true,
+    },
+  });
+  assert.equal(largeEdit.detail.preview.truncated, true);
+  assert.equal(largeEdit.detail.value.boss_id, "90099");
+});

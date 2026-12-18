@@ -380,6 +380,206 @@ export function deleteMockRedisKey(connectionId, key) {
   return 0;
 }
 
+const EXPECTED_COLLECTION_TYPES = {
+  hash_set: "hash",
+  hash_del: "hash",
+  zset_set: "zset",
+  zset_del: "zset",
+  list_set: "list",
+  list_push: "list",
+  list_del: "list",
+  set_add: "set",
+  set_replace: "set",
+  set_del: "set",
+};
+
+export function mutateMockRedisItem(connectionId, request = {}) {
+  initRedisSeed(connectionId);
+  const items = redisStores.get(connectionId) || [];
+  const key = String(request.key || "").trim();
+  if (!key) throw new Error("Key 名称不能为空");
+  const operation = String(request.operation || "").trim();
+  if (!operation) throw new Error("不支持的 Redis 条目操作");
+
+  const entryIndex = items.findIndex((item) => item.key === key);
+  if (entryIndex < 0) throw new Error(`Key "${key}" 不存在或已过期`);
+  const entry = items[entryIndex];
+  const expectedType = EXPECTED_COLLECTION_TYPES[operation];
+  if (expectedType && entry.type !== expectedType) {
+    throw new Error(`Key "${key}" 类型已变更为 ${entry.type}，请刷新后重试`);
+  }
+
+  let message;
+  let removedEntry = false;
+  let addedCountDelta = 0;
+
+  if (operation === "hash_set") {
+    const field = request.field != null ? String(request.field) : "";
+    if (!field) throw new Error("字段名不能为空");
+    const value = request.value != null ? String(request.value) : "";
+    const oldField = request.oldField != null ? String(request.oldField) : null;
+    const existed = Object.prototype.hasOwnProperty.call(entry.value, field);
+    entry.value[field] = value;
+    if (!existed) addedCountDelta += 1;
+    if (oldField !== null && oldField !== field && Object.prototype.hasOwnProperty.call(entry.value, oldField)) {
+      delete entry.value[oldField];
+      addedCountDelta -= 1;
+    }
+    if (Object.keys(entry.value).length === 0) removedEntry = true;
+  } else if (operation === "hash_del") {
+    const field = request.field != null ? String(request.field) : "";
+    if (!field) throw new Error("要删除的字段名不能为空");
+    if (Object.prototype.hasOwnProperty.call(entry.value, field)) {
+      delete entry.value[field];
+      addedCountDelta -= 1;
+    }
+    if (Object.keys(entry.value).length === 0 && !entry.largePreview?.truncated) {
+      removedEntry = true;
+    }
+  } else if (operation === "zset_set") {
+    const member = request.member != null ? String(request.member) : "";
+    if (!member) throw new Error("成员名不能为空");
+    const scoreRaw = String(request.score ?? "0").trim() || "0";
+    const parsedScore = Number(scoreRaw);
+    if (!Number.isFinite(parsedScore)) throw new Error("分值 Score 必须是合法数字");
+    const oldMember = request.oldMember != null ? String(request.oldMember) : null;
+    if (oldMember !== null && oldMember !== member) {
+      const oldIdx = entry.value.findIndex((row) => row.member === oldMember);
+      if (oldIdx >= 0) {
+        entry.value.splice(oldIdx, 1);
+        addedCountDelta -= 1;
+      }
+    }
+    const existingRow = entry.value.find((row) => row.member === member);
+    if (existingRow) {
+      existingRow.score = scoreRaw;
+    } else {
+      entry.value.push({ member, score: scoreRaw });
+      addedCountDelta += 1;
+    }
+    entry.value.sort((a, b) => Number(a.score) - Number(b.score));
+  } else if (operation === "zset_del") {
+    const member = request.member != null ? String(request.member) : "";
+    if (!member) throw new Error("要删除的成员名不能为空");
+    const idx = entry.value.findIndex((row) => row.member === member);
+    if (idx >= 0) {
+      entry.value.splice(idx, 1);
+      addedCountDelta -= 1;
+    }
+    if (entry.value.length === 0 && !entry.largePreview?.truncated) {
+      removedEntry = true;
+    }
+  } else if (operation === "list_set") {
+    const index = Number(request.index);
+    if (!Number.isInteger(index) || index < 0) throw new Error("List 索引必须是非负整数");
+    if (index >= entry.value.length) throw new Error("列表索引已越界，可能已被其他端修改，请刷新后重试");
+    if (request.oldValue !== undefined && request.oldValue !== null && entry.value[index] !== String(request.oldValue)) {
+      throw new Error("列表该位置内容已变化，请刷新后再修改");
+    }
+    entry.value[index] = request.value != null ? String(request.value) : "";
+  } else if (operation === "list_push") {
+    const value = request.value != null ? String(request.value) : "";
+    const pos = String(request.position || "tail").trim() || "tail";
+    if (pos !== "head" && pos !== "tail") throw new Error("List 插入方向仅支持 head 或 tail");
+    if (pos === "head") entry.value.unshift(value);
+    else entry.value.push(value);
+    addedCountDelta += 1;
+  } else if (operation === "list_del") {
+    const index = Number(request.index);
+    if (!Number.isInteger(index) || index < 0) throw new Error("List 索引必须是非负整数");
+    if (request.oldValue === undefined || request.oldValue === null) {
+      throw new Error("删除 List 元素需要提供当前值校验");
+    }
+    if (index >= entry.value.length) throw new Error("列表索引已越界，可能已被其他端修改，请刷新后重试");
+    if (entry.value[index] !== String(request.oldValue)) {
+      throw new Error("列表该位置内容已变化，请刷新后再修改");
+    }
+    entry.value.splice(index, 1);
+    addedCountDelta -= 1;
+    if (entry.value.length === 0 && !entry.largePreview?.truncated) {
+      removedEntry = true;
+    }
+  } else if (operation === "set_add") {
+    const member = request.member != null ? String(request.member) : "";
+    if (!member) throw new Error("成员名不能为空");
+    if (entry.value.includes(member)) {
+      message = "该成员已存在于 Set 中";
+    } else {
+      entry.value.push(member);
+      addedCountDelta += 1;
+    }
+  } else if (operation === "set_replace") {
+    const oldMember = request.oldMember != null ? String(request.oldMember) : "";
+    const member = request.member != null ? String(request.member) : "";
+    if (!oldMember) throw new Error("原成员名不能为空");
+    if (!member) throw new Error("新成员名不能为空");
+    if (oldMember !== member) {
+      const oldIdx = entry.value.indexOf(oldMember);
+      const hasNew = entry.value.includes(member);
+      if (oldIdx >= 0 && !hasNew) {
+        entry.value[oldIdx] = member;
+      } else {
+        if (oldIdx >= 0) {
+          entry.value.splice(oldIdx, 1);
+          addedCountDelta -= 1;
+        }
+        if (!hasNew) {
+          entry.value.push(member);
+          addedCountDelta += 1;
+        }
+      }
+    }
+  } else if (operation === "set_del") {
+    const member = request.member != null ? String(request.member) : "";
+    if (!member) throw new Error("要删除的成员名不能为空");
+    const idx = entry.value.indexOf(member);
+    if (idx >= 0) {
+      entry.value.splice(idx, 1);
+      addedCountDelta -= 1;
+    }
+    if (entry.value.length === 0 && !entry.largePreview?.truncated) {
+      removedEntry = true;
+    }
+  } else if (operation === "set_ttl") {
+    const ttl = Number(request.ttl);
+    if (!Number.isInteger(ttl) || ttl < -1) throw new Error("TTL 必须是 -1 或非负整数秒");
+    if (ttl === 0) {
+      removedEntry = true;
+    } else {
+      entry.ttl = ttl;
+    }
+  } else {
+    throw new Error("不支持的 Redis 条目操作");
+  }
+
+  if (removedEntry) {
+    items.splice(entryIndex, 1);
+    return {
+      keyDeleted: true,
+      detail: null,
+      message: "该 Key 已无剩余元素或已过期，已从 Redis 移除",
+    };
+  }
+
+  if (!entry.largePreview?.truncated) {
+    entry.bytes = Math.max(64, stringifyHistoryValue(entry.value).length * 2);
+  } else if (request.safePreview === false) {
+    delete entry.largePreview;
+    entry.bytes = Math.max(64, stringifyHistoryValue(entry.value).length * 2);
+  } else if (addedCountDelta !== 0) {
+    entry.largePreview.totalCount = Math.max(0, (entry.largePreview.totalCount || 0) + addedCountDelta);
+    const loadedCount = Array.isArray(entry.value) ? entry.value.length : Object.keys(entry.value).length;
+    entry.largePreview.previewCount = loadedCount;
+  }
+
+  const detail = getMockRedisKeyDetail(connectionId, key);
+  return {
+    keyDeleted: false,
+    detail,
+    message,
+  };
+}
+
 export function analyzeMockRedisMemory(connectionId, pattern = "*") {
   initRedisSeed(connectionId);
   const matched = scanMockRedisKeys(connectionId, { pattern, limit: 100 });

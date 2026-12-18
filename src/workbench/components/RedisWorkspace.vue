@@ -22,6 +22,7 @@ import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { invokeWorkbench, listenWorkbenchEvent } from "../utils/tauriBridge.js";
 import { RedisConnectionIcon } from "./workbenchIcons.js";
+import RedisCollectionEditor from "./RedisCollectionEditor.vue";
 import RedisValueTreeNode from "./RedisValueTreeNode.vue";
 import RedisCreateKeyDialog from "./RedisCreateKeyDialog.vue";
 import RedisMemoryModal from "./RedisMemoryModal.vue";
@@ -35,6 +36,7 @@ const { confirm: confirmDialog } = useConfirm();
 
 const REDIS_HISTORY_STORAGE_KEY = "dbscout.redis.history.v1";
 const REDIS_HISTORY_LIMIT = 200;
+const COLLECTION_TYPES = new Set(["hash", "zset", "list", "set"]);
 
 const TYPE_FILTERS = [
   { id: "all", label: () => t("redis.filterAll") },
@@ -67,14 +69,18 @@ const typeFilter = ref("all");
 const keys = ref([]);
 const selectedKey = ref("");
 const detail = ref(null);
-const activeSubTab = ref("tree"); // "tree" | "raw" | "history"
+const activeSubTab = ref("tree"); // "items" | "tree" | "raw" | "history"
 const treeFilter = ref("");
 const expandedTreeKeys = ref({});
 const selectedTreePath = ref("");
+const collectionEditRequest = ref(null);
 const isEditing = ref(false);
+const isEditingTtl = ref(false);
+const inlineTtlDraft = ref("-1");
 const editDraft = ref("");
 const editTtlDraft = ref("-1");
 const editError = ref("");
+const itemNotice = ref("");
 const copiedToken = ref("");
 const histories = ref([]);
 const historyScope = ref("current"); // "current" | "all"
@@ -267,12 +273,14 @@ async function runScan(selectFirst = false) {
   }
 }
 
-async function selectKey(key, { safePreview } = {}) {
+async function selectKey(key, { safePreview, preserveTab = false } = {}) {
   if (!key || !connectionId.value) return;
   const token = ++activeDetailToken;
   selectedKey.value = key;
   isEditing.value = false;
+  isEditingTtl.value = false;
   editError.value = "";
+  itemNotice.value = "";
   loadingDetail.value = true;
   try {
     const payload = { connectionId: connectionId.value, key };
@@ -281,8 +289,19 @@ async function selectKey(key, { safePreview } = {}) {
     if (token !== activeDetailToken) return;
     detail.value = next;
     if (next) {
+      const nextIsCollection = COLLECTION_TYPES.has(String(next.type || "").toLowerCase());
+      if (!preserveTab) {
+        if (nextIsCollection && activeSubTab.value !== "raw" && activeSubTab.value !== "history") {
+          activeSubTab.value = "items";
+        } else if (!nextIsCollection && activeSubTab.value === "items") {
+          activeSubTab.value = "tree";
+        }
+      } else if (!nextIsCollection && activeSubTab.value === "items") {
+        activeSubTab.value = "tree";
+      }
       editDraft.value = formatRawValue(next.value);
       editTtlDraft.value = String(next.ttl ?? -1);
+      inlineTtlDraft.value = String(next.ttl ?? -1);
       initDefaultExpandedTree();
     }
   } catch (err) {
@@ -469,6 +488,10 @@ function toggleTreeNode(path) {
 
 // ── Line-numbered Raw Text & Editing ───────────────────────────────────────
 
+const isCollectionKey = computed(() => (
+  Boolean(detail.value) && COLLECTION_TYPES.has(String(detail.value.type || "").toLowerCase())
+));
+
 const rawText = computed(() => (detail.value ? formatPrettyDisplay(detail.value.value) : ""));
 const rawLines = computed(() => (rawText.value ? rawText.value.split("\n") : [""]));
 const hasUnsavedChanges = computed(() => {
@@ -479,9 +502,11 @@ const hasUnsavedChanges = computed(() => {
 
 function startEditing() {
   if (!detail.value?.editable) return;
+  isEditingTtl.value = false;
   editDraft.value = formatRawValue(detail.value.value);
   editTtlDraft.value = String(detail.value.ttl ?? -1);
   editError.value = "";
+  itemNotice.value = "";
   isEditing.value = true;
   activeSubTab.value = "raw";
 }
@@ -492,6 +517,122 @@ function cancelEditing() {
   if (detail.value) {
     editDraft.value = formatRawValue(detail.value.value);
     editTtlDraft.value = String(detail.value.ttl ?? -1);
+  }
+}
+
+function startInlineTtlEdit() {
+  if (!detail.value || saving.value) return;
+  editError.value = "";
+  itemNotice.value = "";
+  inlineTtlDraft.value = String(detail.value.ttl ?? -1);
+  isEditingTtl.value = true;
+}
+
+function cancelInlineTtlEdit() {
+  isEditingTtl.value = false;
+  editError.value = "";
+  if (detail.value) {
+    inlineTtlDraft.value = String(detail.value.ttl ?? -1);
+  }
+}
+
+async function saveInlineTtl() {
+  if (!detail.value || saving.value) return;
+  const parsedTtl = Number(inlineTtlDraft.value);
+  if (!Number.isInteger(parsedTtl) || parsedTtl < -1) {
+    editError.value = "TTL 必须是 -1 或非负整数秒";
+    return;
+  }
+  await handleMutateItem({ operation: "set_ttl", ttl: parsedTtl });
+  if (!editError.value) {
+    isEditingTtl.value = false;
+  }
+}
+
+async function handleMutateItem(mutation) {
+  if (!detail.value || saving.value) return;
+  saving.value = true;
+  editError.value = "";
+  itemNotice.value = "";
+  const isTruncated = Boolean(detail.value.preview?.truncated);
+  const snapshot = isTruncated
+    ? null
+    : {
+        key: detail.value.key,
+        type: detail.value.type,
+        ttl: detail.value.ttl,
+        value: detail.value.value,
+      };
+  try {
+    const result = await invokeWorkbench("redis_mutate_item", {
+      request: {
+        connectionId: connectionId.value,
+        key: detail.value.key,
+        type: detail.value.type,
+        safePreview: isTruncated,
+        ...mutation,
+      },
+    });
+    if (snapshot) {
+      recordLocalHistory(snapshot, result?.keyDeleted ? "delete" : "modify");
+    }
+    if (result?.keyDeleted) {
+      selectedKey.value = "";
+      detail.value = null;
+      isEditingTtl.value = false;
+      itemNotice.value = result.message || t("redis.keyEmptiedNotice");
+      await runScan(true);
+      return;
+    }
+    if (result?.detail) {
+      detail.value = result.detail;
+      editDraft.value = formatRawValue(result.detail.value);
+      editTtlDraft.value = String(result.detail.ttl ?? -1);
+      inlineTtlDraft.value = String(result.detail.ttl ?? -1);
+      initDefaultExpandedTree();
+    }
+    if (result?.message) {
+      itemNotice.value = result.message;
+    }
+    await runScan(false);
+  } catch (err) {
+    editError.value = String(err?.message || err);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function isTopLevelCollectionNode(node) {
+  if (!node || !isCollectionKey.value) return false;
+  return treeNodes.value.some((root) => root.path === node.path);
+}
+
+function resolveCollectionIdentifierFromTreeNode(node) {
+  if (!detail.value || !node) return null;
+  const keyType = String(detail.value.type || "").toLowerCase();
+  if (keyType === "hash") return node.label;
+  if (keyType === "list") return node.label;
+  const idx = Number(node.label);
+  const rawArr = Array.isArray(detail.value.value) ? detail.value.value : [];
+  if (!Number.isInteger(idx) || idx < 0 || idx >= rawArr.length) return null;
+  if (keyType === "zset") return String(rawArr[idx]?.member ?? "");
+  if (keyType === "set") return String(rawArr[idx] ?? "");
+  return null;
+}
+
+function jumpToEditCollectionItem(node) {
+  const identifier = resolveCollectionIdentifierFromTreeNode(node);
+  if (identifier == null) return;
+  activeSubTab.value = "items";
+  collectionEditRequest.value = {
+    seq: (collectionEditRequest.value?.seq || 0) + 1,
+    identifier,
+  };
+}
+
+function clearCollectionEditRequest(seq) {
+  if (collectionEditRequest.value?.seq === seq) {
+    collectionEditRequest.value = null;
   }
 }
 
@@ -961,7 +1102,48 @@ function startResizeLeft(event) {
                     {{ t("redis.ttlPermanentAction") }}
                   </button>
                 </template>
-                <span v-else class="wb-redis-ttl-value is-tabular">{{ formatTtlBadge(detail.ttl) }}</span>
+                <template v-else-if="isEditingTtl">
+                  <input
+                    v-model="inlineTtlDraft"
+                    class="wb-redis-ttl-input is-tabular"
+                    @keydown.enter.prevent="saveInlineTtl"
+                    @keydown.escape.prevent="cancelInlineTtlEdit"
+                  />
+                  <span class="wb-redis-ttl-unit">{{ t("redis.ttlSecondsUnit") }}</span>
+                  <button type="button" class="wb-ops-link-btn" @click="inlineTtlDraft = '-1'">
+                    {{ t("redis.ttlPermanentAction") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="wb-ops-icon-btn"
+                    :title="t('redis.save')"
+                    :disabled="saving"
+                    @click="saveInlineTtl"
+                  >
+                    <Check :size="12" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="wb-ops-icon-btn"
+                    :title="t('redis.cancel')"
+                    @click="cancelInlineTtlEdit"
+                  >
+                    <X :size="12" aria-hidden="true" />
+                  </button>
+                </template>
+                <template v-else>
+                  <span class="wb-redis-ttl-value is-tabular">{{ formatTtlBadge(detail.ttl) }}</span>
+                  <button
+                    type="button"
+                    class="wb-redis-ttl-edit-btn"
+                    :title="t('redis.editTtl')"
+                    :aria-label="t('redis.editTtl')"
+                    :disabled="saving"
+                    @click="startInlineTtlEdit"
+                  >
+                    <Pencil :size="11" aria-hidden="true" />
+                  </button>
+                </template>
               </div>
 
               <button type="button" class="wb-ops-btn-subtle" @click="handleExportKey">
@@ -976,7 +1158,7 @@ function startResizeLeft(event) {
               <template v-if="detail.editable && !isEditing">
                 <button type="button" class="wb-ops-btn-subtle" @click="startEditing">
                   <Pencil :size="13" aria-hidden="true" />
-                  <span>{{ t("redis.edit") }}</span>
+                  <span>{{ isCollectionKey ? t("redis.editFullKey") : t("redis.edit") }}</span>
                 </button>
               </template>
               <template v-else-if="isEditing">
@@ -1001,7 +1183,7 @@ function startResizeLeft(event) {
             <div class="is-mr-auto">
               <strong>{{ t("redis.safePreviewTitle") }}</strong>
               <span>
-                {{ t("redis.safePreviewDesc", {
+                {{ t(isCollectionKey ? "redis.safePreviewItemsHint" : "redis.safePreviewDesc", {
                   memory: detail.preview.memoryHuman || "-",
                   count: detail.preview.totalCount ?? "-",
                   preview: detail.preview.previewCount ?? 0,
@@ -1012,12 +1194,20 @@ function startResizeLeft(event) {
               type="button"
               class="wb-ops-btn-subtle"
               :disabled="loadingDetail"
-              @click="selectKey(detail.key, { safePreview: false })"
+              @click="selectKey(detail.key, { safePreview: false, preserveTab: true })"
             >{{ t("redis.loadFullValue") }}</button>
           </div>
 
           <div class="wb-redis-subtabs">
             <div class="wb-segmented-control is-inline" role="tablist">
+              <button
+                v-if="isCollectionKey"
+                type="button"
+                role="tab"
+                class="wb-segmented-option"
+                :class="{ 'is-active': activeSubTab === 'items' }"
+                @click="activeSubTab = 'items'"
+              >{{ t("redis.tabItems") }}</button>
               <button
                 type="button"
                 role="tab"
@@ -1049,17 +1239,34 @@ function startResizeLeft(event) {
               <span v-if="detail.preview?.memoryHuman" class="wb-ops-quiet-meta is-tabular">
                 {{ detail.preview.memoryHuman }}
               </span>
-              <label v-if="activeSubTab === 'tree'" class="wb-ops-inline-search">
+              <label v-if="activeSubTab === 'tree' || activeSubTab === 'items'" class="wb-ops-inline-search">
                 <Search :size="13" aria-hidden="true" />
-                <input v-model="treeFilter" type="search" :placeholder="t('redis.treeFilterPlaceholder')" />
+                <input
+                  v-model="treeFilter"
+                  type="search"
+                  :placeholder="activeSubTab === 'items' ? t('redis.itemFilterPlaceholder') : t('redis.treeFilterPlaceholder')"
+                />
               </label>
             </div>
           </div>
 
           <p v-if="editError" class="wb-dialog-error wb-ops-inline-error">{{ editError }}</p>
+          <p v-else-if="itemNotice" class="wb-ops-inline-notice is-detail-notice">{{ itemNotice }}</p>
+
+          <!-- Items Table View (Hash / ZSet / List / Set) -->
+          <RedisCollectionEditor
+            v-if="activeSubTab === 'items' && isCollectionKey"
+            :detail="detail"
+            :filter="treeFilter"
+            :saving="saving"
+            :edit-request="collectionEditRequest"
+            @mutate="handleMutateItem"
+            @copy="copyString($event.text, $event.token)"
+            @edit-handled="clearCollectionEditRequest"
+          />
 
           <!-- Tree View -->
-          <div v-if="activeSubTab === 'tree'" class="wb-redis-pane-scroll">
+          <div v-else-if="activeSubTab === 'tree'" class="wb-redis-pane-scroll">
             <div v-if="treeNodes.length" class="wb-ops-tree-root">
               <RedisValueTreeNode
                 v-for="node in treeNodes"
@@ -1067,9 +1274,11 @@ function startResizeLeft(event) {
                 :node="node"
                 :expanded-keys="expandedTreeKeys"
                 :selected-path="selectedTreePath"
+                :can-edit-item="isCollectionKey"
                 @toggle="toggleTreeNode"
                 @select="selectedTreePath = $event.path"
                 @copy-value="copyString(formatRawValue($event.rawValue), $event.path)"
+                @edit-item="jumpToEditCollectionItem"
                 @contextmenu="onTreeContextMenu"
               />
             </div>
@@ -1161,7 +1370,8 @@ function startResizeLeft(event) {
 
         <div v-else class="wb-ops-empty-state">
           <RedisConnectionIcon :size="28" aria-hidden="true" />
-          <p>{{ loadingDetail ? t("redis.connecting") : t("redis.selectKeyPrompt") }}</p>
+          <p v-if="itemNotice">{{ itemNotice }}</p>
+          <p v-else>{{ loadingDetail ? t("redis.connecting") : t("redis.selectKeyPrompt") }}</p>
         </div>
       </main>
     </div>
@@ -1182,6 +1392,14 @@ function startResizeLeft(event) {
         :style="{ left: `${treeContextMenu.x}px`, top: `${treeContextMenu.y}px` }"
         role="menu"
       >
+        <button
+          v-if="isTopLevelCollectionNode(treeContextMenu.node)"
+          type="button"
+          role="menuitem"
+          @click="jumpToEditCollectionItem(treeContextMenu.node); treeContextMenu.open = false"
+        >
+          <Pencil :size="13" class="wb-context-icon" aria-hidden="true" />{{ t("redis.editThisItem") }}
+        </button>
         <button
           type="button"
           role="menuitem"

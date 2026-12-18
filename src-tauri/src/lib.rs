@@ -411,6 +411,7 @@ pub fn run() {
             redis_ops::redis_scan_keys,
             redis_ops::redis_get_key,
             redis_ops::redis_set_key,
+            redis_ops::redis_mutate_item,
             redis_ops::redis_delete_key,
             redis_ops::redis_analyze_memory,
             ssh_ops::ssh_connect_session,

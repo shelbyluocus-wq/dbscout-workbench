@@ -281,6 +281,48 @@ pub struct RedisSetKeyRequest {
     pub ttl: i64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisMutateItemRequest {
+    pub connection_id: String,
+    pub key: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    pub operation: String,
+    #[serde(default)]
+    pub field: Option<String>,
+    #[serde(default)]
+    pub old_field: Option<String>,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub member: Option<String>,
+    #[serde(default)]
+    pub old_member: Option<String>,
+    #[serde(default)]
+    pub score: Option<String>,
+    #[serde(default)]
+    pub index: Option<i64>,
+    #[serde(default)]
+    pub old_value: Option<String>,
+    #[serde(default)]
+    pub position: Option<String>,
+    #[serde(default)]
+    pub ttl: Option<i64>,
+    #[serde(default)]
+    pub safe_preview: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisMutateItemResult {
+    pub key_deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<RedisKeyDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 fn default_ttl() -> i64 {
     -1
 }
@@ -1927,6 +1969,419 @@ pub async fn redis_set_key(
     read_key_detail_internal(&mut session, &key, Some(false)).await
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ValidatedItemMutation {
+    HashSet {
+        field: String,
+        value: String,
+        old_field: Option<String>,
+    },
+    HashDel {
+        field: String,
+    },
+    ZSetSet {
+        member: String,
+        score: String,
+        old_member: Option<String>,
+    },
+    ZSetDel {
+        member: String,
+    },
+    ListSet {
+        index: i64,
+        value: String,
+        old_value: Option<String>,
+    },
+    ListPush {
+        value: String,
+        head: bool,
+    },
+    ListDel {
+        index: i64,
+        old_value: String,
+    },
+    SetAdd {
+        member: String,
+    },
+    SetReplace {
+        old_member: String,
+        member: String,
+    },
+    SetDel {
+        member: String,
+    },
+    SetTtl {
+        ttl: i64,
+    },
+}
+
+impl ValidatedItemMutation {
+    fn expected_redis_type(&self) -> Option<&'static str> {
+        match self {
+            Self::HashSet { .. } | Self::HashDel { .. } => Some("hash"),
+            Self::ZSetSet { .. } | Self::ZSetDel { .. } => Some("zset"),
+            Self::ListSet { .. } | Self::ListPush { .. } | Self::ListDel { .. } => Some("list"),
+            Self::SetAdd { .. } | Self::SetReplace { .. } | Self::SetDel { .. } => Some("set"),
+            Self::SetTtl { .. } => None,
+        }
+    }
+}
+
+pub(crate) fn validate_mutate_item_request(
+    request: &RedisMutateItemRequest,
+) -> Result<ValidatedItemMutation, String> {
+    if request.key.trim().is_empty() {
+        return Err("Key 名称不能为空".to_string());
+    }
+    let op = request.operation.trim();
+    match op {
+        "hash_set" => {
+            let field = request
+                .field
+                .clone()
+                .filter(|f| !f.is_empty())
+                .ok_or_else(|| "字段名不能为空".to_string())?;
+            let value = request.value.clone().unwrap_or_default();
+            Ok(ValidatedItemMutation::HashSet {
+                field,
+                value,
+                old_field: request.old_field.clone(),
+            })
+        }
+        "hash_del" => {
+            let field = request
+                .field
+                .clone()
+                .filter(|f| !f.is_empty())
+                .ok_or_else(|| "要删除的字段名不能为空".to_string())?;
+            Ok(ValidatedItemMutation::HashDel { field })
+        }
+        "zset_set" => {
+            let member = request
+                .member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "成员名不能为空".to_string())?;
+            let score_raw = request
+                .score
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("0");
+            let parsed = score_raw
+                .parse::<f64>()
+                .map_err(|_| "分值 Score 必须是合法数字".to_string())?;
+            if !parsed.is_finite() {
+                return Err("分值 Score 必须是合法数字".to_string());
+            }
+            Ok(ValidatedItemMutation::ZSetSet {
+                member,
+                score: score_raw.to_string(),
+                old_member: request.old_member.clone(),
+            })
+        }
+        "zset_del" => {
+            let member = request
+                .member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "要删除的成员名不能为空".to_string())?;
+            Ok(ValidatedItemMutation::ZSetDel { member })
+        }
+        "list_set" => {
+            let index = request
+                .index
+                .filter(|idx| *idx >= 0)
+                .ok_or_else(|| "List 索引必须是非负整数".to_string())?;
+            let value = request.value.clone().unwrap_or_default();
+            Ok(ValidatedItemMutation::ListSet {
+                index,
+                value,
+                old_value: request.old_value.clone(),
+            })
+        }
+        "list_push" => {
+            let value = request.value.clone().unwrap_or_default();
+            let pos = request
+                .position
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .unwrap_or("tail");
+            let head = match pos {
+                "head" => true,
+                "tail" => false,
+                _ => return Err("List 插入方向仅支持 head 或 tail".to_string()),
+            };
+            Ok(ValidatedItemMutation::ListPush { value, head })
+        }
+        "list_del" => {
+            let index = request
+                .index
+                .filter(|idx| *idx >= 0)
+                .ok_or_else(|| "List 索引必须是非负整数".to_string())?;
+            let old_value = request
+                .old_value
+                .clone()
+                .ok_or_else(|| "删除 List 元素需要提供当前值校验".to_string())?;
+            Ok(ValidatedItemMutation::ListDel { index, old_value })
+        }
+        "set_add" => {
+            let member = request
+                .member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "成员名不能为空".to_string())?;
+            Ok(ValidatedItemMutation::SetAdd { member })
+        }
+        "set_replace" => {
+            let old_member = request
+                .old_member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "原成员名不能为空".to_string())?;
+            let member = request
+                .member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "新成员名不能为空".to_string())?;
+            Ok(ValidatedItemMutation::SetReplace { old_member, member })
+        }
+        "set_del" => {
+            let member = request
+                .member
+                .clone()
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| "要删除的成员名不能为空".to_string())?;
+            Ok(ValidatedItemMutation::SetDel { member })
+        }
+        "set_ttl" => {
+            let ttl = request
+                .ttl
+                .filter(|t| *t >= -1)
+                .ok_or_else(|| "TTL 必须是 -1 或非负整数秒".to_string())?;
+            Ok(ValidatedItemMutation::SetTtl { ttl })
+        }
+        _ => Err("不支持的 Redis 条目操作".to_string()),
+    }
+}
+
+async fn verify_list_slot(
+    session: &mut ActiveRedisSession,
+    key: &str,
+    index: i64,
+    expected: &str,
+) -> Result<(), String> {
+    let (actual_opt, _) = query_key_cmd::<Option<Vec<u8>>>(session, key, {
+        let mut c = cmd("LINDEX");
+        c.arg(key).arg(index);
+        c
+    })
+    .await?;
+    match actual_opt {
+        None => Err("列表索引已越界，可能已被其他端修改，请刷新后重试".to_string()),
+        Some(bytes) => {
+            let actual = String::from_utf8_lossy(&bytes);
+            if actual != expected {
+                return Err("列表该位置内容已变化，请刷新后再修改".to_string());
+            }
+            Ok(())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn redis_mutate_item(
+    request: RedisMutateItemRequest,
+    state: State<'_, AppState>,
+) -> Result<RedisMutateItemResult, String> {
+    let key = request.key.trim().to_string();
+    let mutation = validate_mutate_item_request(&request)?;
+    let session_arc = state
+        .redis
+        .get_or_connect_session(&request.connection_id, &state)
+        .await?;
+    let mut session = session_arc.lock().await;
+
+    let (actual_type, _) = query_key_cmd::<String>(&mut session, &key, {
+        let mut c = cmd("TYPE");
+        c.arg(&key);
+        c
+    })
+    .await?;
+    if actual_type == "none" {
+        return Err(format!("Key \"{key}\" 不存在或已过期"));
+    }
+    if let Some(expected_type) = mutation.expected_redis_type() {
+        if actual_type != expected_type {
+            return Err(format!(
+                "Key \"{key}\" 类型已变更为 {actual_type}，请刷新后重试"
+            ));
+        }
+    }
+
+    let mut message: Option<String> = None;
+
+    match mutation {
+        ValidatedItemMutation::HashSet {
+            field,
+            value,
+            old_field,
+        } => {
+            let mut c = cmd("HSET");
+            c.arg(&key).arg(&field).arg(&value);
+            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            if let Some(old) = old_field {
+                if old != field {
+                    let mut del = cmd("HDEL");
+                    del.arg(&key).arg(&old);
+                    let _: Value = query_key_cmd(&mut session, &key, del).await?.0;
+                }
+            }
+        }
+        ValidatedItemMutation::HashDel { field } => {
+            let mut del = cmd("HDEL");
+            del.arg(&key).arg(&field);
+            let _: Value = query_key_cmd(&mut session, &key, del).await?.0;
+        }
+        ValidatedItemMutation::ZSetSet {
+            member,
+            score,
+            old_member,
+        } => {
+            let mut c = cmd("ZADD");
+            c.arg(&key).arg(&score).arg(&member);
+            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            if let Some(old) = old_member {
+                if old != member {
+                    let mut rem = cmd("ZREM");
+                    rem.arg(&key).arg(&old);
+                    let _: Value = query_key_cmd(&mut session, &key, rem).await?.0;
+                }
+            }
+        }
+        ValidatedItemMutation::ZSetDel { member } => {
+            let mut rem = cmd("ZREM");
+            rem.arg(&key).arg(&member);
+            let _: Value = query_key_cmd(&mut session, &key, rem).await?.0;
+        }
+        ValidatedItemMutation::ListSet {
+            index,
+            value,
+            old_value,
+        } => {
+            if let Some(expected) = old_value {
+                verify_list_slot(&mut session, &key, index, &expected).await?;
+            }
+            let mut c = cmd("LSET");
+            c.arg(&key).arg(index).arg(&value);
+            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+        }
+        ValidatedItemMutation::ListPush { value, head } => {
+            let mut c = cmd(if head { "LPUSH" } else { "RPUSH" });
+            c.arg(&key).arg(&value);
+            let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+        }
+        ValidatedItemMutation::ListDel { index, old_value } => {
+            let sentinel = format!(
+                "__blackcat_lrem_{}_{}__",
+                std::process::id(),
+                chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            );
+            let lua_script = "local cur = redis.call('LINDEX', KEYS[1], tonumber(ARGV[1])); if cur == false then return -2 end; if cur ~= ARGV[2] then return -1 end; redis.call('LSET', KEYS[1], tonumber(ARGV[1]), ARGV[3]); return redis.call('LREM', KEYS[1], 1, ARGV[3])";
+            let mut eval_cmd = cmd("EVAL");
+            eval_cmd
+                .arg(lua_script)
+                .arg(1)
+                .arg(&key)
+                .arg(index)
+                .arg(&old_value)
+                .arg(&sentinel);
+            match query_key_cmd::<i64>(&mut session, &key, eval_cmd).await {
+                Ok((-2, _)) => {
+                    return Err("列表索引已越界，可能已被其他端修改，请刷新后重试".to_string());
+                }
+                Ok((-1, _)) => {
+                    return Err("列表该位置内容已变化，请刷新后再修改".to_string());
+                }
+                Ok((_, _)) => {}
+                Err(err) => {
+                    let lower = err.to_ascii_lowercase();
+                    if lower.contains("noperm")
+                        || lower.contains("unknown command")
+                        || lower.contains("not allowed")
+                    {
+                        verify_list_slot(&mut session, &key, index, &old_value).await?;
+                        let mut set_sentinel = cmd("LSET");
+                        set_sentinel.arg(&key).arg(index).arg(&sentinel);
+                        let _: Value = query_key_cmd(&mut session, &key, set_sentinel).await?.0;
+                        let mut rem_sentinel = cmd("LREM");
+                        rem_sentinel.arg(&key).arg(1).arg(&sentinel);
+                        let _: Value = query_key_cmd(&mut session, &key, rem_sentinel).await?.0;
+                    } else {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        ValidatedItemMutation::SetAdd { member } => {
+            let mut c = cmd("SADD");
+            c.arg(&key).arg(&member);
+            let (added, _) = query_key_cmd::<i64>(&mut session, &key, c).await?;
+            if added == 0 {
+                message = Some("该成员已存在于 Set 中".to_string());
+            }
+        }
+        ValidatedItemMutation::SetReplace { old_member, member } => {
+            if old_member != member {
+                let mut add_cmd = cmd("SADD");
+                add_cmd.arg(&key).arg(&member);
+                let _: Value = query_key_cmd(&mut session, &key, add_cmd).await?.0;
+                let mut rem_cmd = cmd("SREM");
+                rem_cmd.arg(&key).arg(&old_member);
+                let _: Value = query_key_cmd(&mut session, &key, rem_cmd).await?.0;
+            }
+        }
+        ValidatedItemMutation::SetDel { member } => {
+            let mut rem_cmd = cmd("SREM");
+            rem_cmd.arg(&key).arg(&member);
+            let _: Value = query_key_cmd(&mut session, &key, rem_cmd).await?.0;
+        }
+        ValidatedItemMutation::SetTtl { ttl } => {
+            if ttl < 0 {
+                let mut c = cmd("PERSIST");
+                c.arg(&key);
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            } else {
+                let mut c = cmd("EXPIRE");
+                c.arg(&key).arg(ttl);
+                let _: Value = query_key_cmd(&mut session, &key, c).await?.0;
+            }
+        }
+    }
+
+    let (post_type, _) = query_key_cmd::<String>(&mut session, &key, {
+        let mut c = cmd("TYPE");
+        c.arg(&key);
+        c
+    })
+    .await?;
+    if post_type == "none" {
+        return Ok(RedisMutateItemResult {
+            key_deleted: true,
+            detail: None,
+            message: Some("该 Key 已无剩余元素或已过期，已从 Redis 移除".to_string()),
+        });
+    }
+
+    let detail = read_key_detail_internal(&mut session, &key, request.safe_preview).await?;
+    Ok(RedisMutateItemResult {
+        key_deleted: false,
+        detail: Some(detail),
+        message,
+    })
+}
+
 #[tauri::command]
 pub async fn redis_delete_key(
     connection_id: String,
@@ -2186,5 +2641,177 @@ node4 127.0.0.1:7004@17004 slave node1 0 0 1 connected
         let mapped_entry = nat.get("127.0.0.1:7701").unwrap();
         let (mapped_host, mapped_port) = split_host_port(mapped_entry).unwrap();
         assert!(matches_entry_endpoint(&cfg, &mapped_host, mapped_port));
+    }
+
+    fn base_mutate_req(operation: &str, key_type: &str) -> RedisMutateItemRequest {
+        RedisMutateItemRequest {
+            connection_id: "redis-1".into(),
+            key: "player:profile:100842".into(),
+            key_type: key_type.into(),
+            operation: operation.into(),
+            field: None,
+            old_field: None,
+            value: None,
+            member: None,
+            old_member: None,
+            score: None,
+            index: None,
+            old_value: None,
+            position: None,
+            ttl: None,
+            safe_preview: None,
+        }
+    }
+
+    #[test]
+    fn validate_mutate_item_request_accepts_all_valid_operations_and_preserves_whitespace() {
+        let mut hash_set = base_mutate_req("hash_set", "hash");
+        hash_set.field = Some("  title ".into());
+        hash_set.old_field = Some("old_title".into());
+        hash_set.value = Some(" v ".into());
+        assert_eq!(
+            validate_mutate_item_request(&hash_set).unwrap(),
+            ValidatedItemMutation::HashSet {
+                field: "  title ".into(),
+                value: " v ".into(),
+                old_field: Some("old_title".into()),
+            }
+        );
+
+        let mut hash_del = base_mutate_req("hash_del", "hash");
+        hash_del.field = Some("title".into());
+        assert_eq!(
+            validate_mutate_item_request(&hash_del).unwrap(),
+            ValidatedItemMutation::HashDel {
+                field: "title".into(),
+            }
+        );
+
+        let mut zset_set = base_mutate_req("zset_set", "zset");
+        zset_set.member = Some("uid:1".into());
+        zset_set.old_member = Some("uid:0".into());
+        zset_set.score = Some(" 42.5 ".into());
+        assert_eq!(
+            validate_mutate_item_request(&zset_set).unwrap(),
+            ValidatedItemMutation::ZSetSet {
+                member: "uid:1".into(),
+                score: "42.5".into(),
+                old_member: Some("uid:0".into()),
+            }
+        );
+
+        let mut zset_del = base_mutate_req("zset_del", "zset");
+        zset_del.member = Some("uid:1".into());
+        assert_eq!(
+            validate_mutate_item_request(&zset_del).unwrap(),
+            ValidatedItemMutation::ZSetDel {
+                member: "uid:1".into(),
+            }
+        );
+
+        let mut list_set = base_mutate_req("list_set", "list");
+        list_set.index = Some(0);
+        list_set.value = Some("updated".into());
+        list_set.old_value = Some("prev".into());
+        assert_eq!(
+            validate_mutate_item_request(&list_set).unwrap(),
+            ValidatedItemMutation::ListSet {
+                index: 0,
+                value: "updated".into(),
+                old_value: Some("prev".into()),
+            }
+        );
+
+        let mut list_push = base_mutate_req("list_push", "list");
+        list_push.value = Some("head_item".into());
+        list_push.position = Some("head".into());
+        assert_eq!(
+            validate_mutate_item_request(&list_push).unwrap(),
+            ValidatedItemMutation::ListPush {
+                value: "head_item".into(),
+                head: true,
+            }
+        );
+
+        let mut list_del = base_mutate_req("list_del", "list");
+        list_del.index = Some(2);
+        list_del.old_value = Some("gone".into());
+        assert_eq!(
+            validate_mutate_item_request(&list_del).unwrap(),
+            ValidatedItemMutation::ListDel {
+                index: 2,
+                old_value: "gone".into(),
+            }
+        );
+
+        let mut set_add = base_mutate_req("set_add", "set");
+        set_add.member = Some("m1".into());
+        assert_eq!(
+            validate_mutate_item_request(&set_add).unwrap(),
+            ValidatedItemMutation::SetAdd { member: "m1".into() }
+        );
+
+        let mut set_replace = base_mutate_req("set_replace", "set");
+        set_replace.old_member = Some("m1".into());
+        set_replace.member = Some("m2".into());
+        assert_eq!(
+            validate_mutate_item_request(&set_replace).unwrap(),
+            ValidatedItemMutation::SetReplace {
+                old_member: "m1".into(),
+                member: "m2".into(),
+            }
+        );
+
+        let mut set_del = base_mutate_req("set_del", "set");
+        set_del.member = Some("m2".into());
+        assert_eq!(
+            validate_mutate_item_request(&set_del).unwrap(),
+            ValidatedItemMutation::SetDel { member: "m2".into() }
+        );
+
+        let mut set_ttl = base_mutate_req("set_ttl", "hash");
+        set_ttl.ttl = Some(-1);
+        assert_eq!(
+            validate_mutate_item_request(&set_ttl).unwrap(),
+            ValidatedItemMutation::SetTtl { ttl: -1 }
+        );
+    }
+
+    #[test]
+    fn validate_mutate_item_request_rejects_invalid_inputs() {
+        let mut empty_key = base_mutate_req("hash_set", "hash");
+        empty_key.key = "   ".into();
+        empty_key.field = Some("a".into());
+        assert!(validate_mutate_item_request(&empty_key).is_err());
+
+        let mut empty_field = base_mutate_req("hash_set", "hash");
+        empty_field.field = Some(String::new());
+        assert!(validate_mutate_item_request(&empty_field).is_err());
+
+        for bad_score in ["abc", "NaN", "inf", "-inf"] {
+            let mut req = base_mutate_req("zset_set", "zset");
+            req.member = Some("u1".into());
+            req.score = Some(bad_score.into());
+            assert!(validate_mutate_item_request(&req).is_err());
+        }
+
+        let mut neg_index = base_mutate_req("list_set", "list");
+        neg_index.index = Some(-1);
+        assert!(validate_mutate_item_request(&neg_index).is_err());
+
+        let mut bad_pos = base_mutate_req("list_push", "list");
+        bad_pos.position = Some("middle".into());
+        assert!(validate_mutate_item_request(&bad_pos).is_err());
+
+        let mut missing_old = base_mutate_req("list_del", "list");
+        missing_old.index = Some(0);
+        assert!(validate_mutate_item_request(&missing_old).is_err());
+
+        let mut bad_ttl = base_mutate_req("set_ttl", "hash");
+        bad_ttl.ttl = Some(-2);
+        assert!(validate_mutate_item_request(&bad_ttl).is_err());
+
+        let unknown = base_mutate_req("bogus", "hash");
+        assert!(validate_mutate_item_request(&unknown).is_err());
     }
 }

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { ChevronRight, Copy } from "lucide-vue-next";
+import { ChevronRight, Copy, Pencil } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 
 defineOptions({ name: "RedisValueTreeNode" });
@@ -10,9 +10,10 @@ const props = defineProps({
   depth: { type: Number, default: 0 },
   expandedKeys: { type: Object, required: true },
   selectedPath: { type: String, default: "" },
+  canEditItem: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["toggle", "select", "copy-value", "contextmenu"]);
+const emit = defineEmits(["toggle", "select", "copy-value", "edit-item", "contextmenu"]);
 
 const hasChildren = computed(() => Array.isArray(props.node.children) && props.node.children.length > 0);
 const isExpanded = computed(() => Boolean(props.expandedKeys[props.node.path]));
@@ -53,15 +54,27 @@ function onRowClick() {
       <span v-if="node.summary" class="wb-ops-tree-summary">{{ node.summary }}</span>
       <span v-else class="wb-ops-tree-val" :class="`is-${node.valueKind}`">{{ node.displayValue }}</span>
 
-      <button
-        type="button"
-        class="wb-ops-tree-copy"
-        :title="t('redis.copyNodeValue')"
-        :aria-label="t('redis.copyNodeValue')"
-        @click.stop="emit('copy-value', node)"
-      >
-        <Copy :size="12" aria-hidden="true" />
-      </button>
+      <span class="wb-ops-tree-actions">
+        <button
+          v-if="canEditItem && depth === 0"
+          type="button"
+          class="wb-ops-tree-copy"
+          :title="t('redis.editThisItem')"
+          :aria-label="t('redis.editThisItem')"
+          @click.stop="emit('edit-item', node)"
+        >
+          <Pencil :size="12" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="wb-ops-tree-copy"
+          :title="t('redis.copyNodeValue')"
+          :aria-label="t('redis.copyNodeValue')"
+          @click.stop="emit('copy-value', node)"
+        >
+          <Copy :size="12" aria-hidden="true" />
+        </button>
+      </span>
     </div>
 
     <div v-if="hasChildren && isExpanded" class="wb-ops-tree-children">
@@ -72,9 +85,11 @@ function onRowClick() {
         :depth="depth + 1"
         :expanded-keys="expandedKeys"
         :selected-path="selectedPath"
+        :can-edit-item="canEditItem"
         @toggle="emit('toggle', $event)"
         @select="emit('select', $event)"
         @copy-value="emit('copy-value', $event)"
+        @edit-item="emit('edit-item', $event)"
         @contextmenu="emit('contextmenu', $event)"
       />
     </div>
