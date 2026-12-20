@@ -95,23 +95,19 @@ export function contiguousSearchPreview(value, query, maxChars = 80) {
   return chars.slice(windowStart, windowStart + windowLength).join("");
 }
 
-function subsequenceRanges(text, query) {
-  const haystack = String(text ?? "").toLowerCase();
-  const needle = String(query ?? "").toLowerCase();
-  const ranges = [];
+function matchSubsequence(haystack, needle, ranges) {
   let cursor = 0;
   for (const char of needle) {
     const index = haystack.indexOf(char, cursor);
-    if (index < 0) return [];
-    ranges.push({ start: index, end: index + char.length });
+    if (index < 0) return false;
+    ranges?.push({ start: index, end: index + char.length });
     cursor = index + char.length;
   }
-  return ranges;
+  return true;
 }
 
-function levenshteinDistance(left, right, maxDistance = Number.POSITIVE_INFINITY) {
-  const a = Array.from(String(left ?? ""));
-  const b = Array.from(String(right ?? ""));
+function levenshteinDistance(left, b, maxDistance = Number.POSITIVE_INFINITY) {
+  const a = Array.from(left);
   if (a.length === 0) return b.length;
   if (b.length === 0) return a.length;
   const bounded = Number.isFinite(maxDistance);
@@ -140,14 +136,19 @@ function levenshteinDistance(left, right, maxDistance = Number.POSITIVE_INFINITY
   return previous[b.length];
 }
 
-function similarMatch(text, query) {
+function similarDistance(text, query, queryChars) {
   const maxLength = Math.max(text.length, query.length);
   if (!maxLength) return null;
   const allowedDistance = maxLength <= 8 ? 1 : maxLength <= 16 ? 2 : 3;
   const distanceLimit = Math.min(allowedDistance, Math.floor(maxLength * 0.34));
   if (Math.abs(text.length - query.length) > distanceLimit) return null;
-  const distance = levenshteinDistance(text, query, distanceLimit);
-  if (distance > distanceLimit) return null;
+  const distance = levenshteinDistance(text, queryChars ?? Array.from(query), distanceLimit);
+  return distance > distanceLimit ? null : distance;
+}
+
+function similarMatch(text, query) {
+  const distance = similarDistance(text, query);
+  if (distance === null) return null;
   return {
     matched: true,
     kind: "similar",
@@ -164,6 +165,25 @@ function subsequenceScore(ranges, textLength, queryLength) {
   const span = last - first;
   const gap = Math.max(0, span - queryLength);
   return gap * 100 + Math.max(0, textLength - queryLength) + first * 2;
+}
+
+// Grid scans need only a yes/no answer. Prepare the query once and leave
+// scoring and UTF-16 highlight ranges to the visible-cell renderer.
+export function createSearchPredicate(query, mode = "fuzzy") {
+  const rawQuery = String(query ?? "").trim();
+  if (!rawQuery) return () => false;
+  if (mode === "exact") return (value) => String(value ?? "") === rawQuery;
+  const needle = rawQuery.toLowerCase();
+  if (mode === "continuous" || mode === "contains") {
+    return (value) => String(value ?? "").toLowerCase().includes(needle);
+  }
+  const chars = Array.from(needle);
+  return (value) => {
+    const text = String(value ?? "").toLowerCase();
+    return text.includes(needle)
+      || similarDistance(text, needle, chars) !== null
+      || matchSubsequence(text, needle);
+  };
 }
 
 export function matchSearchText(value, query, { mode = "fuzzy" } = {}) {
@@ -192,8 +212,8 @@ export function matchSearchText(value, query, { mode = "fuzzy" } = {}) {
   const similar = similarMatch(text, needle);
   if (similar) return similar;
 
-  const ranges = subsequenceRanges(rawText, rawQuery);
-  if (ranges.length) {
+  const ranges = [];
+  if (matchSubsequence(text, needle, ranges)) {
     return {
       matched: true,
       kind: "subsequence",

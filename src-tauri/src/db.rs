@@ -1830,7 +1830,7 @@ pub async fn read_db_page_in_database(
     session_id: &str,
     request: &TablePageRequest,
 ) -> Result<TableSessionPage, String> {
-    read_db_page_inner(pool, table, session_id, request, Some(database), None).await
+    read_db_page_inner(pool, table, session_id, request, Some(database), None, None).await
 }
 
 pub async fn read_db_page_with_perf_in_database(
@@ -1848,6 +1848,7 @@ pub async fn read_db_page_with_perf_in_database(
         session_id,
         request,
         Some(database),
+        None,
         Some((recorder, context)),
     )
     .await
@@ -2003,8 +2004,9 @@ pub async fn read_db_search_scan_page_with_perf(
             table
                 .columns
                 .iter()
-                .map(|column| {
-                    let value = mysql_text::optional_string(&row, column.column_name.as_str())
+                .enumerate()
+                .map(|(index, column)| {
+                    let value = mysql_text::optional_string(&row, index)
                         .unwrap_or(None)
                         .unwrap_or_default();
                     (column.column_name.clone(), value)
@@ -2095,12 +2097,63 @@ pub async fn read_db_table_count_in_database(
     .await
 }
 
-async fn read_db_page_inner(
+#[derive(Debug, serde::Deserialize)]
+pub struct PageAnchor {
+    column: String,
+    value: String,
+}
+
+#[derive(Debug, PartialEq)]
+enum SeekValue {
+    Signed(i64),
+    Unsigned(u64),
+}
+
+// A page hint cannot change filtering, jump semantics or ordering. Require
+// a real, single-column integer PRIMARY index, not just a unique/display key.
+fn page_seek(
+    table: &TableMeta,
+    request: &TablePageRequest,
+    anchor: Option<&PageAnchor>,
+) -> Option<(String, SeekValue)> {
+    let anchor = anchor?;
+    if request.offset.unwrap_or(0) == 0 || request.filter.is_some() || request.sort.is_some() {
+        return None;
+    }
+    let [key] = table.primary_key_order.as_slice() else {
+        return None;
+    };
+    let column = table.columns.iter().find(|c| c.column_name == *key)?;
+    if *key != anchor.column
+        || !column.is_primary_key
+        || column.is_nullable
+        || !matches!(
+            normalized_column_data_type(column).as_str(),
+            "tinyint" | "smallint" | "mediumint" | "int" | "bigint"
+        )
+    {
+        return None;
+    }
+    let value = if column.is_unsigned {
+        SeekValue::Unsigned(anchor.value.parse().ok()?)
+    } else {
+        SeekValue::Signed(anchor.value.parse().ok()?)
+    };
+    let predicate = format!(
+        " WHERE `{}`.`{}` > ?",
+        escape_ident(&table.table_name),
+        escape_ident(key)
+    );
+    Some((predicate, value))
+}
+
+pub(crate) async fn read_db_page_inner(
     pool: &MySqlPool,
     table: &TableMeta,
     session_id: &str,
     request: &TablePageRequest,
     database: Option<&str>,
+    anchor: Option<&PageAnchor>,
     perf: Option<(&PerformanceRecorder, &PerfContext)>,
 ) -> Result<TableSessionPage, String> {
     let (page, page_size) = normalize_page_request(request);
@@ -2117,7 +2170,11 @@ async fn read_db_page_inner(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let (where_sql, binds) = build_filter_sql(&table.columns, request);
+    let seek = page_seek(table, request, anchor);
+    let (where_sql, binds) = match &seek {
+        Some((predicate, _)) => (predicate.clone(), Vec::new()),
+        None => build_filter_sql(&table.columns, request),
+    };
     let table_ref = table_ref_sql(database, &table.table_name);
     // ORDER BY references the real (table-qualified) column rather than the
     // CAST(... AS CHAR) select alias. MySQL resolves an unqualified ORDER BY
@@ -2136,7 +2193,16 @@ async fn read_db_page_inner(
     for bind in &binds {
         query = query.bind(bind);
     }
-    query = query.bind(page_size as u64).bind(offset as u64);
+    // The logical offset still feeds row counts, even for a range scan.
+    if let Some((_, value)) = seek {
+        query = match value {
+            SeekValue::Signed(key) => query.bind(key),
+            SeekValue::Unsigned(key) => query.bind(key),
+        };
+        query = query.bind(page_size as u64).bind(0_u64);
+    } else {
+        query = query.bind(page_size as u64).bind(offset);
+    }
     let query_span = perf.and_then(|(recorder, context)| {
         recorder.begin_span(
             "mysql.page_sql_wait",
@@ -2174,11 +2240,12 @@ async fn read_db_page_inner(
     let (rows, null_cells) = raw_rows
         .into_iter()
         .map(|row| {
-            let mut out = HashMap::new();
+            let mut out = HashMap::with_capacity(table.columns.len());
             let mut null_columns = Vec::new();
-            for column in &table.columns {
-                let value =
-                    mysql_text::optional_string(&row, column.column_name.as_str()).unwrap_or(None);
+            // The SELECT list follows the schema exactly. Avoid a string
+            // lookup in SQLx for every cell of a wide config table.
+            for (index, column) in table.columns.iter().enumerate() {
+                let value = mysql_text::optional_string(&row, index).unwrap_or(None);
                 if value.is_none() {
                     null_columns.push(column.column_name.clone());
                 }
@@ -2212,6 +2279,68 @@ async fn read_db_page_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_seek_uses_a_bound_integer_in_index_order_or_falls_back() {
+        let mut table = TableMeta {
+            table_name: "a`b".into(),
+            table_comment: String::new(),
+            primary_key_order: vec!["id".into()],
+            columns: vec![
+                ColumnMeta::with_basic("name", "varchar(64)", "", false, false),
+                ColumnMeta::with_basic("id", "bigint unsigned", "", true, false),
+            ],
+        };
+        let mut request = TablePageRequest {
+            offset: Some(90_000),
+            ..Default::default()
+        };
+        let mut anchor: PageAnchor =
+            serde_json::from_str(r#"{"column":"id","value":"18446744073709551615"}"#).unwrap();
+        assert_eq!(
+            page_seek(&table, &request, Some(&anchor)),
+            Some((
+                " WHERE `a``b`.`id` > ?".into(),
+                SeekValue::Unsigned(u64::MAX)
+            ))
+        );
+        assert_eq!(page_seek(&table, &request, None), None);
+        anchor.value = "-2".into();
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        table.columns[1].is_unsigned = false;
+        assert_eq!(
+            page_seek(&table, &request, Some(&anchor)).unwrap().1,
+            SeekValue::Signed(-2)
+        );
+        anchor.value = "1 OR 1=1".into();
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        anchor.value = "42".into();
+        request.sort = Some(TablePageSort {
+            column_name: "id".into(),
+            descending: true,
+        });
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        request.sort = None;
+        request.filter = Some(TablePageFilter {
+            query: "a".into(),
+            mode: None,
+            columns: vec![],
+            relation: None,
+            column_filters: vec![],
+        });
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        request.filter = None;
+        request.offset = None;
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        request.offset = Some(90_000);
+        table.primary_key_order.push("name".into());
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        table.primary_key_order.truncate(1);
+        table.columns[1] = ColumnMeta::with_basic("id", "varchar(64)", "", true, false);
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+        table.primary_key_order.clear();
+        assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
+    }
 
     #[test]
     fn mysql_pool_acquire_timeout_is_bounded() {

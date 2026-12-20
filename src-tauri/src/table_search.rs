@@ -46,136 +46,167 @@ fn range_match(kind: &'static str, rank: u8, start: usize, length: usize) -> Sea
     }
 }
 
-fn levenshtein_distance(left: &str, right: &str) -> usize {
-    let left = left.chars().collect::<Vec<_>>();
-    let right = right.chars().collect::<Vec<_>>();
-    if left.is_empty() {
-        return right.len();
+// Only distances up to three can yield a similar match. Reuse one row
+// across cells and evaluate the diagonal band that can still meet the limit.
+fn bounded_distance(
+    text: &str,
+    needle: &[char],
+    limit: usize,
+    row: &mut Vec<usize>,
+) -> Option<usize> {
+    if text.chars().count().abs_diff(needle.len()) > limit {
+        return None;
     }
-    if right.is_empty() {
-        return left.len();
-    }
-    let mut previous = (0..=right.len()).collect::<Vec<_>>();
-    for (left_index, left_char) in left.iter().enumerate() {
-        let mut current = Vec::with_capacity(right.len() + 1);
-        current.push(left_index + 1);
-        for (right_index, right_char) in right.iter().enumerate() {
-            let cost = usize::from(left_char != right_char);
-            current.push(
-                (current[right_index] + 1)
-                    .min(previous[right_index + 1] + 1)
-                    .min(previous[right_index] + cost),
-            );
+    row.clear();
+    row.extend(0..=needle.len());
+    for (offset, ch) in text.chars().enumerate() {
+        let i = offset + 1;
+        let first = i.saturating_sub(limit).max(1);
+        let last = (i + limit).min(needle.len());
+        let mut diagonal = row[first - 1];
+        row[first - 1] = if first == 1 { i } else { limit + 1 };
+        let mut best = row[first - 1];
+        for j in first..=last {
+            let above = row[j];
+            row[j] = (row[j - 1] + 1)
+                .min(above + 1)
+                .min(diagonal + usize::from(ch != needle[j - 1]));
+            best = best.min(row[j]);
+            diagonal = above;
         }
-        previous = current;
+        if last < needle.len() {
+            row[last + 1] = limit + 1;
+        }
+        if best > limit {
+            return None;
+        }
     }
-    previous[right.len()]
+    let distance = row[needle.len()];
+    (distance <= limit).then_some(distance)
 }
 
-fn similar_match(text: &str, query: &str, raw_text_length: usize) -> Option<SearchTextMatch> {
-    let distance = levenshtein_distance(text, query);
-    let text_length = text.encode_utf16().count();
-    let query_length = query.encode_utf16().count();
-    let max_length = text_length.max(query_length);
-    if max_length == 0 {
-        return None;
-    }
-    let allowed_distance = if max_length <= 8 {
-        1
-    } else if max_length <= 16 {
-        2
-    } else {
-        3
-    };
-    if distance > allowed_distance || distance as f64 / max_length as f64 > 0.34 {
-        return None;
-    }
-    Some(SearchTextMatch {
-        matched: true,
-        kind: "similar",
-        rank: 3,
-        score: (distance * 100 + text_length.abs_diff(query_length)) as u64,
-        ranges: vec![SearchMatchRange {
-            start: 0,
-            end: raw_text_length,
-        }],
-    })
+struct SearchNeedle {
+    raw: String,
+    folded: String,
+    chars: Vec<char>,
+    raw_len: usize,
+    folded_len: usize,
+    exact: bool,
+    fuzzy: bool,
+    distance_row: Vec<usize>,
 }
 
-fn subsequence_ranges(text: &str, query: &str) -> Vec<SearchMatchRange> {
-    let haystack = text.to_lowercase().chars().collect::<Vec<_>>();
-    let needle = query.to_lowercase().chars().collect::<Vec<_>>();
-    let mut ranges = Vec::with_capacity(needle.len());
-    let mut cursor = 0;
-    for needle_char in needle {
-        let Some(relative_index) = haystack[cursor..]
-            .iter()
-            .position(|haystack_char| *haystack_char == needle_char)
-        else {
-            return Vec::new();
+impl SearchNeedle {
+    fn new(query: &str, mode: &str) -> Self {
+        let raw = query.trim();
+        let folded = raw.to_lowercase();
+        let exact = mode.eq_ignore_ascii_case("exact");
+        let fuzzy = !exact
+            && !mode.eq_ignore_ascii_case("continuous")
+            && !mode.eq_ignore_ascii_case("contains");
+        Self {
+            raw: raw.into(),
+            raw_len: raw.encode_utf16().count(),
+            folded_len: folded.encode_utf16().count(),
+            chars: if fuzzy {
+                folded.chars().collect()
+            } else {
+                Vec::new()
+            },
+            folded,
+            exact,
+            fuzzy,
+            distance_row: Vec::new(),
+        }
+    }
+
+    fn find(&mut self, value: &str) -> SearchTextMatch {
+        if self.raw.is_empty() {
+            return empty_match();
+        }
+        if self.exact {
+            return if value == self.raw {
+                range_match("exact", 0, 0, self.raw_len)
+            } else {
+                empty_match()
+            };
+        }
+        let text = value.to_lowercase();
+        if text == self.folded {
+            return range_match("exact", 0, 0, value.encode_utf16().count());
+        }
+        if let Some(start) = text.find(&self.folded) {
+            return if start == 0 {
+                range_match("prefix", 1, 0, self.raw_len)
+            } else {
+                range_match(
+                    "contains",
+                    2,
+                    text[..start].encode_utf16().count(),
+                    self.raw_len,
+                )
+            };
+        }
+        if !self.fuzzy {
+            return empty_match();
+        }
+        let text_len = text.encode_utf16().count();
+        let max_len = text_len.max(self.folded_len);
+        let limit = if max_len <= 8 {
+            1
+        } else if max_len <= 16 {
+            2
+        } else {
+            3
         };
-        let char_index = cursor + relative_index;
-        let start = haystack[..char_index]
-            .iter()
-            .map(|value| value.len_utf16())
-            .sum::<usize>();
-        ranges.push(SearchMatchRange {
-            start,
-            end: start + haystack[char_index].len_utf16(),
-        });
-        cursor = char_index + 1;
+        // One Unicode scalar can occupy two UTF-16 code units. Use a
+        // conservative bound before comparing scalar edit distances.
+        if text_len.abs_diff(self.folded_len) <= 2 * limit {
+            if let Some(distance) =
+                bounded_distance(&text, &self.chars, limit, &mut self.distance_row)
+            {
+                if distance as f64 / max_len as f64 <= 0.34 {
+                    return SearchTextMatch {
+                        matched: true,
+                        kind: "similar",
+                        rank: 3,
+                        score: (distance * 100 + text_len.abs_diff(self.folded_len)) as u64,
+                        ranges: vec![SearchMatchRange {
+                            start: 0,
+                            end: value.encode_utf16().count(),
+                        }],
+                    };
+                }
+            }
+        }
+        // Walk the string once, tracking the renderer's UTF-16 offsets.
+        let mut ranges = Vec::new();
+        let mut remaining = text.as_str();
+        let mut cursor = 0;
+        for &ch in &self.chars {
+            let Some(pos) = remaining.find(ch) else {
+                return empty_match();
+            };
+            let start = cursor + remaining[..pos].encode_utf16().count();
+            cursor = start + ch.len_utf16();
+            ranges.push(SearchMatchRange { start, end: cursor });
+            remaining = &remaining[pos + ch.len_utf8()..];
+        }
+        let first = ranges[0].start;
+        let gap = (cursor - first).saturating_sub(self.raw_len);
+        let extra = value.encode_utf16().count().saturating_sub(self.raw_len);
+        SearchTextMatch {
+            matched: true,
+            kind: "subsequence",
+            rank: 4,
+            score: (gap * 100 + extra + first * 2) as u64,
+            ranges,
+        }
     }
-    ranges
 }
 
 pub fn match_search_text(value: &str, query: &str, mode: &str) -> SearchTextMatch {
-    let raw_query = query.trim();
-    if raw_query.is_empty() {
-        return empty_match();
-    }
-    let raw_text_length = value.encode_utf16().count();
-    let raw_query_length = raw_query.encode_utf16().count();
-    if mode.eq_ignore_ascii_case("exact") {
-        return if value == raw_query {
-            range_match("exact", 0, 0, raw_text_length)
-        } else {
-            empty_match()
-        };
-    }
-
-    let text = value.to_lowercase();
-    let needle = raw_query.to_lowercase();
-    if text == needle {
-        return range_match("exact", 0, 0, raw_text_length);
-    }
-    if text.starts_with(&needle) {
-        return range_match("prefix", 1, 0, raw_query_length);
-    }
-    if let Some(byte_index) = text.find(&needle) {
-        let start = text[..byte_index].encode_utf16().count();
-        return range_match("contains", 2, start, raw_query_length);
-    }
-    if mode.eq_ignore_ascii_case("continuous") || mode.eq_ignore_ascii_case("contains") {
-        return empty_match();
-    }
-    if let Some(similar) = similar_match(&text, &needle, raw_text_length) {
-        return similar;
-    }
-    let ranges = subsequence_ranges(value, raw_query);
-    if ranges.is_empty() {
-        return empty_match();
-    }
-    let first = ranges[0].start;
-    let last = ranges.last().map(|range| range.end).unwrap_or(first);
-    let span = last.saturating_sub(first);
-    let gap = span.saturating_sub(raw_query_length);
-    SearchTextMatch {
-        matched: true,
-        kind: "subsequence",
-        rank: 4,
-        score: (gap * 100 + raw_text_length.saturating_sub(raw_query_length) + first * 2) as u64,
-        ranges,
-    }
+    SearchNeedle::new(query, mode).find(value)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -200,9 +231,11 @@ pub struct SearchScanBatch {
     pub complete: bool,
 }
 
+pub(crate) const FIRST_SCAN_ROWS: u32 = 128;
+
 pub struct TableSearchCursor {
-    query: String,
-    mode: String,
+    needle: SearchNeedle,
+    next_scan_rows: u32,
     columns: Vec<String>,
     identity_columns: Vec<String>,
     result_row_limit: usize,
@@ -351,8 +384,8 @@ impl TableSearchCursor {
         result_match_limit: usize,
     ) -> Self {
         Self {
-            query: query.into(),
-            mode: mode.into(),
+            needle: SearchNeedle::new(&query.into(), &mode.into()),
+            next_scan_rows: FIRST_SCAN_ROWS,
             columns,
             identity_columns,
             result_row_limit: result_row_limit.max(1),
@@ -383,18 +416,16 @@ impl TableSearchCursor {
         let mut matches = Vec::new();
         let mut consumed_rows = 0;
         for (source_row_offset, row) in rows.iter().enumerate() {
-            let mut row_matches = Vec::new();
+            let previous_matches = matches.len();
             let result_row_index = result_rows.len();
             for (column_index, column_name) in self.columns.iter().enumerate() {
-                let matched = match_search_text(
-                    row.get(column_name).map(String::as_str).unwrap_or_default(),
-                    &self.query,
-                    &self.mode,
-                );
+                let matched = self
+                    .needle
+                    .find(row.get(column_name).map(String::as_str).unwrap_or_default());
                 if !matched.matched {
                     continue;
                 }
-                row_matches.push(ScannedCellMatch {
+                matches.push(ScannedCellMatch {
                     row_index: result_row_index,
                     source_row_index: source_start + source_row_offset as u64,
                     column_index,
@@ -406,7 +437,7 @@ impl TableSearchCursor {
                 });
             }
             consumed_rows += 1;
-            if row_matches.is_empty() {
+            if matches.len() == previous_matches {
                 continue;
             }
             let row_key = self
@@ -423,13 +454,29 @@ impl TableSearchCursor {
                 .join("&");
             result_rows.push(row.clone());
             row_keys.push(row_key);
-            matches.extend(row_matches);
             if result_rows.len() >= self.result_row_limit
                 || matches.len() >= self.result_match_limit
             {
                 break;
             }
         }
+        // Increase the MySQL read size only after a full miss. Limit
+        // growth for wide rows, and reset on a hit or partially consumed page.
+        self.next_scan_rows = if matches.is_empty()
+            && !source_complete
+            && consumed_rows == self.next_scan_rows as usize
+            && self.columns.len() <= 32
+            && rows
+                .iter()
+                .flat_map(|r| r.values())
+                .map(String::len)
+                .sum::<usize>()
+                <= 256 * 1024
+        {
+            (self.next_scan_rows * 2).min(512)
+        } else {
+            FIRST_SCAN_ROWS
+        };
         self.next_source_index = source_start + consumed_rows as u64;
         self.complete = source_complete && consumed_rows == rows.len();
         SearchScanBatch {
@@ -439,6 +486,10 @@ impl TableSearchCursor {
             consumed_rows,
             complete: self.complete,
         }
+    }
+
+    pub(crate) fn mysql_scan_rows(&self) -> u32 {
+        self.next_scan_rows
     }
 
     pub fn next_source_index(&self) -> u64 {
@@ -501,6 +552,88 @@ mod tests {
             identity_columns: vec!["id".into()],
             result_row_limit: 100,
             result_match_limit: 500,
+        }
+    }
+
+    #[test]
+    fn adaptive_scans_grow_only_on_misses_and_resume_after_the_last_consumed_row() {
+        let mut cursor =
+            TableSearchCursor::new("target", "exact", vec!["v".into()], vec!["v".into()], 1, 1);
+        let miss = HashMap::from([("v".to_owned(), "miss".to_owned())]);
+        let hit = HashMap::from([("v".to_owned(), "target".to_owned())]);
+        for expected in [128, 256, 512, 512] {
+            assert_eq!(cursor.mysql_scan_rows(), expected);
+            let page = cursor.scan_batch(
+                cursor.next_source_index(),
+                &vec![miss.clone(); expected as usize],
+                false,
+            );
+            assert!(!page.complete && page.matches.is_empty());
+            assert_eq!(page.consumed_rows, expected as usize);
+        }
+        let start = cursor.next_source_index();
+        let page = cursor.scan_batch(start, &[miss, hit.clone(), hit.clone()], true);
+        assert_eq!(page.consumed_rows, 2);
+        assert!(!page.complete);
+        assert_eq!(page.matches[0].source_row_index, start + 1);
+        assert_eq!(cursor.mysql_scan_rows(), 128);
+        let end = cursor.scan_batch(start + 2, &[hit], true);
+        assert!(end.complete);
+        assert_eq!(end.matches[0].source_row_index, start + 2);
+    }
+
+    #[test]
+    fn adaptive_scans_keep_the_small_batch_for_large_values() {
+        let mut cursor =
+            TableSearchCursor::new("target", "exact", vec!["v".into()], vec![], 100, 400);
+        let row = HashMap::from([("v".to_owned(), "x".repeat(4096))]);
+        cursor.scan_batch(0, &vec![row; 128], false);
+        assert_eq!(cursor.mysql_scan_rows(), 128);
+    }
+
+    #[test]
+    fn bounded_distance_matches_full_distance_with_a_reused_row() {
+        fn reference(left: &str, right: &[char]) -> usize {
+            let mut prev: Vec<_> = (0..=right.len()).collect();
+            for (i, c) in left.chars().enumerate() {
+                let mut next = vec![i + 1];
+                for (j, &other) in right.iter().enumerate() {
+                    next.push(
+                        (prev[j + 1] + 1)
+                            .min(next[j] + 1)
+                            .min(prev[j] + usize::from(c != other)),
+                    );
+                }
+                prev = next;
+            }
+            prev[right.len()]
+        }
+        let mut buffer = Vec::new();
+        let inputs = [
+            "",
+            "a",
+            "ab",
+            "abc",
+            "bcde",
+            "猫🐈",
+            "猫猫🐈",
+            "abcde12345678",
+            "abcd312345678",
+            "abcde1234xyz",
+            "012345678901234567890",
+        ];
+        for right in inputs {
+            let chars = right.chars().collect::<Vec<_>>();
+            for left in inputs {
+                let exact = reference(left, &chars);
+                for limit in 1..=3 {
+                    assert_eq!(
+                        bounded_distance(left, &chars, limit, &mut buffer),
+                        (exact <= limit).then_some(exact),
+                        "{left:?} {right:?}, {limit}"
+                    );
+                }
+            }
         }
     }
 

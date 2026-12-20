@@ -628,3 +628,39 @@ test("next and previous navigation resume an incomplete ordinary search instead 
   assert.deepEqual(searched.searchMatches.value, [{ rowIndex: 1, columnIndex: 2 }]);
   assert.deepEqual(selected, [{ targetTab: tab, rowIndex: 1, columnIndex: 2 }]);
 });
+
+test("an in-place edit or prepend invalidates cached positions, including NULL searches", () => {
+  const tab = makeTab();
+  const edit = createEditState();
+  assert.deepEqual(findSearchMatches(edit, tab, { query: "needle" }), [{ rowIndex: 1, columnIndex: 2 }]);
+  tab.rowStore.mutateRow(1, (row) => { row.note = null; });
+  assert.deepEqual(findSearchMatches(edit, tab, { query: "needle" }), []);
+  assert.deepEqual(findSearchMatches(edit, tab, { query: "NULL" }), [{ rowIndex: 1, columnIndex: 2 }]);
+  tab.rowStore.prependPage([{ id: "0", name: "Hero", note: "first" }]);
+  assert.deepEqual(findSearchMatches(edit, tab, { query: "NULL" }), [{ rowIndex: 2, columnIndex: 2 }]);
+});
+
+test("a large scan yields to input and never selects an obsolete match", async () => {
+  const tab = makeTab();
+  tab.rows = Array.from({ length: 5000 }, (_, index) => ({ id: String(index), name: "Hero", note: "needle" }));
+  const selected = [];
+  const scheduler = manualScheduler();
+  const gate = deferred();
+  let yields = 0;
+  const search = useTableSearch(computed(() => tab), {
+    selectCellAt: (...args) => selected.push(args),
+    scheduleSearch: scheduler.schedule.bind(scheduler),
+    cancelScheduledSearch: scheduler.cancel.bind(scheduler),
+    yieldSearch: () => { yields++; return gate.promise; },
+    searchSliceMs: 0,
+  });
+  const pending = search.runTableSearch("needle");
+  scheduler.flushLatest();
+  assert.equal(yields, 1);
+  assert.equal(search.searchMatches.value.length, 0);
+  await search.runTableSearch("");
+  gate.resolve();
+  assert.equal((await pending).stale, true);
+  assert.deepEqual(selected, []);
+  assert.equal(search.searchMatches.value.length, 0);
+});

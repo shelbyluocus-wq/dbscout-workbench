@@ -1,9 +1,9 @@
 import { computed, ref, shallowRef } from "vue";
 import { columnName } from "../utils/normalize.js";
 import { remapColumnIndex } from "../utils/columnOrder.js";
-import { displayCellValue } from "../utils/cellDisplay.js";
+import { displayCellValue, storedCellValue } from "../utils/cellDisplay.js";
 import { tabRows } from "../rowStore.js";
-import { matchSearchText } from "../utils/searchMatch.js";
+import { createSearchPredicate, matchSearchText } from "../utils/searchMatch.js";
 import { getEditMutationVersion } from "../editState.js";
 import { buildRowKey } from "../utils/rowIdentity.js";
 import { createRowIndex } from "../utils/rowIndex.js";
@@ -51,52 +51,55 @@ function searchCacheSignature(editState, tab, query, mode, columns) {
   ].join("\u001e");
 }
 
-function rowsMatchScannedPrefix(previousRows, rows, scannedRows) {
-  if (!Array.isArray(previousRows)) return false;
-  const count = Math.min(scannedRows, previousRows.length, rows.length);
-  for (let index = 0; index < count; index++) {
-    if (previousRows[index] !== rows[index]) return false;
+function prepareScan(editState, tab, query, displayValue = displayCellValue) {
+  const rows = tabRows(tab);
+  const columns = searchColumnNames(tab);
+  const mode = normalizeTableFilterMode(tab.filterMode);
+  const signature = searchCacheSignature(editState, tab, query, mode, columns);
+  const prefix = tab.rowStore.prefixGeneration ?? tab.dataVersion;
+  let cache = searchCacheByTab.get(tab);
+  if (cache?.signature !== signature || cache.rows !== rows || cache.prefix !== prefix
+      || cache.displayValue !== displayValue || cache.scannedRows > rows.length) {
+    cache = { signature, rows, prefix, displayValue, scannedRows: 0, matches: [], test: createSearchPredicate(query, mode) };
+    searchCacheByTab.set(tab, cache);
   }
-  return scannedRows <= rows.length;
+
+  const custom = displayValue !== displayCellValue;
+  const optimistic = !custom && editState?.optimisticValues?.size > 0;
+  const chunkRows = Math.max(1, Math.floor(4096 / Math.max(1, columns.length)));
+  function scan(end) {
+    for (let rowIndex = cache.scannedRows; rowIndex < end; rowIndex += 1) {
+      const row = rows[rowIndex];
+      const key = optimistic ? buildRowKey(tab, row) : null;
+      for (let columnIndex = 0; columnIndex < columns.length; columnIndex += 1) {
+        const column = columns[columnIndex];
+        const value = custom ? displayValue(editState || {}, tab, row, column)
+          : optimistic ? displayCellValue(editState, tab, row, column, key)
+            : storedCellValue(row, column);
+        if (cache.test(value)) cache.matches.push({ rowIndex, columnIndex });
+      }
+    }
+    cache.scannedRows = end;
+  }
+  return { cache, scan, chunkRows };
 }
 
-function getSearchCache(tab, signature, rows) {
-  const cached = searchCacheByTab.get(tab);
-  if (cached?.signature === signature && rowsMatchScannedPrefix(cached.rows, rows, cached.scannedRows)) {
-    cached.rows = rows;
-    return cached;
-  }
-  const next = { signature, rows, scannedRows: 0, matches: [] };
-  searchCacheByTab.set(tab, next);
-  return next;
+function scanAll(editState, tab, query, displayValue) {
+  const { cache, scan } = prepareScan(editState, tab, query, displayValue);
+  if (cache.scannedRows < cache.rows.length) scan(cache.rows.length);
+  // New rows are visited in table order, so no sort is required.
+  return cache.matches;
 }
 
 export function findSearchMatches(editState, tab, options = {}) {
   const query = String(options.query ?? tab?.filter ?? "").trim();
   if (!tab || !query) return [];
-  const columns = searchColumnNames(tab);
-  const rows = tabRows(tab);
-  const mode = normalizeTableFilterMode(tab.filterMode);
-  const displayValue = options.displayCellValue || displayCellValue;
-  const signature = searchCacheSignature(editState, tab, query, mode, columns);
-  const cache = getSearchCache(tab, signature, rows);
-  if (cache.scannedRows > rows.length) {
-    cache.scannedRows = 0;
-    cache.matches = [];
-  }
-  for (let rowIndex = cache.scannedRows; rowIndex < rows.length; rowIndex += 1) {
-    for (let columnIndex = 0; columnIndex < columns.length; columnIndex += 1) {
-      const column = columns[columnIndex];
-      const value = displayValue(editState || {}, tab, rows[rowIndex], column);
-      if (matchSearchText(value, query, { mode }).matched) {
-        cache.matches.push({ rowIndex, columnIndex });
-      }
-    }
-  }
-  cache.scannedRows = rows.length;
-  return cache.matches
-    .sort((left, right) => left.rowIndex - right.rowIndex || left.columnIndex - right.columnIndex)
+  return scanAll(editState, tab, query, options.displayCellValue)
     .map(({ rowIndex, columnIndex }) => ({ rowIndex, columnIndex }));
+}
+
+function yieldForInput() {
+  return globalThis.scheduler?.yield?.() ?? new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 export function findFirstSearchMatch(editState, tab) {
@@ -112,7 +115,7 @@ function navigationMatches(tab, editState) {
       columnIndex: resolveSearchMatchColumnIndex(tab, match),
     }));
   }
-  return findSearchMatches(editState, tab, { query });
+  return scanAll(editState, tab, query).slice();
 }
 
 export function useTableSearch(activeTab, {
@@ -127,6 +130,8 @@ export function useTableSearch(activeTab, {
   isEditing = () => false,
   getSelectedPosition = () => null,
   searchDebounceMs = 150,
+  yieldSearch = yieldForInput,
+  searchSliceMs = 6,
   scheduleSearch = (callback, delay) => setTimeout(callback, delay),
   cancelScheduledSearch = (timer) => clearTimeout(timer),
 }) {
@@ -323,6 +328,21 @@ export function useTableSearch(activeTab, {
       }
       if (runId !== searchRunId || activeTab.value !== tab) return { ok: false, stale: true };
 
+      // Leave a large scan cancellable. Reacquire its cache after yielding:
+      // a pending edit or page replacement may have invalidated the prefix.
+      for (;;) {
+        const { cache, scan, chunkRows } = prepareScan(editState, tab, query);
+        const started = performance.now();
+        while (cache.scannedRows < cache.rows.length) {
+          scan(Math.min(cache.rows.length, cache.scannedRows + chunkRows));
+          if (performance.now() - started >= searchSliceMs) break;
+        }
+        if (cache.scannedRows >= cache.rows.length) break;
+        await yieldSearch();
+        if (runId !== searchRunId || activeTab.value !== tab || tab.searchResultMode) {
+          return { ok: false, stale: true };
+        }
+      }
       const matches = refreshSearchMatches(tab);
       if (select && matches.length) {
         selectSearchMatch(tab, preferredMatchIndex(tab, 0));

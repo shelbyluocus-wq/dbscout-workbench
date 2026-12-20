@@ -1,6 +1,6 @@
 import { getOptimisticCellValue } from "../editState.js";
 import { buildRowKey } from "./rowIdentity.js";
-import { highlightSearchText, matchSearchText } from "./searchMatch.js";
+import { highlightSearchRanges, matchSearchText } from "./searchMatch.js";
 import { normalizeTableFilterMode } from "./tableFilterMode.js";
 
 const highlightCacheByTab = new WeakMap();
@@ -9,8 +9,12 @@ export function displayCellValue(editState, tab, row, column, rowKey) {
   const key = rowKey || buildRowKey(tab, row);
   const optimistic = getOptimisticCellValue(editState, tab.tableKey || tab.tableName, key, column);
   if (optimistic != null) return optimistic;
-  if (row?.[column] == null) return "NULL";
-  return String(row[column]);
+  return storedCellValue(row, column);
+}
+
+export function storedCellValue(row, column) {
+  const value = row?.[column];
+  return value == null ? "NULL" : String(value);
 }
 
 export function highlightCell(editState, tab, row, column, rowKey) {
@@ -39,7 +43,7 @@ export function highlightCellResult(editState, tab, row, column, rowKey) {
   if (cached) return cached;
   const match = matchSearchText(text, query, { mode });
   const result = match.matched
-    ? { html: highlightSearchText(text, query, { mode }), matched: true }
+    ? { html: highlightSearchRanges(text, match.ranges), matched: true }
     : { html: escapeHtml(text), matched: false };
   tabCache.set(cacheKey, result);
   return result;

@@ -3374,3 +3374,42 @@ test("clearing a relation filter preserves filterMode, refreshes exact totals, a
   assert.equal(calls.some((call) => call.command === "fetch_table_count"), true);
   await session.dispose();
 });
+
+test("sequential reads send the acknowledged BIGINT anchor only while the same page is intact", async () => {
+  const workspace = reactive(createWorkspaceState({ connectionId: "mysql-1", database: "game" }));
+  const columns = [{ column_name: "id" }, { column_name: "name" }];
+  const tab = openTableTab(workspace, { tableName: "hero", columns });
+  replaceTabPage(workspace, tab.id, {
+    sessionId: "s1", primaryKeys: ["id"], columns, rows: [{ id: "1" }],
+    totalRowsExact: false, hasMore: true,
+  });
+  const calls = [];
+  const session = useTableSession(workspace, async (command, args) => {
+    assert.equal(command, "fetch_table_page");
+    calls.push(args);
+    const id = (9007199254740991n + 2n * BigInt(calls.length)).toString();
+    return {
+      primaryKeys: ["id"], columns, rows: [{ id, name: "hero" }],
+      totalRowsExact: false, hasMore: true, page: args.request.page,
+    };
+  }, { statusText: ref("") });
+  const next = async () => {
+    assert.equal(await session.loadNextPage(tab), true);
+    return calls.at(-1);
+  };
+  assert.equal((await next()).afterPrimaryKey, undefined);
+  const second = await next();
+  assert.deepEqual(second.afterPrimaryKey, { column: "id", value: "9007199254740993" });
+  assert.equal(second.request.offset, 2);
+  tab.rowStore.mutateRow(0, (row) => { row.name = "edited"; });
+  assert.equal((await next()).afterPrimaryKey, undefined);
+  tab.sessionId = "new";
+  assert.equal((await next()).afterPrimaryKey, undefined);
+  tab.sort = { columnName: "id", descending: true };
+  assert.equal((await next()).afterPrimaryKey, undefined);
+  tab.sort = null;
+  assert.equal((await next()).afterPrimaryKey, undefined);
+  tab.searchFilterActive = true;
+  tab.filter = "hero";
+  assert.equal((await next()).afterPrimaryKey, undefined);
+});

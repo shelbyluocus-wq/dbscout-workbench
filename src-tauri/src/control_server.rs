@@ -1091,6 +1091,7 @@ async fn read_table_for_xlsx(
             let next = crate::commands::fetch_table_page(
                 session_id.clone(),
                 Some(page_request(page)),
+                None,
                 crate::perf::PerfContext::default(),
                 app.state::<AppState>(),
             )

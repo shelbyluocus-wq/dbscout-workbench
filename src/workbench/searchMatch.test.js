@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 import {
   compareSearchMatches,
+  createSearchPredicate,
   contiguousSearchPreview,
   highlightSearchExcerpt,
   highlightSearchRanges,
@@ -254,4 +255,15 @@ test("findSearchRanges and replaceSearchText honor wholeCell option", () => {
     replaceSearchText("Hero", "hero", "Boss", { wholeCell: true, caseSensitive: true }),
     { text: "Hero", replacedCount: 0 },
   );
+});
+
+test("the scan predicate agrees with ranked matching, including Unicode and typo thresholds", () => {
+  for (const mode of ["exact", "contains", "continuous", "fuzzy"]) {
+    for (const query of ["", " Hero ", "hrp", "🐈", "宝石", "İ", "i", "databxse", "abcd1234", "NULL"]) {
+      const testCell = createSearchPredicate(query, mode);
+      for (const value of ["", null, 0, "NULL", "Hero", "HeroProp", "hero", "İstanbul", "猫🐈咪", "宝石", "宝贵的石头", "database", "abcx1234", "abxy1234"]) {
+        assert.equal(testCell(value), matchSearchText(value, query, { mode }).matched, JSON.stringify({ mode, query, value }));
+      }
+    }
+  }
 });
