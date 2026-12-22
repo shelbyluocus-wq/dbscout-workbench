@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { nextListSelection } from "../utils/listSelection.js";
 import { filterTablesByKeywords } from "../utils/tableKeywordSearch.js";
+import { compareNatural } from "../utils/naturalOrder.js";
 
 export const HOME_SORT_MODES = Object.freeze({
   nameAsc: "nameAsc",
@@ -73,16 +74,12 @@ function normalizeTable(table, index) {
   };
 }
 
-// One shared collator: same ordering as localeCompare with these options,
-// without rebuilding locale data on every comparison.
-const textCollator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-
 function compareName(left, right) {
-  return textCollator.compare(left.tableName, right.tableName);
+  return compareNatural(left.tableName, right.tableName);
 }
 
 function compareComment(left, right) {
-  return textCollator.compare(left.tableComment, right.tableComment);
+  return compareNatural(left.tableComment, right.tableComment);
 }
 
 function compareFieldCount(left, right) {

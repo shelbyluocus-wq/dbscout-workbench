@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { TERMINAL_THEME } from "../utils/terminalTheme.js";
 import { t } from "../i18n/index.js";
 
 const props = defineProps({
@@ -177,29 +178,7 @@ onMounted(() => {
     fontFamily: "'Cascadia Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, 'Courier New', monospace",
     fontSize: props.fontSize,
     lineHeight: 1.35,
-    theme: {
-      background: "#12151b",
-      foreground: "#e2e8f0",
-      cursor: "#60a5fa",
-      cursorAccent: "#12151b",
-      selectionBackground: "rgba(96, 165, 250, 0.28)",
-      black: "#1e2430",
-      red: "#f87171",
-      green: "#4ade80",
-      yellow: "#facc15",
-      blue: "#60a5fa",
-      magenta: "#c084fc",
-      cyan: "#38bdf8",
-      white: "#e2e8f0",
-      brightBlack: "#64748b",
-      brightRed: "#fca5a5",
-      brightGreen: "#86efac",
-      brightYellow: "#fde047",
-      brightBlue: "#93c5fd",
-      brightMagenta: "#d8b4fe",
-      brightCyan: "#7dd3fc",
-      brightWhite: "#f8fafc",
-    },
+    theme: TERMINAL_THEME,
   });
   fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);

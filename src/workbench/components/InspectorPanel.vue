@@ -24,7 +24,9 @@ import { createSettledReveal, visibleTargetScrollDelta } from "../utils/inspecto
 import { highlightSearchText } from "../utils/searchMatch.js";
 import { createTableMentionIndex } from "../utils/tableMentions.js";
 import { useAliases } from "../composables/aliasStore.js";
+import { useDatabaseGaze } from "../composables/databaseGaze.js";
 import ConfigRelationsPanel from "./ConfigRelationsPanel.vue";
+import DatabasePortrait from "./DatabasePortrait.vue";
 import TableMentionText from "./TableMentionText.vue";
 
 const props = defineProps({
@@ -53,6 +55,7 @@ const emit = defineEmits([
 ]);
 
 const { databaseLabel } = useAliases();
+const { portrait } = useDatabaseGaze();
 
 const inspectorRef = ref(null);
 const schemaListRef = ref(null);
@@ -331,7 +334,8 @@ watch(
     @transitioncancel="onPanelTransitionEnd"
     @contextmenu.prevent.stop="emit('contextmenu', $event, selectedTextWithin(inspectorRef))"
   >
-    <div v-if="!hasTableContext" class="wb-inspector-empty">
+    <DatabasePortrait v-if="!hasTableContext && portrait" :key="portrait.id" :portrait="portrait" />
+    <div v-else-if="!hasTableContext" class="wb-inspector-empty">
       <Table2 class="wb-inspector-empty-icon" :size="22" :stroke-width="1.6" aria-hidden="true" />
       <strong>{{ t('m_88ac482e6e23') }}</strong>
       <span>{{ t('inspector.emptyHint') }}</span>

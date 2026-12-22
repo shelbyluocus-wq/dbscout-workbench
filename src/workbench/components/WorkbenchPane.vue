@@ -48,6 +48,7 @@ import DataGrid from "./DataGrid.vue";
 import TableDesignEditor from "./TableDesignEditor.vue";
 import CellDetailPanel from "./CellDetailPanel.vue";
 import DatabaseHome from "./DatabaseHome.vue";
+import SleepingEye from "./SleepingEye.vue";
 const SqlQueryWorkspace = defineAsyncComponent(() => import("./SqlQueryWorkspace.vue"));
 const SqlQueryLibrary = defineAsyncComponent(() => import("./SqlQueryLibrary.vue"));
 const TableFolderPage = defineAsyncComponent(() => import("./TableFolderPage.vue"));
@@ -88,6 +89,7 @@ const props = defineProps({
   leftEdge: { type: Boolean, default: true },
   rightEdge: { type: Boolean, default: true },
   topEdge: { type: Boolean, default: true },
+  bottomEdge: { type: Boolean, default: true },
 });
 
 const emit = defineEmits([
@@ -2136,6 +2138,7 @@ onMounted(() => emitPaneState());
         'is-left-edge-pane': leftEdge,
         'is-right-edge-pane': rightEdge,
         'is-top-edge-pane': topEdge,
+        'is-bottom-edge-pane': bottomEdge,
       }"
       data-tauri-drag-region
     >
@@ -2390,12 +2393,7 @@ onMounted(() => emitPaneState());
         </button>
       </div>
       <div class="wb-empty-content">
-        <svg class="wb-empty-icon" viewBox="0 0 48 48" aria-hidden="true">
-          <rect x="6" y="8" width="36" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
-          <line x1="6" y1="16" x2="42" y2="16" stroke="currentColor" stroke-width="2"/>
-          <line x1="14" y1="24" x2="34" y2="24" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>
-          <line x1="14" y1="30" x2="28" y2="30" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>
-        </svg>
+        <SleepingEye />
         <strong>{{ t('m_e3dda0a00b28') }}</strong>
         <span>{{ t('m_a47d889ebe6e') }}</span>
       </div>

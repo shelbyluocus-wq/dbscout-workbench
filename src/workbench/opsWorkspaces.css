@@ -1047,16 +1047,8 @@
   color: var(--wb-code-key);
 }
 
+/* Stays a table cell, so its hairline meets the rest of the row. */
 .wb-redis-item-value-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wb-redis-item-value-text {
-  flex: 1 1 auto;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1068,7 +1060,8 @@
 }
 
 .wb-redis-json-tag {
-  flex: none;
+  display: inline-block;
+  margin-right: 6px;
   padding: 0 5px;
   border: 1px solid var(--wb-hit-value-border);
   border-radius: 4px;
@@ -1418,8 +1411,8 @@
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--wb-border);
-  background: #12151b;
-  color: #dce3ee;
+  background: var(--wb-terminal-surface);
+  color: var(--wb-terminal-text);
   overflow: hidden;
 }
 
@@ -1439,7 +1432,10 @@
   height: 100%;
 }
 
-.wb-ssh-xterm-host .xterm-viewport {
+/* xterm paints whatever its rows leave over black. */
+.wb-ssh-xterm-host .xterm-viewport,
+.wb-ssh-xterm-host .xterm-scrollable-element {
+  background-color: transparent !important;
   scrollbar-width: thin;
 }
 
@@ -1456,8 +1452,8 @@
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 6px;
-  background: rgba(30, 35, 45, 0.9);
-  color: #cbd5e1;
+  background: color-mix(in srgb, var(--wb-terminal-text) 12%, var(--wb-terminal-surface));
+  color: var(--wb-terminal-text);
   cursor: pointer;
 }
 
@@ -1627,7 +1623,7 @@
 .wb-ops-data-table td.is-right { text-align: right; }
 
 .wb-ops-data-table th.is-rank,
-.wb-ops-data-table td.is-rank { width: 42px; color: var(--wb-quiet-text); }
+.wb-ops-data-table td.is-rank { width: 52px; color: var(--wb-quiet-text); white-space: nowrap; }
 
 .wb-ops-data-table td.is-param-col { width: 260px; color: var(--wb-secondary-text); }
 
@@ -1826,8 +1822,8 @@
   overflow: auto;
   border: 1px solid var(--wb-border);
   border-radius: 8px;
-  background: #12151b;
-  color: #cbd5e1;
+  background: var(--wb-terminal-surface);
+  color: var(--wb-terminal-text);
   font-family: var(--wb-font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
   font-size: var(--wb-fs-caption);
   line-height: 1.45;

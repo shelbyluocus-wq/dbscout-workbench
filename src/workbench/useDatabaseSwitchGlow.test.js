@@ -119,10 +119,12 @@ test("switch glow requires the next tab to exist", () => {
 
 test("switch glow play publishes a playback record and auto-clears it", async () => {
   const glow = createDatabaseSwitchGlow({ duration: 10 });
-  glow.play({ service: "3区", label: "商城库", markerColor: "#0d9488" });
+  glow.play({ service: "3区", label: "商城库", markerColor: "#0d9488", database: "shop_db", eyeColor: "#d97706" });
   assert.equal(glow.playback.value?.service, "3区");
   assert.equal(glow.playback.value?.label, "商城库");
   assert.equal(glow.playback.value?.markerColor, "#0d9488");
+  // The eye that opens is the database's own, whatever alias the label shows.
+  assert.deepEqual([glow.playback.value?.database, glow.playback.value?.eyeColor], ["shop_db", "#d97706"]);
 
   const firstId = glow.playback.value.id;
   glow.play({ service: "生产库", label: "另一个库" });

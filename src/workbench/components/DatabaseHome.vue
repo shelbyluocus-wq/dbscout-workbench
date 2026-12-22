@@ -33,11 +33,14 @@ import { createHomepageTypeahead } from "../composables/useHomepageTypeahead.js"
 import { useConfirm } from "../composables/useConfirm.js";
 import { useShortcuts } from "../composables/useShortcuts.js";
 import { useTableFolderStore } from "../composables/tableFolderStore.js";
+import { useDatabaseGaze } from "../composables/databaseGaze.js";
+import { useWallpaper } from "../composables/useWallpaper.js";
 import { createHomepageSelectionDismissal } from "../homepageSelectionDismissal.js";
 import { highlightSearchRanges } from "../utils/searchMatch.js";
 import { connectionHasCapability } from "../utils/connectionKinds.js";
 import { formatShortcutForPlatform } from "../utils/desktopPlatform.js";
 import { focusMenuItem, handleMenuKeydown } from "../utils/menuKeyboard.js";
+import { freshTableNames } from "../utils/databaseIris.js";
 import {
   confirmOpeningTables,
   createSelectionRecall,
@@ -46,6 +49,7 @@ import {
   isPlainSelectionEvent,
   selectionOpenPlan,
 } from "../utils/listSelection.js";
+import DatabaseIris from "./DatabaseIris.vue";
 import DatabaseTableList from "./DatabaseTableList.vue";
 import { databaseDecorationIconComponent } from "./databaseDecorationIcons.js";
 import ToolbarActionIcon from "./ToolbarActionIcon.vue";
@@ -178,6 +182,39 @@ const databaseDecoration = computed(() => (
   getDatabaseDecoration(props.tab.connectionId, props.tab.database)
 ));
 const databaseHomeIcon = computed(() => databaseDecorationIconComponent(databaseDecoration.value?.icon));
+// The database's own eye stands in the header until somebody picks an icon.
+const { appearance } = useWallpaper();
+const { gaze, present, withdraw, lookAt } = useDatabaseGaze();
+const freshNames = computed(() => new Set(freshTableNames(controller.tables.value)));
+const portraitId = computed(() => `${props.tab.id}\u001f${props.tab.connectionId}\u001f${props.tab.database}`);
+watch(
+  () => (props.active && props.visible && !homeLoading.value && props.tab.database ? {
+    id: portraitId.value,
+    connectionId: props.tab.connectionId,
+    name: props.tab.database,
+    title: databaseName.value,
+    tables: controller.tables.value,
+    freshNames: freshNames.value,
+    color: databaseDecoration.value?.color || "",
+    select: selectFromPortrait,
+  } : null),
+  (portrait, previous) => {
+    if (portrait) present(portrait);
+    else if (previous) withdraw(previous.id);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => withdraw(portraitId.value));
+// One listener for the whole list; the eye repaints only when the row changes.
+function pointAtRow(event) {
+  const name = event.target?.closest?.("[data-table-name]")?.dataset.tableName || "";
+  if (name !== gaze.table || gaze.from !== "list") lookAt(name, "list");
+}
+const pointedFromEye = computed(() => (gaze.from === "eye" ? gaze.table : ""));
+function selectFromPortrait(name) {
+  selectTable(name);
+  nextTick(() => tableListRef.value?.scrollTableIntoView?.(name, { block: "nearest" }));
+}
 const databaseHomeDecorationStyle = computed(() => {
   const decoration = databaseDecoration.value;
   const textColor = databaseTextColorCss(decoration?.textColor);
@@ -967,7 +1004,16 @@ defineExpose({ copySelection, pasteTables, focusSearch, refresh });
   >
     <header class="wb-dbhome-header">
       <div class="wb-dbhome-title">
-        <component :is="databaseHomeIcon" :size="18" class="wb-dbhome-title-icon" aria-hidden="true" />
+        <component :is="databaseHomeIcon" v-if="databaseDecoration?.icon" :size="20" class="wb-dbhome-title-icon" aria-hidden="true" />
+        <DatabaseIris
+          v-else
+          class="wb-dbhome-title-iris"
+          :name="tab.database || ''"
+          :tables="controller.tables.value"
+          :color="databaseDecoration?.color || ''"
+          :dark="appearance === 'dark'"
+          :size="32"
+        />
         <div>
           <h2 :title="databaseTitle">{{ databaseName }}</h2>
           <p v-if="homeLoading">{{ t('m_133b5069fbfb') }}</p>
@@ -1105,6 +1151,8 @@ defineExpose({ copySelection, pasteTables, focusSearch, refresh });
       :typeahead-query="typeahead.query.value"
       :selected-names="controller.selectedNames.value"
       :favorite-names="favoriteTableNames"
+      :fresh-names="freshNames"
+      :pointed-name="pointedFromEye"
       :database-decoration="databaseDecoration"
       :renaming-name="controller.renamingName.value"
       :rename-draft="controller.renameDraft.value"
@@ -1113,6 +1161,8 @@ defineExpose({ copySelection, pasteTables, focusSearch, refresh });
       :sort-state="controller.sortState.value"
       :read-only="readOnly"
       :busy="busy"
+      @pointerover="pointAtRow"
+      @pointerleave="lookAt('', 'list')"
       @select-table="selectTable"
       @open-selection="openSelection"
       @activate-row="activateRow"

@@ -7,8 +7,8 @@
   --wb-fs-title: 14px;
   --wb-fs-heading: 16px;
   --wb-fs-display: 20px;
-  --wb-root-background-light: #eaebed;
-  --wb-root-background-dark: #0c0c0e;
+  --wb-root-background-light: #e7eceb;
+  --wb-root-background-dark: #0a0d0d;
   --wb-root-background: var(--wb-root-background-light);
   --wb-text-cursor-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='24' viewBox='0 0 17 24'%3E%3Cpath d='M8.5 3v18M5.5 3h6M5.5 21h6' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M8.5 3v18M5.5 3h6M5.5 21h6' fill='none' stroke='%231a1c20' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") 8 12;
   --wb-text-cursor-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='24' viewBox='0 0 17 24'%3E%3Cpath d='M8.5 3v18M5.5 3h6M5.5 21h6' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M8.5 3v18M5.5 3h6M5.5 21h6' fill='none' stroke='%23e2e4e8' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") 8 12;
@@ -19,46 +19,49 @@
   --wb-fill-handle-left: -5px;
   --wb-fill-handle-top: -6px;
   --wb-fill-handle-size: 6px;
-  --wb-accent: #4a5568;
-  --wb-accent-soft: rgba(74, 85, 104, 0.08);
-  --wb-accent-strong: #2d3748;
+  --wb-accent: #0c7267;
+  --wb-accent-soft: rgba(12, 114, 103, 0.09);
+  --wb-accent-strong: #0a5a52;
   /* User-configurable highlight color for the selected cell's row/column (#2).
      --wb-cell-highlight-custom is set at runtime by the settings color picker. */
-  --wb-cell-highlight: var(--wb-cell-highlight-custom, #3b82f6);
+  --wb-cell-highlight: var(--wb-cell-highlight-custom, #14a090);
   /* 切库流光特效颜色：--wb-glow-custom 由设置抽屉取色器在运行时写入 */
-  --wb-glow-color: var(--wb-glow-custom, #3b82f6);
+  --wb-glow-color: var(--wb-glow-custom, #14a090);
   --wb-field-comment-text: var(--wb-field-comment-custom, var(--wb-remark-text));
-  --wb-border: rgba(0, 0, 0, 0.08);
-  --wb-border-strong: rgba(0, 0, 0, 0.14);
-  --wb-line: rgba(0, 0, 0, 0.06);
-  --wb-window: #e5e8eb;
-  --wb-chrome-surface: #f6f6f4;
-  /* Codex 式内嵌画布：页签条/工具条/网格/数据行统一为一块柔和浅色画布，
-     chrome（侧栏/标题栏/检查器）保持中间调，形成"凹框 / 凸内容"层次 */
-  --wb-workspace-mist: #f9f9f7;
-  --wb-workspace-mist-raised: #f9f9f7;
-  --wb-workspace-mist-canvas: #f9f9f7;
-  --wb-workspace-mist-border: rgba(45, 55, 72, 0.22);
-  --wb-split-line: rgba(45, 55, 72, 0.22);
+  --wb-border: rgba(16, 44, 42, 0.11);
+  --wb-border-strong: rgba(16, 44, 42, 0.2);
+  --wb-line: rgba(16, 44, 42, 0.075);
+  --wb-window: #e4eae9;
+  --wb-chrome-surface: #e9eeed;
+  /* 内容是一张浮在外框上的纸：页签条以下、检查器都落在这一张画布上，
+     chrome（侧栏/标题栏/四周留边）保持中间调 */
+  --wb-workspace-mist: #fbfcfb;
+  --wb-workspace-mist-raised: #fbfcfb;
+  --wb-workspace-mist-canvas: #fbfcfb;
+  --wb-workspace-mist-border: rgba(18, 50, 48, 0.17);
+  --wb-split-line: rgba(18, 50, 48, 0.14);
   --wb-glass: rgba(255, 255, 255, 0.72);
   --wb-glass-strong: rgba(255, 255, 255, 0.86);
-  --wb-glass-muted: rgba(245, 246, 248, 0.6);
-  --wb-surface: rgba(255, 255, 255, 0.92);
+  --wb-glass-muted: rgba(244, 247, 246, 0.6);
+  --wb-surface: rgba(255, 255, 255, 0.94);
   /* 浮层菜单表面：浅色下接近不透明，避免菜单半透明透出背后的网格内容 */
-  --wb-menu-surface: rgba(255, 255, 255, 0.98);
-  --wb-grid-header: #eff1f4;
-  --wb-grid-row: #f9f9f7;
-  --wb-grid-row-alt: #f5f6f7;
+  --wb-menu-surface: rgba(253, 254, 253, 0.985);
+  --wb-grid-header: #f2f5f4;
+  --wb-grid-row: #fbfcfb;
+  --wb-grid-row-alt: #f6f8f7;
   /* 真实 NULL 单元格的淡色标记浓度（linear-gradient 叠在行背景上） */
-  --wb-null-cell-tint: color-mix(in srgb, var(--wb-quiet-text) 7%, transparent);
-  --wb-text: #1a1c20;
-  --wb-muted: #4a4d52;
+  --wb-null-cell-tint: color-mix(in srgb, var(--wb-quiet-text) 6%, transparent);
+  --wb-text: #17201f;
+  --wb-muted: #434d4c;
   --wb-font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   --wb-font-weight-ui: 400;
-  --wb-identifier-text: #1a1c20;
-  --wb-type-text: #4a5568;
-  --wb-remark-text: #3f4650;
-  --wb-database-text: #1a1c20;
+  /* Code. The interface's own Chinese faces stand before the generic one, which
+     would set Chinese in a bitmap Song on Windows. */
+  --wb-font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", monospace;
+  --wb-identifier-text: #17201f;
+  --wb-type-text: #3d605b;
+  --wb-remark-text: #3b4746;
+  --wb-database-text: #17201f;
   --wb-database-name-slate: #475569;
   --wb-database-name-teal: #0d6d65;
   --wb-database-name-blue: #1d4ed8;
@@ -67,21 +70,21 @@
   --wb-database-name-orange: #9a3412;
   --wb-database-name-rose: #9f1239;
   --wb-database-name-green: #166534;
-  --wb-quiet-text: #4f5661;
+  --wb-quiet-text: #4d5857;
   --wb-danger: #c42b2b;
   --wb-danger-control: #c42b2b;
   --wb-danger-control-hover: #a82424;
   --wb-danger-control-text: #ffffff;
   --wb-scrollbar-size: 10px;
   --wb-scrollbar-track: transparent;
-  --wb-scrollbar-thumb: rgba(0, 0, 0, 0.22);
-  --wb-scrollbar-thumb-hover: rgba(0, 0, 0, 0.34);
-  --wb-shadow: 0 14px 32px rgba(0, 0, 0, 0.1);
-  --wb-control-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
-  --wb-floating-border: rgba(0, 0, 0, 0.05);
-  --wb-inset-line: rgba(0, 0, 0, 0.05);
-  --wb-floating-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
-  --wb-floating-shadow-strong: 0 10px 28px rgba(0, 0, 0, 0.14);
+  --wb-scrollbar-thumb: rgba(16, 44, 42, 0.2);
+  --wb-scrollbar-thumb-hover: rgba(16, 44, 42, 0.34);
+  --wb-shadow: 0 14px 32px rgba(13, 38, 36, 0.12);
+  --wb-control-shadow: 0 1px 1px rgba(13, 38, 36, 0.05);
+  --wb-floating-border: rgba(16, 44, 42, 0.1);
+  --wb-inset-line: rgba(16, 44, 42, 0.06);
+  --wb-floating-shadow: 0 1px 2px rgba(13, 38, 36, 0.06), 0 12px 32px -6px rgba(13, 38, 36, 0.18);
+  --wb-floating-shadow-strong: 0 2px 4px rgba(13, 38, 36, 0.06), 0 24px 56px -12px rgba(13, 38, 36, 0.28);
   --wb-pane-collapse-duration: 0.28s;
   --wb-pane-collapse-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Shared motion scale: state feedback stays within 120-240ms. */
@@ -103,14 +106,25 @@
   --wb-titlebar-height: 40px;
   --wb-main-min-width: 400px;
   --wb-workspace-corner-radius: 12px;
-  --wb-main-sheet-shadow: 0 1px 2px rgba(45, 55, 72, 0.04), 0 12px 32px rgba(45, 55, 72, 0.07);
+  /* What floats above the sheet is rounded like it: menus and popovers a
+     little tighter, dialogs a little wider. */
+  --wb-radius-menu: 10px;
+  --wb-radius-dialog: 14px;
+  /* The frame shows on every side of the content sheet: this much of it to
+     the right of and below the sheet, the title bar above, the rail beside. */
+  --wb-frame-gutter: 8px;
+  --wb-main-sheet-shadow: 0 1px 2px rgba(13, 38, 36, 0.06), 0 10px 30px -8px rgba(13, 38, 36, 0.16);
   /* 外框（页签条）投向画布的"虚影"：默认无，设计调试面板可实时调强度 */
   --wb-frame-shadow: none;
   --wb-row-index-width: 38px;
   --wb-tab-curve-size: 8px;
-  --wb-accent-control: #3d4856;
-  --wb-accent-control-hover: #2d3748;
-  --wb-accent-control-busy: #2d3748;
+  /* Around a field that has the caret: its border takes the accent, this is
+     the soft halo outside it. Declared per appearance, because a variable
+     keeps the accent of the element that declares it. */
+  --wb-field-ring: 0 0 0 3px color-mix(in srgb, var(--wb-accent) 20%, transparent);
+  --wb-accent-control: #0d6f64;
+  --wb-accent-control-hover: #0a5b52;
+  --wb-accent-control-busy: #0a4f48;
   --wb-accent-control-text: #ffffff;
   --wb-window-background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(234, 235, 237, 0.45)),
@@ -118,64 +132,63 @@
   --wb-control: rgba(255, 255, 255, 0.75);
   --wb-control-hover: rgba(255, 255, 255, 0.95);
   --wb-control-inset: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  --wb-disabled: #6f7782;
+  --wb-disabled: #6c7675;
   --wb-pane-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
-  --wb-pane-header: rgba(233, 236, 240, 0.8);
-  --wb-tree-surface: rgba(226, 230, 235, 0.72);
-  --wb-tree-text: #3a3d42;
-  --wb-tree-guide: rgba(0, 0, 0, 0.1);
-  --wb-secondary-text: #4a4d52;
-  --wb-window-control-text: #343941;
-  --wb-window-control-text-hover: #111827;
-  --wb-window-control-hover: rgba(45, 55, 72, 0.11);
-  --wb-window-control-active: rgba(45, 55, 72, 0.12);
-  --wb-window-control-active-hover: rgba(45, 55, 72, 0.15);
-  --wb-field-surface: rgba(255, 255, 255, 0.6);
-  --wb-field-placeholder: #5f6670;
-  --wb-overlay: rgba(0, 0, 0, 0.35);
-  --wb-dialog-surface: rgba(250, 251, 252, 0.98);
+  --wb-pane-header: rgba(233, 239, 238, 0.8);
+  --wb-tree-surface: rgba(226, 233, 232, 0.72);
+  --wb-tree-text: #36403f;
+  --wb-tree-guide: rgba(16, 44, 42, 0.12);
+  --wb-secondary-text: #434d4c;
+  --wb-window-control-text: #333d3c;
+  --wb-window-control-text-hover: #0f1716;
+  --wb-window-control-hover: rgba(16, 52, 49, 0.1);
+  --wb-window-control-active: rgba(16, 52, 49, 0.12);
+  --wb-window-control-active-hover: rgba(16, 52, 49, 0.16);
+  --wb-field-surface: rgba(255, 255, 255, 0.72);
+  --wb-field-placeholder: #5d6867;
+  --wb-overlay: rgba(18, 38, 38, 0.2);
+  --wb-dialog-surface: rgba(252, 253, 252, 0.99);
   --wb-tab-surface: rgba(255, 255, 255, 0.56);
-  --wb-tab-border: rgba(45, 55, 72, 0.11);
-  --wb-tab-hover-border: rgba(45, 55, 72, 0.18);
+  --wb-tab-border: rgba(18, 50, 48, 0.13);
+  --wb-tab-hover-border: rgba(18, 50, 48, 0.2);
   --wb-tab-active: rgba(255, 255, 255, 0.94);
-  --wb-tab-active-border: rgba(45, 55, 72, 0.2);
-  --wb-glass-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(250, 251, 252, 0.88) 100%);
+  --wb-tab-active-border: rgba(18, 50, 48, 0.22);
+  --wb-glass-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(250, 252, 251, 0.88) 100%);
   --wb-glass-haze-strength: 20%;
   --wb-glass-highlight: rgba(255, 255, 255, 0.95);
-  --wb-tab-close-text: #343941;
-  --wb-tab-close-text-hover: #111827;
-  --wb-tab-close-hover: rgba(74, 85, 104, 0.16);
-  --wb-tab-close-border: rgba(74, 85, 104, 0.28);
+  --wb-tab-close-text: #333d3c;
+  --wb-tab-close-text-hover: #0f1716;
+  --wb-tab-close-hover: rgba(16, 60, 56, 0.14);
+  --wb-tab-close-border: rgba(16, 60, 56, 0.26);
   --wb-table-surface: rgba(255, 255, 255, 0.95);
-  --wb-toolbar-surface: rgba(247, 248, 250, 0.85);
-  --wb-grid-canvas: rgba(252, 253, 254, 0.95);
-  --wb-grid-loading: rgba(250, 251, 252, 0.9);
+  --wb-toolbar-surface: rgba(248, 250, 249, 0.85);
+  --wb-grid-canvas: rgba(252, 254, 253, 0.95);
+  --wb-grid-loading: rgba(250, 252, 251, 0.9);
   --wb-cell-editor: #ffffff;
   --wb-row-hover: color-mix(in srgb, var(--wb-accent) 12%, var(--wb-grid-row));
   --wb-row-selected: color-mix(in srgb, var(--wb-accent) 20%, var(--wb-grid-row));
   --wb-row-selected-hover: color-mix(in srgb, var(--wb-accent) 24%, var(--wb-grid-row));
   --wb-index-active: color-mix(in srgb, var(--wb-accent) 8%, var(--wb-grid-row));
-  --wb-sql-keyword: #7a238f;
-  --wb-sql-string: #087443;
-  --wb-sql-number: #9a4b00;
-  --wb-sql-comment: #5f6875;
-  --wb-sql-type: #245ea8;
-  --wb-sql-function: #6b43a5;
-  --wb-sql-operator: #545c68;
-  --wb-sql-identifier: #20242b;
+  /* The SSH terminal stays dark in both appearances (utils/terminalTheme.js). */
+  --wb-terminal-surface: #0b1010;
+  --wb-terminal-text: #e8e3d8;
+  --wb-sql-keyword: var(--wb-accent-strong);
+  --wb-sql-string: #8a5300;
+  --wb-sql-number: #a23f13;
+  --wb-sql-comment: #5d6967;
+  --wb-sql-type: #2a5f8c;
+  --wb-sql-function: #64499a;
+  --wb-sql-operator: #4c5857;
+  --wb-sql-identifier: #17201f;
   --wb-sql-invalid: #b42318;
   --wb-sql-match: color-mix(in srgb, #d89a00 32%, var(--wb-table-surface));
-  --wb-grid-heading: #1a1c20;
+  --wb-grid-heading: #17201f;
   --wb-insert-row: color-mix(in srgb, var(--wb-warning-surface) 62%, var(--wb-grid-row));
   --wb-insert-active: color-mix(in srgb, var(--wb-warning-surface) 78%, var(--wb-grid-row));
   --wb-insert-unsaved-accent: color-mix(in srgb, var(--wb-warning-border) 78%, var(--wb-accent));
   --wb-insert-selected: color-mix(in srgb, var(--wb-accent) 8%, var(--wb-insert-active));
-  --wb-index-surface: #f1f2f4;
-  --wb-empty-text: #646870;
-  --wb-empty-surface:
-    linear-gradient(to right, rgba(100, 105, 115, 0.1) 1px, transparent 1px) 0 0 / 22px 22px,
-    linear-gradient(to bottom, rgba(100, 105, 115, 0.1) 1px, transparent 1px) 0 0 / 22px 22px,
-    rgba(255, 255, 255, 0.4);
+  --wb-index-surface: #f3f6f5;
+  --wb-empty-text: #5a6564;
   --wb-detail-surface: rgba(255, 255, 255, 0.8);
   --wb-status-surface: rgba(255, 255, 255, 0.8);
   --wb-danger-surface: rgba(255, 230, 230, 0.9);
@@ -187,7 +200,9 @@
   --wb-success-text: #1f6640;
   --wb-success-surface: rgba(46, 125, 79, 0.12);
   --wb-success-border: rgba(46, 125, 79, 0.35);
-  --wb-mark-surface: rgba(255, 196, 0, 0.55);
+  --wb-mark-surface: rgba(240, 173, 58, 0.42);
+  /* A date or name that changed recently. */
+  --wb-fresh-text: #824900;
   --wb-search-cell-surface: rgba(255, 226, 88, 0.18);
   --wb-hit-table-name-text: #315f93;
   --wb-hit-table-name-bg: #e8f1fb;
@@ -215,8 +230,8 @@
   background: var(--wb-window);
   color: var(--wb-text);
   /* Quick Open 浮层遮罩与阴影（浅色） */
-  --wb-quick-open-overlay: rgba(0, 0, 0, 0.38);
-  --wb-quick-open-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+  --wb-quick-open-overlay: rgba(18, 38, 38, 0.2);
+  --wb-quick-open-shadow: 0 2px 6px rgba(13, 38, 36, 0.08), 0 32px 72px -16px rgba(13, 38, 36, 0.36);
 }
 
 html[data-wb-theme="light"] {
@@ -238,55 +253,54 @@ html[data-wb-theme="dark"] {
    导致 hover 等交互几乎不可见。 */
 .wb-floating-themed[data-theme="light"] {
   color-scheme: light;
-  --wb-accent-soft: rgba(45, 55, 72, 0.14);
+  --wb-accent-soft: rgba(12, 114, 103, 0.13);
   --wb-surface: rgba(255, 255, 255, 0.98);
-  --wb-tree-text: #3a3d42;
-  --wb-quiet-text: #4f5661;
-  --wb-border: rgba(0, 0, 0, 0.1);
-  --wb-control-hover: rgba(45, 55, 72, 0.08);
+  --wb-tree-text: #36403f;
+  --wb-quiet-text: #4d5857;
+  --wb-border: rgba(16, 44, 42, 0.13);
+  --wb-control-hover: rgba(16, 60, 56, 0.08);
 }
 
 .mysql-workbench[data-theme="dark"],
 .wb-floating-themed[data-theme="dark"] {
   color-scheme: dark;
-  --wb-accent: #94a3b8;
-  --wb-accent-soft: rgba(148, 163, 184, 0.12);
-  --wb-accent-strong: #cbd5e0;
-  --wb-cell-highlight: var(--wb-cell-highlight-custom, #60a5fa);
-  --wb-glow-color: var(--wb-glow-custom, #60a5fa);
-  --wb-border: rgba(255, 255, 255, 0.08);
-  --wb-border-strong: rgba(255, 255, 255, 0.14);
-  --wb-line: rgba(255, 255, 255, 0.06);
-  --wb-window: #121214;
-  --wb-chrome-surface: #19191b;
-  /* 内嵌画布深色反转：画布整体压黑、比 chrome 更暗（Codex 深色正是"侧栏亮、画布黑"），
-     与浅色画布互为极值；表头/行号在画布上"浮起"一档 */
-  --wb-workspace-mist: #0f0f11;
-  --wb-workspace-mist-raised: #0f0f11;
-  --wb-workspace-mist-canvas: #0f0f11;
-  --wb-workspace-mist-border: rgba(255, 255, 255, 0.22);
-  --wb-list-hover: color-mix(in srgb, var(--wb-accent) 10%, transparent);
-  --wb-list-selected: color-mix(in srgb, var(--wb-accent) 20%, transparent);
-  --wb-list-selected-hover: color-mix(in srgb, var(--wb-accent) 25%, transparent);
-  --wb-split-line: rgba(255, 255, 255, 0.14);
-  --wb-glass: rgba(20, 20, 22, 0.92);
-  --wb-glass-strong: rgba(18, 18, 20, 0.96);
-  --wb-glass-muted: rgba(24, 24, 26, 0.9);
-  --wb-surface: rgba(24, 24, 26, 0.96);
+  --wb-accent: #45d3b8;
+  --wb-accent-soft: rgba(69, 211, 184, 0.13);
+  --wb-accent-strong: #7ce5d0;
+  --wb-cell-highlight: var(--wb-cell-highlight-custom, #45d3b8);
+  --wb-glow-color: var(--wb-glow-custom, #45d3b8);
+  --wb-border: rgba(220, 238, 232, 0.1);
+  --wb-border-strong: rgba(220, 238, 232, 0.18);
+  --wb-line: rgba(220, 238, 232, 0.065);
+  --wb-window: #0e1212;
+  --wb-chrome-surface: #161b1b;
+  /* 深色反转：画布压到最深的墨色，文字是象牙白；表头/行号在画布上"浮起"一档 */
+  --wb-workspace-mist: #0d1111;
+  --wb-workspace-mist-raised: #0d1111;
+  --wb-workspace-mist-canvas: #0d1111;
+  --wb-workspace-mist-border: rgba(214, 235, 228, 0.15);
+  --wb-list-hover: color-mix(in srgb, var(--wb-accent) 9%, transparent);
+  --wb-list-selected: color-mix(in srgb, var(--wb-accent) 18%, transparent);
+  --wb-list-selected-hover: color-mix(in srgb, var(--wb-accent) 23%, transparent);
+  --wb-split-line: rgba(214, 235, 228, 0.12);
+  --wb-glass: rgba(15, 19, 19, 0.92);
+  --wb-glass-strong: rgba(16, 20, 20, 0.97);
+  --wb-glass-muted: rgba(20, 25, 25, 0.9);
+  --wb-surface: rgba(21, 26, 26, 0.97);
   /* 与浅色一致的菜单表面档位；深色沿用原 glass-strong 浓度，视觉不变 */
-  --wb-menu-surface: rgba(18, 18, 20, 0.96);
-  --wb-grid-header: #161618;
-  --wb-grid-row: #0f0f11;
-  --wb-grid-row-alt: #19191c;
+  --wb-menu-surface: rgba(20, 25, 25, 0.975);
+  --wb-grid-header: #141919;
+  --wb-grid-row: #0d1111;
+  --wb-grid-row-alt: #111616;
   /* 深色下 7% 几乎不可见，提高到 16%：可见但克制 */
-  --wb-null-cell-tint: color-mix(in srgb, var(--wb-quiet-text) 16%, transparent);
-  --wb-text: #e2e4e8;
-  --wb-muted: #aab0b8;
-  --wb-identifier-text: #e8eaed;
-  --wb-type-text: #94a3b8;
-  --wb-remark-text: #c2c8d0;
+  --wb-null-cell-tint: color-mix(in srgb, var(--wb-quiet-text) 9%, transparent);
+  --wb-text: #ece7dc;
+  --wb-muted: #b6b7ae;
+  --wb-identifier-text: #f2ede3;
+  --wb-type-text: #8fb5ac;
+  --wb-remark-text: #c9c6ba;
   --wb-field-comment-text: var(--wb-field-comment-custom, var(--wb-remark-text));
-  --wb-database-text: #e2e4e8;
+  --wb-database-text: #ece7dc;
   --wb-database-name-slate: #cbd5e1;
   --wb-database-name-teal: #5eead4;
   --wb-database-name-blue: #93c5fd;
@@ -295,92 +309,89 @@ html[data-wb-theme="dark"] {
   --wb-database-name-orange: #fdba74;
   --wb-database-name-rose: #fda4af;
   --wb-database-name-green: #86efac;
-  --wb-quiet-text: #a2a9b3;
+  --wb-quiet-text: #a5aca6;
   --wb-danger: #f87171;
   --wb-danger-control: #dc2626;
   --wb-danger-control-hover: #b91c1c;
   --wb-danger-control-text: #ffffff;
-  --wb-scrollbar-thumb: rgba(255, 255, 255, 0.18);
-  --wb-scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
-  --wb-shadow: 0 18px 42px rgba(0, 0, 0, 0.4);
-  --wb-main-sheet-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --wb-scrollbar-thumb: rgba(220, 238, 232, 0.17);
+  --wb-scrollbar-thumb-hover: rgba(220, 238, 232, 0.3);
+  --wb-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  --wb-main-sheet-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 40px -10px rgba(0, 0, 0, 0.6);
   --wb-control-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
-  --wb-floating-border: rgba(255, 255, 255, 0.06);
-  --wb-inset-line: rgba(255, 255, 255, 0.06);
-  --wb-floating-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
-  --wb-floating-shadow-strong: 0 12px 32px rgba(0, 0, 0, 0.48);
-  --wb-accent-control: #4a5568;
-  --wb-accent-control-hover: #5e6b7a;
-  --wb-accent-control-busy: #3d4856;
+  --wb-floating-border: rgba(220, 238, 232, 0.12);
+  --wb-inset-line: rgba(220, 238, 232, 0.07);
+  --wb-floating-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -6px rgba(0, 0, 0, 0.6);
+  --wb-floating-shadow-strong: 0 2px 4px rgba(0, 0, 0, 0.4), 0 28px 64px -12px rgba(0, 0, 0, 0.75);
+  --wb-field-ring: 0 0 0 3px color-mix(in srgb, var(--wb-accent) 24%, transparent);
+  --wb-accent-control: #0e7064;
+  --wb-accent-control-hover: #118071;
+  --wb-accent-control-busy: #0c5a51;
   --wb-accent-control-text: #ffffff;
   --wb-window-background:
     linear-gradient(180deg, rgba(35, 35, 37, 0.3), rgba(10, 10, 12, 0.2)),
     var(--wb-window);
-  --wb-control: rgba(35, 35, 37, 0.92);
-  --wb-control-hover: rgba(45, 45, 47, 0.98);
+  --wb-control: rgba(33, 40, 39, 0.92);
+  --wb-control-hover: rgba(44, 53, 51, 0.98);
   --wb-control-inset: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --wb-disabled: #868c95;
+  --wb-disabled: #838b86;
   --wb-pane-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
-  --wb-pane-header: rgba(30, 30, 35, 0.85);
-  --wb-tree-surface: rgba(13, 13, 15, 0.65);
-  --wb-tree-text: #b0b4b8;
-  --wb-tree-guide: rgba(255, 255, 255, 0.08);
-  --wb-secondary-text: #aab0b8;
-  --wb-window-control-text: #c8ced8;
-  --wb-window-control-text-hover: #f7f8fa;
-  --wb-window-control-hover: rgba(148, 163, 184, 0.14);
-  --wb-window-control-active: rgba(148, 163, 184, 0.16);
-  --wb-window-control-active-hover: rgba(148, 163, 184, 0.2);
-  --wb-field-surface: rgba(28, 28, 30, 0.9);
-  --wb-field-placeholder: #a9b0ba;
-  --wb-overlay: rgba(0, 0, 0, 0.6);
-  --wb-dialog-surface: rgba(22, 22, 24, 0.98);
-  --wb-tab-surface: rgba(30, 30, 32, 0.72);
-  --wb-tab-border: rgba(255, 255, 255, 0.08);
-  --wb-tab-hover-border: rgba(148, 163, 184, 0.18);
-  --wb-tab-active: rgba(32, 32, 34, 0.98);
-  --wb-tab-active-border: rgba(148, 163, 184, 0.28);
-  --wb-glass-surface: linear-gradient(180deg, rgba(38, 39, 44, 0.92) 0%, rgba(27, 28, 32, 0.88) 100%);
+  --wb-pane-header: rgba(26, 32, 31, 0.85);
+  --wb-tree-surface: rgba(11, 15, 15, 0.65);
+  --wb-tree-text: #bebdb2;
+  --wb-tree-guide: rgba(220, 238, 232, 0.1);
+  --wb-secondary-text: #b6b7ae;
+  --wb-window-control-text: #cfccc0;
+  --wb-window-control-text-hover: #faf6ec;
+  --wb-window-control-hover: rgba(184, 214, 205, 0.14);
+  --wb-window-control-active: rgba(184, 214, 205, 0.16);
+  --wb-window-control-active-hover: rgba(184, 214, 205, 0.2);
+  --wb-field-surface: rgba(23, 29, 29, 0.9);
+  --wb-field-placeholder: #a5aca6;
+  --wb-overlay: rgba(3, 7, 7, 0.62);
+  --wb-dialog-surface: rgba(18, 23, 23, 0.99);
+  --wb-tab-surface: rgba(27, 33, 33, 0.72);
+  --wb-tab-border: rgba(220, 238, 232, 0.1);
+  --wb-tab-hover-border: rgba(184, 214, 205, 0.2);
+  --wb-tab-active: rgba(28, 35, 34, 0.98);
+  --wb-tab-active-border: rgba(184, 214, 205, 0.28);
+  --wb-glass-surface: linear-gradient(180deg, rgba(34, 42, 41, 0.92) 0%, rgba(24, 30, 29, 0.88) 100%);
   --wb-glass-haze-strength: 12%;
   --wb-glass-highlight: rgba(255, 255, 255, 0.07);
-  --wb-tab-close-text: #c8ced8;
-  --wb-tab-close-text-hover: #f2f4f7;
-  --wb-tab-close-hover: rgba(148, 163, 184, 0.18);
-  --wb-tab-close-border: rgba(148, 163, 184, 0.3);
-  --wb-table-surface: rgba(20, 20, 22, 0.88);
-  --wb-toolbar-surface: rgba(24, 24, 26, 0.85);
-  --wb-grid-canvas: rgba(16, 16, 18, 0.92);
-  --wb-grid-loading: rgba(16, 16, 18, 0.9);
-  --wb-cell-editor: rgba(32, 32, 34, 1);
-  --wb-row-hover: color-mix(in srgb, var(--wb-accent) 16%, var(--wb-grid-row));
-  --wb-row-selected: color-mix(in srgb, var(--wb-accent) 28%, var(--wb-grid-row));
-  --wb-row-selected-hover: color-mix(in srgb, var(--wb-accent) 32%, var(--wb-grid-row));
+  --wb-tab-close-text: #cfccc0;
+  --wb-tab-close-text-hover: #f7f2e8;
+  --wb-tab-close-hover: rgba(184, 214, 205, 0.18);
+  --wb-tab-close-border: rgba(184, 214, 205, 0.3);
+  --wb-table-surface: rgba(16, 20, 20, 0.9);
+  --wb-toolbar-surface: rgba(20, 25, 25, 0.85);
+  --wb-grid-canvas: rgba(13, 17, 17, 0.92);
+  --wb-grid-loading: rgba(13, 17, 17, 0.9);
+  --wb-cell-editor: rgba(24, 31, 30, 1);
+  --wb-row-hover: color-mix(in srgb, var(--wb-accent) 12%, var(--wb-grid-row));
+  --wb-row-selected: color-mix(in srgb, var(--wb-accent) 24%, var(--wb-grid-row));
+  --wb-row-selected-hover: color-mix(in srgb, var(--wb-accent) 28%, var(--wb-grid-row));
   --wb-index-active: color-mix(in srgb, var(--wb-accent) 12%, var(--wb-grid-row));
-  --wb-sql-keyword: #e681f4;
-  --wb-sql-string: #68d49b;
-  --wb-sql-number: #f0ad62;
-  --wb-sql-comment: #9da6b2;
-  --wb-sql-type: #7eb8ff;
-  --wb-sql-function: #cda1ff;
-  --wb-sql-operator: #c3cad4;
-  --wb-sql-identifier: #e2e4e8;
+  --wb-sql-keyword: var(--wb-accent-strong);
+  --wb-sql-string: #e8c37f;
+  --wb-sql-number: #f0a47c;
+  --wb-sql-comment: #96a19b;
+  --wb-sql-type: #93bfe6;
+  --wb-sql-function: #c0b0ee;
+  --wb-sql-operator: #bfc2b8;
+  --wb-sql-identifier: #ece7dc;
   --wb-sql-invalid: #ff8f88;
   --wb-sql-match: color-mix(in srgb, #e6ad3c 35%, var(--wb-table-surface));
-  --wb-grid-heading: #e2e4e8;
+  --wb-grid-heading: #ece7dc;
   --wb-insert-row: color-mix(in srgb, var(--wb-warning-surface) 52%, var(--wb-grid-row));
   --wb-insert-active: color-mix(in srgb, var(--wb-warning-surface) 70%, var(--wb-grid-row));
   --wb-insert-unsaved-accent: color-mix(in srgb, var(--wb-warning-border) 78%, var(--wb-accent));
   --wb-insert-selected: color-mix(in srgb, var(--wb-accent) 12%, var(--wb-insert-active));
-  --wb-index-surface: #222224;
+  --wb-index-surface: #141919;
   --wb-workspace-corner-radius: 12px;
   --wb-frame-shadow: none;
-  --wb-empty-text: #9299a3;
-  --wb-empty-surface:
-    linear-gradient(to right, rgba(120, 125, 135, 0.08) 1px, transparent 1px) 0 0 / 22px 22px,
-    linear-gradient(to bottom, rgba(120, 125, 135, 0.08) 1px, transparent 1px) 0 0 / 22px 22px,
-    rgba(14, 14, 16, 0.5);
-  --wb-detail-surface: rgba(24, 24, 26, 0.92);
-  --wb-status-surface: rgba(22, 22, 24, 0.98);
+  --wb-empty-text: #9aa29c;
+  --wb-detail-surface: rgba(20, 25, 25, 0.92);
+  --wb-status-surface: rgba(18, 23, 23, 0.98);
   --wb-danger-surface: rgba(100, 35, 35, 0.7);
   --wb-danger-text: #fca5a5;
   --wb-danger-border: rgba(248, 113, 113, 0.4);
@@ -390,7 +401,8 @@ html[data-wb-theme="dark"] {
   --wb-success-text: #7dd3a0;
   --wb-success-surface: rgba(74, 190, 125, 0.14);
   --wb-success-border: rgba(125, 211, 160, 0.35);
-  --wb-mark-surface: rgba(221, 171, 45, 0.5);
+  --wb-mark-surface: rgba(222, 160, 62, 0.42);
+  --wb-fresh-text: #f0b95c;
   --wb-search-cell-surface: rgba(221, 171, 45, 0.12);
   --wb-hit-table-name-text: #9bc2ee;
   --wb-hit-table-name-bg: #203247;
@@ -414,8 +426,8 @@ html[data-wb-theme="dark"] {
   --wb-code-keyword: #ff8fa7;
   --wb-code-comment: #8b9099;
   /* Quick Open 浮层遮罩与阴影（深色，更暗以突出浮层） */
-  --wb-quick-open-overlay: rgba(0, 0, 0, 0.6);
-  --wb-quick-open-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --wb-quick-open-overlay: rgba(3, 7, 7, 0.6);
+  --wb-quick-open-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 32px 80px -16px rgba(0, 0, 0, 0.8);
 }
 
 * {
@@ -445,6 +457,12 @@ textarea {
   font: inherit;
 }
 
+/* The browser's own grey is too faint on these fields. */
+:where(input, textarea)::placeholder {
+  color: var(--wb-field-placeholder);
+  opacity: 1;
+}
+
 button {
   min-height: 28px;
   padding: 4px 12px;
@@ -460,7 +478,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--wb-accent);
+  border-color: var(--wb-border-strong);
   background: var(--wb-control-hover);
 }
 
@@ -558,7 +576,7 @@ textarea {
 .mysql-workbench[data-theme="light"] input,
 .mysql-workbench[data-theme="light"] textarea {
   color-scheme: light;
-  caret-color: #1a1c20;
+  caret-color: var(--wb-text);
 }
 
 .mysql-workbench[data-theme="light"] .wb-table-toolbar input {
@@ -578,8 +596,9 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--wb-accent);
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 1px;
+  /* Invisible here, drawn by the system in high-contrast modes. */
+  outline: 2px solid transparent;
+  box-shadow: var(--wb-field-ring);
 }
 
 input[type="checkbox"] {
@@ -590,9 +609,27 @@ label:has(input[type="checkbox"]) {
   cursor: pointer;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--wb-accent-control);
+  box-shadow: none;
+}
+
 input[type="checkbox"]:focus,
 input[type="radio"]:focus {
   outline: none;
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+
+mark {
+  border-radius: 3px;
+  background: var(--wb-mark-surface);
+  color: inherit;
 }
 
 label:has(input[type="checkbox"]:focus-visible) {
@@ -1176,7 +1213,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-topbar-collapse-dot.is-pending {
-  background: var(--wb-warning, #d97706);
+  background: var(--wb-warning-text);
 }
 
 .wb-header-btn:hover {
@@ -1387,7 +1424,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-bottom: 1px solid var(--wb-border);
   background: var(--wb-chrome-surface);
   color: var(--wb-quiet-text);
-  font-family: var(--wb-font-sans);
+  font-family: var(--wb-font-ui);
   font-size: var(--wb-fs-caption);
   font-weight: 600;
 }
@@ -1398,7 +1435,7 @@ label:has(input[type="checkbox"]:disabled) {
   margin-left: auto;
   overflow: hidden;
   color: var(--wb-quiet-text);
-  font-family: var(--wb-font-sans);
+  font-family: var(--wb-font-ui);
   font-size: var(--wb-fs-caption);
   font-style: normal;
   text-overflow: ellipsis;
@@ -1412,7 +1449,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 5px;
   box-shadow: 0 3px 8px color-mix(in srgb, var(--wb-text) 14%, transparent);
   color: var(--wb-secondary-text);
-  font-family: var(--wb-font-sans);
+  font-family: var(--wb-font-ui);
   font-size: var(--wb-fs-body);
   line-height: 1.5;
 }
@@ -1534,12 +1571,12 @@ label:has(input[type="checkbox"]:disabled) {
   font-size: var(--wb-fs-body);
   white-space: pre-wrap;
 }
-.wb-sql-output-empty { display: grid; place-items: center; color: var(--wb-empty-text); }
+.wb-sql-output-empty { display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--wb-empty-text); }
 .wb-sql-result-status { display: flex; flex: 0 0 23px; align-items: center; justify-content: space-between; gap: 10px; padding: 0 8px; border-top: 1px solid var(--wb-border); color: var(--wb-quiet-text); font-size: var(--wb-fs-caption); }
 .wb-sql-result-status b { color: var(--wb-warning-text); }
 
-.wb-sql-history-overlay { position: fixed; inset: 0; z-index: 1200; background: rgba(0, 0, 0, 0.24); }
-.wb-sql-history { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; width: min(540px, 92vw); height: 100%; border-left: 1px solid var(--wb-floating-border); background: var(--wb-dialog-surface); color: var(--wb-text); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.16); }
+.wb-sql-history-overlay { position: fixed; inset: 0; z-index: 1200; background: var(--wb-overlay); }
+.wb-sql-history { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; width: min(540px, 92vw); height: 100%; border-left: 1px solid var(--wb-floating-border); background: var(--wb-dialog-surface); color: var(--wb-text); box-shadow: var(--wb-floating-shadow-strong); }
 .wb-sql-history > header { display: flex; flex: 0 0 48px; align-items: center; justify-content: space-between; padding: 0 12px 0 16px; border-bottom: 1px solid var(--wb-border); }
 .wb-sql-history-views { display: flex; flex: 0 0 34px; align-items: end; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--wb-border); }
 .wb-sql-history-views button { height: 33px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--wb-quiet-text); }
@@ -1584,7 +1621,7 @@ label:has(input[type="checkbox"]:disabled) {
   width: 360px;
   padding: 16px 18px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-dialog);
   outline: none;
   background: var(--wb-dialog-surface);
   box-shadow:
@@ -1643,7 +1680,7 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 4px 10px;
   overflow: hidden;
   color: var(--wb-text);
-  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   line-height: 18px;
   text-overflow: ellipsis;
@@ -2202,7 +2239,7 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 4px;
   overflow: hidden;
   color: var(--wb-secondary-text);
-  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2311,7 +2348,7 @@ label:has(input[type="checkbox"]:disabled) {
   max-height: calc(100dvh - 28px);
   padding: 0;
   overflow: auto;
-  border-radius: 12px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-chrome-surface);
   color: var(--wb-text);
   backdrop-filter: none;
@@ -2831,7 +2868,7 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-history-progress {
   width: 320px;
   padding: 16px 18px 14px;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-dialog-surface);
   box-shadow:
     0 0 0 1px var(--wb-floating-border),
@@ -2885,7 +2922,7 @@ label:has(input[type="checkbox"]:disabled) {
   margin-top: 6px;
   font-size: var(--wb-fs-caption);
   color: var(--wb-muted);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3368,7 +3405,7 @@ label:has(input[type="checkbox"]:disabled) {
   width: min(360px, calc(100vw - 24px));
   padding: 12px 12px 12px 14px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-dialog-surface);
   color: var(--wb-text);
   box-shadow:
@@ -3913,7 +3950,7 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 6px 8px;
   padding: 6px 14px;
   border-bottom: 1px solid var(--wb-line);
-  background: var(--wb-surface-subtle, var(--wb-control-hover));
+  background: var(--wb-control-hover);
 }
 
 .wb-database-sync-rule-input-group {
@@ -5211,7 +5248,7 @@ label:has(input[type="checkbox"]:disabled) {
 
 .wb-backup-diff {
   color: var(--wb-remark-text);
-  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
 }
 
@@ -5303,9 +5340,9 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 9px 10px;
   overflow: auto;
   border-radius: 6px;
-  background: var(--wb-editor-surface, var(--wb-surface));
+  background: var(--wb-surface);
   color: var(--wb-text);
-  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -5612,7 +5649,7 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-backup-selected-db {
   overflow: hidden;
   color: var(--wb-text);
-  font-family: var(--wb-mono-font, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   font-weight: 600;
   text-overflow: ellipsis;
@@ -6040,7 +6077,7 @@ label:has(input[type="checkbox"]:disabled) {
   min-width: 0;
   overflow: hidden;
   color: var(--wb-text);
-  font-family: var(--wb-mono-font, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6301,7 +6338,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 6px;
   background: var(--wb-surface);
   color: var(--wb-text);
-  font-family: var(--wb-mono-font, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6456,7 +6493,7 @@ label:has(input[type="checkbox"]:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
 }
 
@@ -7578,7 +7615,7 @@ label:has(input[type="checkbox"]:disabled) {
 
 .wb-thv-pk-icon {
   flex: none;
-  color: var(--wb-warning-text);
+  color: var(--wb-accent-strong);
 }
 
 .wb-thv-col-name {
@@ -8023,7 +8060,7 @@ label:has(input[type="checkbox"]:disabled) {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.36);
+  background: var(--wb-overlay);
 }
 
 .wb-thv-restore-dialog {
@@ -8033,7 +8070,7 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 14px;
   padding: 18px 20px;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-dialog-surface);
   color: var(--wb-text);
   box-shadow:
@@ -11018,10 +11055,24 @@ label:has(input[type="checkbox"]:disabled) {
   min-height: 0;
   gap: 0;
   overflow: hidden;
-  padding: 0;
-  padding-top: var(--wb-titlebar-height);
+  padding: var(--wb-titlebar-height) var(--wb-frame-gutter) var(--wb-frame-gutter) 0;
   background: var(--wb-chrome-surface);
   pointer-events: none;
+}
+
+/* The content sheet: one surface under the main area and the inspector, drawn
+   once so its outline and shadow are a single continuous shape. Panes above it
+   are clipped to the same corners. */
+.wb-sheet {
+  position: absolute;
+  inset: var(--wb-titlebar-height) var(--wb-frame-gutter) var(--wb-frame-gutter)
+    calc(var(--wb-activity-rail-width) + var(--wb-sidebar-slot-width) * 1px);
+  border-radius: var(--wb-workspace-corner-radius);
+  background: var(--wb-workspace-mist);
+  box-shadow: 0 0 0 1px var(--wb-workspace-mist-border), var(--wb-main-sheet-shadow);
+  pointer-events: none;
+  /* Travels with the sidebar slot's own width transition. */
+  transition: left var(--wb-pane-collapse-duration) var(--wb-pane-collapse-ease);
 }
 
 /* ── 窄窗口提示条 ──────────────────────────────────────────────────────── */
@@ -11078,7 +11129,6 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 4px;
   width: var(--wb-activity-rail-width);
   padding-block: 4px;
-  background: var(--wb-chrome-surface);
   pointer-events: auto;
   user-select: none;
   --wb-rail-sort-duration: 180ms;
@@ -11985,7 +12035,7 @@ label:has(input[type="checkbox"]:disabled) {
   overflow: hidden;
   border: none;
   border-radius: 0;
-  background: var(--wb-chrome-surface);
+  background: transparent;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -12019,9 +12069,9 @@ label:has(input[type="checkbox"]:disabled) {
   min-width: 0;
   overflow: hidden;
   border: none;
-  border-radius: 0;
-  /* 检查器展示的是表元数据，属区域 2（画布）：与内容区同一画布色 */
-  background: var(--wb-workspace-mist);
+  border-radius: 0 var(--wb-workspace-corner-radius) var(--wb-workspace-corner-radius) 0;
+  /* 检查器展示的是表元数据，与内容区同在 .wb-sheet 这一张纸上 */
+  background: transparent;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -12049,6 +12099,7 @@ label:has(input[type="checkbox"]:disabled) {
    they key off the root's is-dragging — under .wb-workspace the rule would
    never match and their width transitions lag the drag, which is visible
    in vibrancy mode as the translucent strip chasing the sidebar edge. */
+.wb-workspace.is-dragging .wb-sheet,
 .wb-workspace.is-dragging .wb-sidebar-slot,
 .wb-workspace.is-dragging .wb-sidebar,
 .wb-workspace.is-dragging .wb-inspector,
@@ -12067,13 +12118,10 @@ label:has(input[type="checkbox"]:disabled) {
   min-width: var(--wb-main-min-width);
   min-height: calc(100% + var(--wb-titlebar-height));
   margin-top: calc(-1 * var(--wb-titlebar-height));
-  margin-bottom: 6px;
   overflow: hidden;
-  /* wb-main 自身即外框（与侧栏/页签条同一 chrome 中间调）；
-     画布是里面的各 pane，描边/圆角/投影都不再属于这一层 */
+  /* 只负责排布：底色、描边、投影由 .wb-sheet 一次画完，圆角由挨着纸边的内容自己裁 */
   border: none;
-  border-radius: 0;
-  background: var(--wb-chrome-surface);
+  background: transparent;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -12169,7 +12217,7 @@ label:has(input[type="checkbox"]:disabled) {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--wb-workspace-mist);
+  background: transparent;
   box-shadow: inset 0 0 0 1px transparent;
 }
 
@@ -12177,42 +12225,31 @@ label:has(input[type="checkbox"]:disabled) {
   box-shadow: none;
 }
 
-.wb-main::before {
-  content: "";
-  position: absolute;
-  top: calc(var(--wb-titlebar-height) - 1px);
-  left: 0;
-  z-index: 30;
-  width: var(--wb-workspace-corner-radius);
-  height: var(--wb-workspace-corner-radius);
-  /* Mask the content surface outside the rounded canvas corner. Without this
-     fill, darker table toolbars show through as a square block; the homepage
-     hides the same defect because its header already uses the chrome surface.
-     圆角弧段的描边由 .wb-main::after 的边框承担，这里不再叠一层 mist-border，
-     否则弧段会被描两遍、亮度明显高于直线段。 */
-  background: radial-gradient(
-    circle at 100% 100%,
-    transparent calc(var(--wb-workspace-corner-radius) - 1px),
-    var(--wb-chrome-surface) calc(var(--wb-workspace-corner-radius) - 1px)
-  );
-  pointer-events: none;
+/* What a pane shows follows the corners of the sheet it reaches, opaque
+   toolbars and strips included; `clip` keeps focus from scrolling these boxes.
+   Each box carries its own corners and nothing around it is rounded: nested
+   rounded clips are combined again for every step a table scrolls. A table and
+   the cell detail below it share the pane, so each takes its own two. */
+.wb-pane-tabbar.is-top-edge-pane ~ *,
+.wb-pane-tabbar.is-bottom-edge-pane ~ * {
+  overflow: hidden;
+  overflow: clip;
 }
 
-.wb-main::after {
-  content: "";
-  position: absolute;
-  inset: calc(var(--wb-titlebar-height) - 1px) 0 0;
-  z-index: 31;
-  border-top: 1px solid var(--wb-workspace-mist-border);
-  border-left: 1px solid var(--wb-workspace-mist-border);
+.wb-pane-tabbar.is-top-edge-pane.is-left-edge-pane ~ :not(.wb-cell-detail) {
   border-top-left-radius: var(--wb-workspace-corner-radius);
-  /* 左侧竖向分界线垫一条 mist 底色：分界色是半透明的，若直接叠在相邻内容上，
-     会随工具栏（更暗）与网格（更亮）的底色而深浅不一；统一垫 mist 后整条线亮度一致。
-     衬底从圆角之下开始，避免在圆角弧段留下竖向色差。 */
-  background: linear-gradient(var(--wb-workspace-mist) 0 0) 0 var(--wb-workspace-corner-radius) /
-    1px calc(100% - var(--wb-workspace-corner-radius)) no-repeat;
-  background-origin: border-box;
-  pointer-events: none;
+}
+
+.mysql-workbench.is-inspector-collapsed .wb-pane-tabbar.is-top-edge-pane.is-right-edge-pane ~ :not(.wb-cell-detail) {
+  border-top-right-radius: var(--wb-workspace-corner-radius);
+}
+
+.wb-pane-tabbar.is-bottom-edge-pane.is-left-edge-pane ~ :not(.wb-table-panel) {
+  border-bottom-left-radius: var(--wb-workspace-corner-radius);
+}
+
+.mysql-workbench.is-inspector-collapsed .wb-pane-tabbar.is-bottom-edge-pane.is-right-edge-pane ~ :not(.wb-table-panel) {
+  border-bottom-right-radius: var(--wb-workspace-corner-radius);
 }
 
 .wb-pane-tabbar {
@@ -12302,10 +12339,10 @@ label:has(input[type="checkbox"]:disabled) {
   min-width: 104px;
   margin: 0;
   padding: 5px;
-  border: 1px solid var(--wb-line);
-  border-radius: 6px;
-  background: var(--wb-panel);
-  box-shadow: 0 10px 28px var(--wb-shadow);
+  border: 1px solid var(--wb-floating-border);
+  border-radius: var(--wb-radius-menu);
+  background: var(--wb-menu-surface);
+  box-shadow: var(--wb-floating-shadow);
 }
 
 .wb-split-menu.is-floating {
@@ -12313,10 +12350,10 @@ label:has(input[type="checkbox"]:disabled) {
   right: auto;
   top: auto;
   z-index: 80;
-  padding: 6px;
+  padding: 5px;
   border: 1px solid var(--wb-floating-border);
-  border-radius: 8px;
-  background: var(--wb-surface);
+  border-radius: var(--wb-radius-menu);
+  background: var(--wb-menu-surface);
   box-shadow: var(--wb-floating-shadow);
 }
 
@@ -12386,6 +12423,17 @@ label:has(input[type="checkbox"]:disabled) {
   transform: translateX(-0.5px);
   background: var(--wb-workspace-mist-border);
   opacity: 0.95;
+}
+
+/* On the sheet's own edge a divider runs between the round corners and leaves
+   the line to the outline that is already there. */
+.wb-pane-divider--left,
+.mysql-workbench.is-inspector-collapsed .wb-pane-divider--right {
+  margin-block: var(--wb-workspace-corner-radius);
+}
+
+.mysql-workbench.is-inspector-collapsed .wb-pane-divider--right::before {
+  content: none;
 }
 
 .wb-pane-divider:hover .wb-pane-toggle {
@@ -12561,8 +12609,8 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-inspector-search .wb-table-search input:disabled {
+  color: var(--wb-disabled);
   cursor: default;
-  opacity: 0.55;
 }
 
 .wb-inspector-search-empty {
@@ -13425,7 +13473,7 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 4px 14px;
   overflow-y: auto;
   border: 1px solid var(--wb-floating-border);
-  border-radius: 10px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-dialog-surface);
   box-shadow: var(--wb-floating-shadow);
   transform-origin: bottom left;
@@ -13544,9 +13592,9 @@ label:has(input[type="checkbox"]:disabled) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  padding: 7px 4px 6px;
+  padding: 9px 4px 7px;
   border: 1px solid var(--wb-line);
   border-radius: 8px;
   background: var(--wb-toolbar-surface);
@@ -13556,7 +13604,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-sidebar-theme-option:hover {
-  border-color: var(--wb-accent);
+  border-color: var(--wb-border-strong);
 }
 
 .wb-sidebar-theme-option.active {
@@ -13564,22 +13612,6 @@ label:has(input[type="checkbox"]:disabled) {
   background: var(--wb-accent-soft);
   color: var(--wb-accent-strong);
   box-shadow: inset 0 0 0 1px var(--wb-accent);
-}
-
-.wb-sidebar-theme-swatch {
-  display: inline-flex;
-  align-items: center;
-}
-
-.wb-sidebar-theme-swatch i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1px solid var(--wb-border-strong);
-}
-
-.wb-sidebar-theme-swatch i + i {
-  margin-left: -4px;
 }
 
 .wb-sidebar-highlight-picker {
@@ -13651,7 +13683,7 @@ label:has(input[type="checkbox"]:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--wb-shadow-strong, rgba(0, 0, 0, 0.5)) 45%, transparent);
+  background: var(--wb-overlay);
 }
 
 .wb-shortcut-dialog {
@@ -13659,10 +13691,11 @@ label:has(input[type="checkbox"]:disabled) {
   max-height: calc(100vh - 64px);
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
-  background: var(--wb-surface, var(--wb-toolbar-surface));
-  border: 1px solid var(--wb-line);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  border-radius: var(--wb-radius-dialog);
+  background: var(--wb-dialog-surface);
+  box-shadow:
+    0 0 0 1px var(--wb-floating-border),
+    var(--wb-floating-shadow-strong);
   overflow: hidden;
 }
 
@@ -13740,7 +13773,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-shortcut-combo {
-  font-family: var(--wb-mono, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   padding: 2px 8px;
   border-radius: 5px;
@@ -14444,11 +14477,18 @@ label:has(input[type="checkbox"]:disabled) {
   cursor: grabbing;
 }
 
-.wb-tree-row:hover,
 .wb-tree-row:focus-visible {
   border-color: var(--wb-accent);
   background: var(--wb-accent-soft);
   outline: none;
+}
+
+/* A row under the pointer is tinted glass with a faint edge, so the picture
+   shows through it. `:not(:disabled)` lifts these rules above the general
+   button hover, whose solid plate would also hide the current row's tint. */
+.wb-tree-row:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--wb-accent) 20%, transparent);
+  background: var(--wb-accent-soft);
 }
 
 .wb-tree-row.active {
@@ -14464,7 +14504,7 @@ label:has(input[type="checkbox"]:disabled) {
   background: var(--wb-chrome-surface);
 }
 
-.wb-connection-node:hover,
+.wb-connection-node:hover:not(:disabled),
 .wb-connection-node:focus-visible {
   background: linear-gradient(var(--wb-accent-soft), var(--wb-accent-soft)), var(--wb-chrome-surface);
 }
@@ -14489,7 +14529,9 @@ label:has(input[type="checkbox"]:disabled) {
   padding-inline: 5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--wb-text) 7%, transparent);
-  color: var(--wb-quiet-text);
+  /* The pill darkens whatever part of the picture it lies on; quiet text would
+     fall short of AA there. */
+  color: var(--wb-secondary-text);
   font-size: var(--wb-fs-micro);
   font-weight: 600;
   line-height: 16px;
@@ -14572,7 +14614,7 @@ label:has(input[type="checkbox"]:disabled) {
   font-weight: 600;
 }
 
-.wb-connection-group-node:hover,
+.wb-connection-group-node:hover:not(:disabled),
 .wb-connection-group-node:focus-visible {
   background: linear-gradient(var(--wb-accent-soft), var(--wb-accent-soft)), var(--wb-chrome-surface);
 }
@@ -14834,7 +14876,7 @@ label:has(input[type="checkbox"]:disabled) {
   background: var(--wb-chrome-surface);
 }
 
-.wb-database-item:hover,
+.wb-database-item:hover:not(:disabled),
 .wb-database-item:focus-visible {
   background: linear-gradient(var(--wb-accent-soft), var(--wb-accent-soft)), var(--wb-chrome-surface);
 }
@@ -14854,6 +14896,10 @@ label:has(input[type="checkbox"]:disabled) {
   --wb-current-db-glow: var(--wb-accent);
   color: var(--wb-accent-strong);
   font-weight: 650;
+}
+
+.wb-database-item.active,
+.wb-database-item.active:hover {
   background: linear-gradient(var(--wb-current-db-tint), var(--wb-current-db-tint)), var(--wb-chrome-surface);
 }
 
@@ -15137,30 +15183,24 @@ label:has(input[type="checkbox"]:disabled) {
   width: 100%;
   height: 28px;
   padding: 0 9px 0 30px;
-  border-color: color-mix(in srgb, var(--wb-accent) 24%, var(--wb-border-strong));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--wb-field-surface) 54%, var(--wb-control-hover));
+  border-color: var(--wb-border);
+  border-radius: 8px;
+  background: var(--wb-field-surface);
   color: var(--wb-text);
   font-size: var(--wb-fs-body);
   line-height: 1.45;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--wb-text) 6%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--wb-accent) 8%, transparent);
+  box-shadow: none;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .wb-table-search:hover input {
-  border-color: color-mix(in srgb, var(--wb-accent) 38%, var(--wb-border-strong));
-  background: var(--wb-control-hover);
+  border-color: var(--wb-border-strong);
 }
 
 .wb-table-search:focus-within input {
   border-color: var(--wb-accent);
-  outline: none;
-  background: var(--wb-control-hover);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--wb-accent) 30%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--wb-text) 8%, transparent);
+  outline: 2px solid transparent;
+  box-shadow: var(--wb-field-ring);
 }
 
 .wb-table-search:focus-within .wb-table-search-icon,
@@ -15168,12 +15208,8 @@ label:has(input[type="checkbox"]:disabled) {
   color: var(--wb-accent-strong);
 }
 
-.wb-table-search.has-query input {
-  background: var(--wb-control-hover);
-}
-
 .wb-table-search input::placeholder {
-  color: var(--wb-secondary-text);
+  color: var(--wb-field-placeholder);
   opacity: 1;
 }
 
@@ -15189,7 +15225,7 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 6px;
   overflow: auto;
   border: 1px solid var(--wb-floating-border);
-  border-radius: 8px;
+  border-radius: var(--wb-radius-menu);
   /* Opaque base: the list covers the tree's rows, whose names would show
      through a translucent surface between the suggestions. */
   background: linear-gradient(var(--wb-menu-surface), var(--wb-menu-surface)), var(--wb-chrome-surface);
@@ -15511,8 +15547,8 @@ label:has(input[type="checkbox"]:disabled) {
   background: color-mix(in srgb, var(--wb-accent) 18%, transparent);
   color: var(--wb-accent-strong);
   font-weight: 620;
-  border-color: color-mix(in srgb, var(--wb-accent) 34%, transparent);
-  box-shadow: inset 2px 0 0 var(--wb-accent);
+  border-color: color-mix(in srgb, var(--wb-accent) 42%, transparent);
+  box-shadow: none;
 }
 
 .wb-table-item.active .wb-table-name {
@@ -15520,7 +15556,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-table-item.keyboard-selected {
-  box-shadow: inset 2px 0 0 var(--wb-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-accent) 58%, transparent);
   background: var(--wb-accent-soft);
 }
 
@@ -15644,7 +15680,7 @@ label:has(input[type="checkbox"]:disabled) {
   border: 1px solid var(--wb-accent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--wb-surface) 88%, var(--wb-accent-soft));
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--wb-floating-shadow);
   color: var(--wb-accent-strong);
   font-size: var(--wb-fs-caption);
   font-weight: 700;
@@ -15697,14 +15733,15 @@ label:has(input[type="checkbox"]:disabled) {
   }
 }
 
-/* ── 切库流光：跨数据库切换标签时的三边流光 + 库名浮现 ───────────────── */
+/* ── Switch glow: one light runs along the content sheet's outline while the
+   database's eye opens beside its name (DatabaseGlowOverlay.vue) ───────── */
 .wb-db-glow-layer {
   --wb-db-glow-duration: 1900ms;
   position: absolute;
-  /* 与 .wb-main::after 同一 inset：顶边正好贴在标签栏下沿 */
-  inset: calc(var(--wb-titlebar-height) - 1px) 0 0;
-  z-index: 33;
-  overflow: hidden;
+  /* One pixel around .wb-sheet, on its hairline. */
+  inset: calc(var(--wb-titlebar-height) - 1px) calc(var(--wb-frame-gutter) - 1px) calc(var(--wb-frame-gutter) - 1px)
+    calc(var(--wb-activity-rail-width) + var(--wb-sidebar-slot-width) * 1px - 1px);
+  z-index: 37;
   pointer-events: none;
   animation: wb-db-glow-layer-fade var(--wb-db-glow-duration) ease-in-out both;
 }
@@ -15714,25 +15751,34 @@ label:has(input[type="checkbox"]:disabled) {
   inset: 0;
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
 
+/* Three strokes share one leading end, so the light reads as a comet: a bright
+   head, a fading tail and a soft halo. Path length is 100. */
 .wb-db-glow-path {
+  --wb-db-glow-length: 7px;
   fill: none;
   stroke: var(--wb-glow-color);
   stroke-linecap: round;
-  /* 光段长 16、周期 200（> pathLength 100）：任意时刻路径上只有一段光 */
-  stroke-dasharray: 16 184;
-  stroke-dashoffset: 16;
+  stroke-dasharray: var(--wb-db-glow-length) 300px;
   animation: wb-db-glow-travel var(--wb-db-glow-duration) cubic-bezier(0.45, 0.05, 0.35, 1) both;
 }
 
-.wb-db-glow-path-halo {
-  stroke-width: 8;
-  opacity: 0.65;
-  filter: blur(6px);
+.wb-db-glow-path.is-halo {
+  --wb-db-glow-length: 14px;
+  stroke-width: 9;
+  opacity: 0.55;
+  filter: blur(7px);
 }
 
-.wb-db-glow-path-core {
+.wb-db-glow-path.is-tail {
+  --wb-db-glow-length: 24px;
+  stroke-width: 1.5;
+  opacity: 0.5;
+}
+
+.wb-db-glow-path.is-core {
   stroke-width: 2.5;
 }
 
@@ -15742,39 +15788,29 @@ label:has(input[type="checkbox"]:disabled) {
   left: 50%;
   display: flex;
   align-items: center;
-  gap: 7px;
-  max-width: min(440px, 82%);
-  padding: 7px 14px;
-  border: 1px solid color-mix(in srgb, var(--wb-glow-color) 55%, transparent);
+  gap: 8px;
+  max-width: min(460px, 82%);
+  padding: 7px 18px 7px 8px;
+  border: 1px solid var(--wb-floating-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-surface) 92%, transparent);
-  box-shadow:
-    0 10px 30px color-mix(in srgb, var(--wb-glow-color) 26%, transparent),
-    var(--wb-floating-shadow);
+  background: var(--wb-menu-surface);
+  box-shadow: var(--wb-floating-shadow);
   color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-  font-weight: 650;
-  letter-spacing: 0.02em;
+  font-size: var(--wb-fs-title);
+  font-weight: 620;
   white-space: nowrap;
   animation: wb-db-glow-label-float var(--wb-db-glow-duration) cubic-bezier(0.2, 0.82, 0.2, 1) both;
 }
 
-.wb-db-glow-label-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  box-shadow: 0 0 6px color-mix(in srgb, var(--wb-glow-color) 70%, transparent);
-}
-
 .wb-db-glow-label-engine {
-  color: var(--wb-glow-color);
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  overflow: hidden;
+  color: var(--wb-secondary-text);
+  font-weight: 500;
+  text-overflow: ellipsis;
 }
 
 .wb-db-glow-label-sep {
-  color: var(--wb-muted);
+  color: var(--wb-quiet-text);
 }
 
 .wb-db-glow-label-name {
@@ -15784,10 +15820,11 @@ label:has(input[type="checkbox"]:disabled) {
 
 @keyframes wb-db-glow-travel {
   from {
-    stroke-dashoffset: 16;
+    stroke-dashoffset: var(--wb-db-glow-length);
   }
+
   to {
-    stroke-dashoffset: -100;
+    stroke-dashoffset: calc(var(--wb-db-glow-length) - 124px);
   }
 }
 
@@ -15795,12 +15832,12 @@ label:has(input[type="checkbox"]:disabled) {
   0% {
     opacity: 0;
   }
-  10% {
-    opacity: 1;
-  }
+
+  10%,
   78% {
     opacity: 1;
   }
+
   100% {
     opacity: 0;
   }
@@ -15809,19 +15846,22 @@ label:has(input[type="checkbox"]:disabled) {
 @keyframes wb-db-glow-label-float {
   0% {
     opacity: 0;
-    transform: translate3d(-50%, 10px, 0) scale(0.92);
+    transform: translate3d(-50%, 10px, 0) scale(0.94);
   }
+
   16% {
     opacity: 1;
     transform: translate3d(-50%, 0, 0) scale(1);
   }
-  74% {
+
+  78% {
     opacity: 1;
-    transform: translate3d(-50%, -6px, 0) scale(1);
+    transform: translate3d(-50%, -4px, 0) scale(1);
   }
+
   100% {
     opacity: 0;
-    transform: translate3d(-50%, -14px, 0) scale(0.97);
+    transform: translate3d(-50%, -10px, 0) scale(0.98);
   }
 }
 
@@ -15829,16 +15869,16 @@ label:has(input[type="checkbox"]:disabled) {
   .wb-db-glow-path {
     animation: none;
     stroke-dasharray: none;
-    stroke-dashoffset: 0;
     opacity: 0.5;
   }
 
-  .wb-db-glow-path-halo {
+  .wb-db-glow-path:not(.is-tail) {
     display: none;
   }
 
   .wb-db-glow-label {
-    animation-name: wb-db-glow-layer-fade;
+    animation: none;
+    transform: translateX(-50%);
   }
 }
 
@@ -16045,7 +16085,7 @@ label:has(input[type="checkbox"]:disabled) {
   max-width: calc(100vw - 16px);
   overflow: hidden;
   border: 1px solid var(--wb-floating-border);
-  border-radius: 10px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-workspace-mist-raised);
   color: var(--wb-text);
   box-shadow: var(--wb-floating-shadow-strong);
@@ -16897,7 +16937,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 4px;
   background: var(--wb-grid-row-alt);
   color: var(--wb-text);
-  font-family: var(--wb-mono, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -17164,7 +17204,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-home-favorite-connections > button.is-selected {
-  box-shadow: inset 2px 0 0 var(--wb-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-accent) 42%, transparent);
 }
 
 .wb-home-favorite-engine {
@@ -17514,9 +17554,9 @@ label:has(input[type="checkbox"]:disabled) {
   align-items: center;
   gap: 4px;
   height: 30px;
-  padding: 0 3px 0 8px;
+  padding: 0 3px 0 9px;
   border: 1px solid var(--wb-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--wb-field-surface);
   box-shadow: var(--wb-control-inset);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -17637,7 +17677,7 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-table-search-field:focus-within,
 .wb-table-search-field.is-mode-open {
   border-color: var(--wb-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-accent) 24%, transparent);
+  box-shadow: var(--wb-field-ring);
 }
 
 .wb-table-toolbar input {
@@ -18477,8 +18517,8 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 0;
   height: 30px;
   padding: 1px;
-  border: 1px solid color-mix(in srgb, var(--wb-accent) 30%, var(--wb-border));
-  border-radius: 6px;
+  border: 1px solid var(--wb-border);
+  border-radius: 8px;
   background: var(--wb-control);
   box-shadow: var(--wb-control-inset);
 }
@@ -18699,7 +18739,7 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 2px;
   padding: 5px;
   border: 1px solid var(--wb-floating-border);
-  border-radius: 8px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-surface);
   box-shadow: var(--wb-floating-shadow);
   max-height: calc(100vh - 16px);
@@ -19614,7 +19654,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-grid-row.row-even td:not(.wb-row-index) {
-  background: var(--wb-grid-row-alt);
+  background-color: var(--wb-grid-row-alt);
 }
 
 .wb-grid-row:hover td:not(.wb-row-index) {
@@ -19897,9 +19937,9 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 1px;
   min-width: 132px;
   margin: 0;
-  padding: 4px;
+  padding: 5px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-menu-surface);
   box-shadow:
     0 0 0 1px var(--wb-floating-border),
@@ -19975,7 +20015,7 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 2px;
   padding: 2px;
   border-radius: 6px;
-  background: var(--wb-surface-subtle, var(--wb-control-hover));
+  background: var(--wb-control-hover);
 }
 
 .wb-column-filter-tab {
@@ -20316,7 +20356,7 @@ label:has(input[type="checkbox"]:disabled) {
 /* 非编辑态的"提交中"提示：乐观写入后、后端确认前，单元格文字轻微变淡并带
    一个右上角小圆点，让用户知道这个值还在保存中、尚未落库。 */
 .wb-grid td.pending .wb-cell-text {
-  opacity: 0.7;
+  color: var(--wb-quiet-text);
   position: relative;
 }
 
@@ -20569,7 +20609,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-insert-row.is-saving .wb-cell-text {
-  opacity: 0.7;
+  color: var(--wb-quiet-text);
 }
 
 /* ── Freeze panes (Excel-style frozen rows/columns) ──────────────────────
@@ -20672,7 +20712,6 @@ label:has(input[type="checkbox"]:disabled) {
   place-items: center;
   flex: 1;
   color: var(--wb-secondary-text);
-  background: var(--wb-empty-surface);
 }
 
 .wb-pane-content-with-actions {
@@ -20732,7 +20771,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-dbhome-typeahead-query {
-  font-family: var(--wb-mono-font, ui-monospace, monospace);
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   font-weight: 650;
 }
@@ -20767,16 +20806,15 @@ label:has(input[type="checkbox"]:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 50px;
-  padding: 8px 14px;
-  box-shadow: inset 0 -1px 0 var(--wb-line);
-  background: var(--wb-chrome-surface);
+  min-height: 60px;
+  padding: 12px 14px 6px;
+  background: var(--wb-workspace-mist);
 }
 
 .wb-dbhome-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -20786,13 +20824,14 @@ label:has(input[type="checkbox"]:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--wb-dbhome-name-color, var(--wb-text));
-  font-size: var(--wb-fs-title);
+  font-size: var(--wb-fs-heading);
   font-weight: 650;
-  line-height: 1.25;
+  /* Room for descenders inside the clipped line. */
+  line-height: 1.4;
 }
 
 .wb-dbhome-title p {
-  margin: 2px 0 0;
+  margin: 0;
   color: var(--wb-quiet-text);
   font-size: var(--wb-fs-body);
   line-height: 1.25;
@@ -20800,10 +20839,10 @@ label:has(input[type="checkbox"]:disabled) {
 
 .wb-dbhome-title-icon {
   flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  margin-inline: 6px;
   color: var(--wb-dbhome-icon-color, var(--wb-accent-strong));
-  opacity: 0.9;
 }
 
 .wb-dbhome-summary {
@@ -20882,7 +20921,7 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 0 5px 0 3px;
   border: 1px solid var(--wb-border);
   border-radius: 9px;
-  background: var(--wb-surface-subtle, var(--wb-control-hover));
+  background: var(--wb-control-hover);
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-micro);
   font-variant-numeric: tabular-nums;
@@ -20911,7 +20950,7 @@ label:has(input[type="checkbox"]:disabled) {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--wb-surface-subtle, var(--wb-control-hover));
+  background: var(--wb-control-hover);
   color: var(--wb-quiet-text);
   font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-micro);
@@ -21066,8 +21105,8 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-dbhome-search input:focus,
 .wb-dbhome-rename-input:focus {
   border-color: var(--wb-accent);
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: var(--wb-field-ring);
 }
 
 .wb-dbhome-actions {
@@ -21365,7 +21404,8 @@ label:has(input[type="checkbox"]:disabled) {
   transition: background-color var(--wb-duration-fast) ease;
 }
 
-.wb-dbhome-object-row:hover {
+.wb-dbhome-object-row:hover,
+.wb-dbhome-object-row.is-pointed {
   background: var(--wb-list-hover);
 }
 
@@ -21472,6 +21512,8 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-dbhome-object-name-text {
   display: block;
   flex: 0 1 auto;
+  /* Room for descenders, which the overflow below would cut off. */
+  line-height: 1.5;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -21521,7 +21563,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-dbhome-favorite-button.is-favorite {
-  color: var(--wb-warning-text);
+  color: var(--wb-accent-strong);
 }
 
 /* SQL query library ------------------------------------------------------ */
@@ -21801,13 +21843,16 @@ label:has(input[type="checkbox"]:disabled) {
   background: var(--wb-grid-row-alt);
 }
 
-.wb-sql-library-row:hover,
-.wb-sql-library-row.is-open {
+.wb-sql-library-row:hover {
   background: var(--wb-row-hover);
 }
 
 .wb-sql-library-row.is-open {
-  box-shadow: inset 2px 0 0 var(--wb-accent);
+  background: var(--wb-list-selected);
+}
+
+.wb-sql-library-row.is-open:hover {
+  background: var(--wb-list-selected-hover);
 }
 
 .wb-sql-library-open {
@@ -22535,16 +22580,16 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-design-primary-key-toggle.is-primary {
-  border-color: color-mix(in srgb, var(--wb-warning-border) 62%, var(--wb-border));
-  background: color-mix(in srgb, var(--wb-warning-surface) 74%, var(--wb-grid-row));
-  color: var(--wb-warning-text);
+  border-color: color-mix(in srgb, var(--wb-accent) 34%, var(--wb-border));
+  background: color-mix(in srgb, var(--wb-accent) 10%, var(--wb-grid-row));
+  color: var(--wb-accent-strong);
 }
 
 .wb-design-primary-key-toggle.is-primary:hover,
 .wb-design-primary-key-toggle.is-primary:focus-visible {
-  border-color: var(--wb-warning-border);
-  background: var(--wb-warning-surface);
-  color: var(--wb-warning-text);
+  border-color: color-mix(in srgb, var(--wb-accent) 60%, var(--wb-border));
+  background: color-mix(in srgb, var(--wb-accent) 16%, var(--wb-grid-row));
+  color: var(--wb-accent-strong);
 }
 
 .wb-design-primary-key-number {
@@ -22559,7 +22604,7 @@ label:has(input[type="checkbox"]:disabled) {
   padding: 0 3px;
   border: 1px solid var(--wb-grid-row);
   border-radius: 8px;
-  background: var(--wb-warning-text);
+  background: var(--wb-accent-strong);
   color: var(--wb-grid-row);
   font-size: var(--wb-fs-micro);
   font-variant-numeric: tabular-nums;
@@ -22582,7 +22627,9 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-design-row-remove {
   width: 26px;
   min-height: 24px;
-  color: var(--wb-danger);
+  border-color: transparent;
+  background: transparent;
+  color: var(--wb-quiet-text);
 }
 
 .wb-design-row-remove:hover:not(:disabled),
@@ -22744,7 +22791,7 @@ label:has(input[type="checkbox"]:disabled) {
   width: min(640px, 92vw);
   max-height: min(520px, 82vh);
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-dialog-surface);
   box-shadow: var(--wb-floating-shadow-strong);
 }
@@ -22826,7 +22873,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 4px;
   background: var(--wb-accent-soft);
   color: var(--wb-code-keyword);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
 }
 
@@ -22933,7 +22980,7 @@ label:has(input[type="checkbox"]:disabled) {
   min-height: 320px;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-dialog);
   background: var(--wb-dialog-surface);
   box-shadow: var(--wb-floating-shadow-strong);
 }
@@ -22969,7 +23016,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 7px;
   background: var(--wb-detail-surface);
   color: var(--wb-code-key);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -23101,7 +23148,7 @@ label:has(input[type="checkbox"]:disabled) {
   border-radius: 0 0 8px 8px;
   background: var(--wb-detail-surface);
   color: var(--wb-code-key);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -23124,14 +23171,6 @@ label:has(input[type="checkbox"]:disabled) {
   gap: 10px;
   text-align: center;
   padding: 32px;
-}
-
-.wb-empty-icon {
-  width: 48px;
-  height: 48px;
-  color: var(--wb-accent-strong);
-  opacity: 0.6;
-  margin-bottom: 4px;
 }
 
 .wb-empty-content strong {
@@ -23209,7 +23248,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .wb-schema-type-icon.is-key {
-  color: var(--wb-warning-text);
+  color: var(--wb-accent-strong);
   opacity: 1;
 }
 
@@ -24075,7 +24114,7 @@ label:has(input[type="checkbox"]:disabled) {
 }
 
 .mysql-workbench[data-theme="light"] .wb-detail-editor.has-highlight .wb-detail-input {
-  caret-color: #1a1c20;
+  caret-color: var(--wb-text);
 }
 
 .wb-detail-input:focus {
@@ -24129,9 +24168,9 @@ label:has(input[type="checkbox"]:disabled) {
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   margin: 0;
-  padding: 6px;
+  padding: 5px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-menu-surface);
   box-shadow:
     0 0 0 1px var(--wb-floating-border),
@@ -24202,10 +24241,10 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-context-count-control {
   display: grid;
   grid-template-columns: 24px 34px 24px;
-  width: 82px;
+  width: 84px;
   height: 24px;
   overflow: hidden;
-  border: 1px solid var(--wb-line-strong);
+  border: 1px solid var(--wb-border);
   border-radius: 5px;
   background: var(--wb-field-surface);
 }
@@ -24350,16 +24389,13 @@ label:has(input[type="checkbox"]:disabled) {
 .wb-null-badge {
   display: inline-block;
   max-width: 100%;
-  padding: 0 3px;
   overflow: hidden;
-  border: 1px dashed color-mix(in srgb, var(--wb-quiet-text) 55%, transparent);
-  border-radius: 3px;
   color: var(--wb-quiet-text);
   font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-micro);
   font-style: normal;
-  line-height: 14px;
-  letter-spacing: 0.03em;
+  line-height: 16px;
+  letter-spacing: 0.06em;
   text-overflow: ellipsis;
   vertical-align: middle;
   white-space: nowrap;
@@ -26600,7 +26636,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
   padding: 0 10px;
   border: 1px solid var(--wb-border-strong);
   border-radius: 6px;
-  background: var(--wb-button-surface, var(--wb-field-surface));
+  background: var(--wb-field-surface);
   color: var(--wb-text);
   cursor: pointer;
   font-size: var(--wb-fs-caption);
@@ -26628,8 +26664,6 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
 
 .wb-mcp-dialog-overlay {
   background: var(--wb-overlay);
-  -webkit-backdrop-filter: blur(1.5px);
-  backdrop-filter: blur(1.5px);
 }
 
 .wb-mcp-dialog-header {
@@ -26838,7 +26872,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
   padding: 0 9px;
   border: 1px solid var(--wb-border-strong);
   border-radius: 6px;
-  background: var(--wb-button-surface, var(--wb-field-surface));
+  background: var(--wb-field-surface);
   color: var(--wb-text);
   cursor: pointer;
   font-size: var(--wb-fs-caption);
@@ -27368,7 +27402,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
 .wb-md-code {
   display: block;
   color: var(--wb-text);
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   line-height: 1.5;
   white-space: pre;
@@ -27379,7 +27413,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
   border-radius: 4px;
   background: color-mix(in srgb, var(--wb-accent) 12%, transparent);
   color: var(--wb-accent-strong);
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: var(--wb-font-mono);
   font-size: 0.9em;
 }
 
@@ -27435,7 +27469,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
 }
 
 .wb-md-table-ref:focus-visible {
-  outline: 2px solid var(--wb-focus);
+  outline: 2px solid var(--wb-accent);
   outline-offset: 2px;
   border-radius: 3px;
 }
@@ -28543,7 +28577,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
 .wb-ai-onboarding-field input:focus,
 .wb-ai-onboarding-field select:focus {
   border-color: var(--wb-accent);
-  background: var(--wb-field-surface-strong, var(--wb-field-surface));
+  background: var(--wb-field-surface);
 }
 
 .wb-ai-onboarding-key {
@@ -28595,8 +28629,8 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
   padding: 10px 16px;
   border: none;
   border-radius: 8px;
-  background: var(--wb-accent);
-  color: var(--wb-accent-contrast, #fff);
+  background: var(--wb-accent-control);
+  color: var(--wb-accent-control-text);
   font-size: var(--wb-fs-body);
   font-weight: 700;
   cursor: pointer;
@@ -28666,7 +28700,7 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
   z-index: 80;
   display: flex;
   justify-content: center;
-  background: var(--wb-quick-open-overlay, rgba(0, 0, 0, 0.38));
+  background: var(--wb-quick-open-overlay);
   /* 浮层位于工作区中央偏上，贴近 VS Code Quick Open 的视觉重心 */
   align-items: flex-start;
   padding: max(12px, 7vh) 12px 12px;
@@ -28747,6 +28781,11 @@ html[data-wb-theme="dark"].wb-fill-drag-active.wb-fill-drag-toggle * {
 
 .wb-dbhome-modified-time {
   flex: 0 0 auto;
+}
+
+/* The same tables the database's eye shows in amber. */
+.wb-dbhome-modified-time.is-fresh {
+  color: var(--wb-fresh-text);
 }
 
 .wb-dbhome-modified-sep {
@@ -28997,9 +29036,9 @@ button.wb-table-mention:active {
   overflow: hidden;
   align-self: flex-start;
   border: 1px solid var(--wb-border);
-  border-radius: 12px;
-  background: var(--wb-surface, var(--wb-bg));
-  box-shadow: var(--wb-quick-open-shadow, 0 18px 48px rgba(0, 0, 0, 0.22));
+  border-radius: var(--wb-radius-dialog);
+  background: var(--wb-surface);
+  box-shadow: var(--wb-quick-open-shadow);
 }
 
 .wb-quick-open-header {
@@ -29074,15 +29113,11 @@ button.wb-table-mention:active {
   color: var(--wb-accent-strong);
 }
 
-.wb-quick-open-search-field:hover:not(:focus-within) {
-  border-color: color-mix(in srgb, var(--wb-accent) 58%, var(--wb-border-strong));
-}
-
 .wb-quick-open-search-field:focus-within {
   border-color: var(--wb-accent);
   background: var(--wb-surface);
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--wb-field-ring);
 }
 
 .wb-quick-open-search-icon {
@@ -29386,15 +29421,11 @@ button.wb-table-mention:active {
   color: var(--wb-secondary-text);
 }
 
-.wb-quick-open-value-field:hover:not(:focus-within) {
-  border-color: color-mix(in srgb, var(--wb-accent) 48%, var(--wb-border-strong));
-}
-
 .wb-quick-open-value-field:focus-within {
   border-color: var(--wb-accent);
   background: var(--wb-surface);
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--wb-field-ring);
   color: var(--wb-accent-strong);
 }
 
@@ -29665,7 +29696,7 @@ button.wb-table-mention:active {
   padding: 0 4px;
   border: 1px solid var(--wb-border);
   border-radius: 4px;
-  background: var(--wb-surface, var(--wb-bg));
+  background: var(--wb-surface);
   color: var(--wb-secondary-text);
   font-family: inherit;
   font-size: var(--wb-fs-caption);
@@ -29678,11 +29709,11 @@ button.wb-table-mention:active {
   position: fixed;
   z-index: 82;
   max-height: 360px;
-  padding: 4px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  padding: 5px;
+  border: 1px solid var(--wb-floating-border);
+  border-radius: var(--wb-radius-menu);
+  background: var(--wb-menu-surface);
+  box-shadow: var(--wb-floating-shadow);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -30038,7 +30069,7 @@ button.wb-table-mention:active {
 }
 
 .wb-design-debug-value {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
   color: var(--wb-quiet-text);
   text-align: right;
@@ -30207,7 +30238,8 @@ button.wb-table-mention:active {
 .wb-audit-table span, .wb-audit-table time { color: var(--wb-muted); font-size: var(--wb-fs-caption); line-height: 1.45; }
 .wb-audit-table time { font-variant-numeric: tabular-nums; }
 .wb-audit-table:hover:not(:disabled) { background: var(--wb-control-hover); }
-.wb-audit-table.active { background: var(--wb-accent-soft); box-shadow: inset 3px 0 var(--wb-accent-control); }
+.wb-audit-table.active { background: var(--wb-list-selected); }
+.wb-audit-table.active:hover:not(:disabled) { background: var(--wb-list-selected-hover); }
 .wb-audit-table.active .wb-audit-table-icon { color: var(--wb-accent-strong); }
 .wb-audit-hint { margin: 0; color: var(--wb-muted); font-size: var(--wb-fs-body); line-height: 1.6; }
 .wb-audit-list-hint { padding: 10px 6px; }
@@ -30256,7 +30288,7 @@ button.wb-table-mention:active {
 .wb-audit-details { display: grid; gap: 2px; padding: 4px 12px; border-radius: 8px; background: color-mix(in srgb, var(--wb-text) 3.5%, transparent); }
 .wb-audit-detail { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--wb-border); overflow-wrap: anywhere; }
 .wb-audit-detail:last-of-type { border-bottom: 0; }
-.wb-audit-identity { margin: 0; color: var(--wb-secondary-text); font-family: var(--wb-mono-font, ui-monospace, monospace); font-size: var(--wb-fs-caption); }
+.wb-audit-identity { margin: 0; color: var(--wb-secondary-text); font-family: var(--wb-font-mono); font-size: var(--wb-fs-caption); }
 .wb-audit-detail ul { margin: 0; padding-left: 18px; font-size: var(--wb-fs-body); line-height: 1.65; white-space: pre-wrap; }
 .wb-audit-more { justify-self: center; margin: 8px auto; }
 .wb-audit-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 100%; padding: 40px 16px; text-align: center; }
@@ -30300,7 +30332,7 @@ button.wb-table-mention:active {
   align-items: start;
   gap: 10px;
   padding: 10px 8px 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-menu-surface);
   box-shadow:
     0 0 0 1px var(--wb-floating-border),
@@ -30833,7 +30865,7 @@ button.wb-table-mention:active {
 }
 
 .wb-folder-item > .wb-folder-star {
-  color: var(--wb-database-name-amber);
+  color: var(--wb-accent-strong);
 }
 
 .wb-folder-name {
@@ -31136,10 +31168,10 @@ button.wb-table-mention:active {
   align-items: flex-start;
   gap: 10px;
   padding: 18px 20px;
-  border-radius: 12px;
-  border: 1px solid var(--wb-border-strong);
+  border-radius: var(--wb-radius-dialog);
+  border: 1px solid var(--wb-floating-border);
   background: var(--wb-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--wb-floating-shadow);
 }
 
 .wb-error-boundary.is-compact .wb-error-boundary-card {
@@ -31199,7 +31231,7 @@ button.wb-table-mention:active {
   background: var(--wb-field-surface);
   color: var(--wb-muted);
   font-size: var(--wb-fs-caption);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--wb-font-mono);
   line-height: 1.4;
   word-break: break-word;
   display: -webkit-box;
@@ -31432,7 +31464,7 @@ button.wb-table-mention:active {
 }
 
 .wb-db-manage-preview code {
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-caption);
   color: var(--wb-code-key);
   word-break: break-all;
@@ -31477,7 +31509,7 @@ button.wb-table-mention:active {
   border-radius: 8px;
   background: var(--wb-detail-surface);
   color: var(--wb-code-key);
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
   font-size: var(--wb-fs-body);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -31526,7 +31558,7 @@ button.wb-table-mention:active {
 
 .wb-select.is-mono .wb-select-trigger,
 .wb-select-popover.is-mono .wb-select-option-label {
-  font-family: Consolas, "Cascadia Mono", monospace;
+  font-family: var(--wb-font-mono);
 }
 
 .wb-select-trigger:hover:not(:disabled) {
@@ -31573,7 +31605,7 @@ button.wb-table-mention:active {
   display: flex;
   flex-direction: column;
   padding: 6px;
-  border-radius: 9px;
+  border-radius: var(--wb-radius-menu);
   background: var(--wb-menu-surface);
   box-shadow: 0 0 0 1px var(--wb-floating-border), var(--wb-floating-shadow-strong);
   backdrop-filter: blur(12px);

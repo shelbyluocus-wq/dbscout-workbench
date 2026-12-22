@@ -47,7 +47,7 @@ test("SQL workspace shows a write outcome instead of the idle placeholder", () =
   assert.match(workspace, /resultPane === 'summary'/);
   assert.match(workspace, /sqlResultStatusText\(query\.currentResult\.value\)/);
   assert.match(workspace, /wb-sql-result-summary/);
-  assert.match(workspace, /class="wb-sql-output-empty">执行查询后，结果会显示在这里/);
+  assert.match(workspace, /class="wb-sql-output-empty"><SleepingEye :size="120" \/>执行查询后，结果会显示在这里/);
 });
 
 test("SQL toolbar responds to workspace width without squeezing controls", () => {

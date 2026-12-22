@@ -92,6 +92,7 @@ const virtualStart = ref(0);
 const virtualEnd = ref(0);
 const splitRatio = ref(0.5);
 const draggingSplitter = ref(false);
+const timelineScrolled = ref(false);
 const columnWidths = ref({});
 const resizingCol = ref(null);
 const effectivePairedSearchWidth = ref(Math.max(0, Math.round(Number(props.pairedSearchWidth) || 0)));
@@ -1419,10 +1420,12 @@ onBeforeUnmount(() => {
 
         <div
           class="wb-thv-timeline"
+          :class="{ 'is-scrolled': timelineScrolled }"
           role="listbox"
           tabindex="0"
           :aria-label="t('tableHistory.timelineAria')"
           @keydown="handleTimelineKeydown"
+          @scroll.passive="timelineScrolled = $event.target.scrollTop > 0"
         >
           <template v-if="isInitialLoading">
             <div v-for="n in 5" :key="n" class="wb-thv-skeleton-rev">

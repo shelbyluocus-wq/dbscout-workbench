@@ -8,6 +8,8 @@ import {
   useLocaleTableFoldPreference,
 } from "../utils/localeTableGrouping.js";
 import { computed, ref, reactive, shallowRef, watch, nextTick, onBeforeUnmount, onMounted } from "vue";
+import { DEFAULT_COLOR_THEME, getColorTheme } from "../colorThemes.js";
+import DatabaseIris from "./DatabaseIris.vue";
 import DesignDebugDialog from "./DesignDebugDialog.vue";
 import SidebarSearchPanel from "./SidebarSearchPanel.vue";
 import SidebarConnectionMenu from "./SidebarConnectionMenu.vue";
@@ -88,7 +90,7 @@ const props = defineProps({
   vibrancyOn: { type: Boolean, default: false },
   vibrancySupported: { type: Boolean, default: false },
   colorThemes: { type: Array, default: () => [] },
-  colorTheme: { type: String, default: "slate" },
+  colorTheme: { type: String, default: "teal" },
   fontPreference: { type: String, default: "system" },
   fontWeight: { type: Number, default: 400 },
   fontLabel: { type: String, default: "系统默认" },
@@ -280,9 +282,14 @@ const { color: glowColor, setColor: setGlowColor, clear: clearGlowColor } = useG
   themeRef: currentTheme,
 });
 const glowColorPresets = GLOW_COLOR_PRESETS;
+// The colour on screen while nobody has picked one, so the swatch never lies.
+const themeHighlight = computed(() => {
+  const { highlight } = getColorTheme(props.colorTheme) || {};
+  return (highlight || getColorTheme(DEFAULT_COLOR_THEME).highlight)[currentTheme.value];
+});
 // 取色器与预设色点都按当前主题显示实际生效的 hex
 const glowColorHex = computed(
-  () => resolveGlowColorCss(glowColor.value, currentTheme.value) || (currentTheme.value === "dark" ? "#60a5fa" : "#3b82f6"),
+  () => resolveGlowColorCss(glowColor.value, currentTheme.value) || themeHighlight.value,
 );
 function glowPresetSwatch(preset) {
   return currentTheme.value === "dark" ? preset.dark : preset.light;
@@ -2375,7 +2382,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               :title="theme.description"
               @click.stop="emit('set-color-theme', theme.id)"
             >
-              <span class="wb-sidebar-theme-swatch" aria-hidden="true"><i :style="{ background: theme.swatch[1] }"></i><i :style="{ background: theme.swatch[0] }"></i><i :style="{ background: theme.swatch[2] }"></i></span>
+              <DatabaseIris class="wb-sidebar-theme-eye" :name="theme.id" :color="theme.swatch[0]" :dark="isDark" :size="30" />
               {{ themeLabel(theme) }}
             </button>
           </div>
@@ -2446,7 +2453,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             >{{ t('m_844b8cc8dff7') }}</button>
             <input
               type="color"
-              :value="cellHighlightColor || '#3b82f6'"
+              :value="cellHighlightColor || themeHighlight"
               :aria-label="t('m_3081c51ef3c7')"
               @input="setCellHighlightColor($event.target.value)"
             />

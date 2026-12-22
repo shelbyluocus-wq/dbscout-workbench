@@ -2037,7 +2037,9 @@ test("workbench titlebar hosts database controls and inspector collapse", () => 
   assert.match(orchestrator, /INSPECTOR_TITLEBAR_COLLAPSED_WIDTH\s*=\s*32/);
   assert.match(orchestrator, /INSPECTOR_MIN_WIDTH/);
   assert.match(orchestrator, /const inspectorTitlebarStyle = computed/);
-  assert.match(orchestrator, /inspectorCollapsed\.value\s*\?\s*`\$\{INSPECTOR_TITLEBAR_COLLAPSED_WIDTH\}px`\s*:\s*`\$\{Math\.max\(inspectorWidth\.value, INSPECTOR_MIN_WIDTH\)\}px`/s);
+  // The strip above the inspector also covers the gutter the sheet leaves.
+  assert.match(orchestrator, /const FRAME_GUTTER = 8;/);
+  assert.match(orchestrator, /inspectorCollapsed\.value\s*\?\s*`\$\{INSPECTOR_TITLEBAR_COLLAPSED_WIDTH\}px`\s*:\s*`\$\{Math\.max\(inspectorWidth\.value, INSPECTOR_MIN_WIDTH\) \+ FRAME_GUTTER\}px`/s);
   assert.match(orchestrator, /:style="\[?sidebarLayoutVars\b/);
   assert.doesNotMatch(orchestrator, /useQuickOpenClearance|quickOpenClearanceVars|quickOpenEntryRef/);
   assert.match(orchestrator, /:style="inspectorTitlebarStyle"/);
@@ -2200,7 +2202,7 @@ test("theme palettes style the full workbench and its sidebar settings control",
   assert.match(styles, /\.wb-source-tree\s*\{[^}]*overflow-anchor:\s*none/s);
   assert.match(styles, /\.wb-cell-identity\.is-panel\s*\{[^}]*background:[^}]*var\(--wb-glass-strong\)/s);
   assert.match(styles, /\.wb-workspace\s*\{[^}]*background:\s*var\(--wb-chrome-surface\)/s);
-  assert.match(styles, /\.wb-sidebar\s*\{[^}]*background:\s*var\(--wb-chrome-surface\)/s);
+  assert.match(styles, /\.wb-sidebar\s*\{[^}]*background:\s*transparent/s);
 });
 
 test("grid readability uses comfortable density and stronger theme contrast tokens", () => {
@@ -2214,12 +2216,12 @@ test("grid readability uses comfortable density and stronger theme contrast toke
   assert.match(styles, /\.wb-grid th,\s*\.wb-grid td\s*\{[^}]*height:\s*var\(--wb-grid-row-height,\s*28px\)/s);
   assert.match(styles, /\.wb-cell-text,\s*\.wb-grid td input\s*\{[^}]*height:\s*var\(--wb-grid-cell-height,\s*27px\)/s);
   assert.match(styles, /\.wb-cell-text,\s*\.wb-grid td input\s*\{[^}]*line-height:\s*var\(--wb-grid-cell-height,\s*27px\)/s);
-  assert.match(rootRule, /--wb-quiet-text:\s*#4f5661/);
-  assert.match(rootRule, /--wb-grid-row:\s*#f9f9f7/);
-  assert.match(rootRule, /--wb-mark-surface:\s*rgba\(255,\s*196,\s*0,\s*0\.55\)/);
-  assert.match(darkRule, /--wb-grid-row:\s*#0f0f11/);
-  assert.match(darkRule, /--wb-line:\s*rgba\(255,\s*255,\s*255,\s*0\.06\)/);
-  assert.match(darkRule, /--wb-mark-surface:\s*rgba\(221,\s*171,\s*45,\s*0\.5\)/);
+  assert.match(rootRule, /--wb-quiet-text:\s*#4d5857/);
+  assert.match(rootRule, /--wb-grid-row:\s*#fbfcfb/);
+  assert.match(rootRule, /--wb-mark-surface:\s*rgba\(240,\s*173,\s*58,\s*0\.42\)/);
+  assert.match(darkRule, /--wb-grid-row:\s*#0d1111/);
+  assert.match(darkRule, /--wb-line:\s*rgba\(220,\s*238,\s*232,\s*0\.065\)/);
+  assert.match(darkRule, /--wb-mark-surface:\s*rgba\(222,\s*160,\s*62,\s*0\.42\)/);
 });
 
 test("text inputs keep visible text cursors across theme switches", () => {
@@ -2521,8 +2523,8 @@ test("semantic text tokens keep metadata and support content readable in both th
   assert.match(rootRule, /--wb-field-comment-text:\s*var\(--wb-field-comment-custom,\s*var\(--wb-remark-text\)\)/);
   assert.match(darkRule, /--wb-field-comment-text:\s*var\(--wb-field-comment-custom,\s*var\(--wb-remark-text\)\)/);
   assert.match(darkRule, /--wb-database-text:/);
-  assert.match(rootRule, /--wb-database-text:\s*#1a1c20/);
-  assert.match(darkRule, /--wb-database-text:\s*#e2e4e8/);
+  assert.match(rootRule, /--wb-database-text:\s*#17201f/);
+  assert.match(darkRule, /--wb-database-text:\s*#ece7dc/);
   assert.match(styles, /\.wb-schema-field-type\s*\{[^}]*color:\s*var\(--wb-type-text\)/s);
   assert.match(styles, /\.wb-schema-field-comment\s*\{[^}]*color:\s*var\(--wb-field-comment-text\)[^}]*font-size:\s*var\(--wb-fs-body\)[^}]*line-height:\s*1\.6/s);
   assert.match(styles, /\.wb-schema-key-badge\s*\{[^}]*color:\s*var\(--wb-accent-strong\)/s);
@@ -3614,11 +3616,11 @@ test("grid can leave blank canvas when resized columns no longer fill the viewpo
 test("light theme keeps text carets and filter-mode hover legible", () => {
   const styles = read("./workbench.css");
 
-  assert.match(styles, /\.mysql-workbench\[data-theme="light"\] input,\s*\.mysql-workbench\[data-theme="light"\] textarea\s*\{[^}]*caret-color:\s*#1a1c20/s);
-  assert.match(styles, /\.mysql-workbench\[data-theme="light"\] \.wb-detail-editor\.has-highlight \.wb-detail-input\s*\{[^}]*caret-color:\s*#1a1c20/s);
+  assert.match(styles, /\.mysql-workbench\[data-theme="light"\] input,\s*\.mysql-workbench\[data-theme="light"\] textarea\s*\{[^}]*caret-color:\s*var\(--wb-text\)/s);
+  assert.match(styles, /\.mysql-workbench\[data-theme="light"\] \.wb-detail-editor\.has-highlight \.wb-detail-input\s*\{[^}]*caret-color:\s*var\(--wb-text\)/s);
   assert.match(styles, /\.mysql-workbench\[data-theme="light"\]\s+\.wb-table-toolbar input\s*\{[^}]*cursor:\s*var\(--wb-text-cursor-light\),\s*text/s);
   assert.doesNotMatch(styles, /\.mysql-workbench\[data-theme="light"\]\s+\.wb-detail-input\s*\{[^}]*cursor:/s);
-  assert.match(styles, /--wb-accent-control-hover:\s*#2d3748/);
+  assert.match(styles, /--wb-accent-control-hover:\s*#0a5b52/);
   assert.match(styles, /--wb-accent-control-text:\s*#ffffff/);
   assert.match(styles, /\.wb-toolbar-split-button\.is-active\s*\{[^}]*color:\s*var\(--wb-accent-strong\)/s);
 });

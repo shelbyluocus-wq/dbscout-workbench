@@ -191,6 +191,7 @@ import {
   isWorkspaceConnectionKind,
   normalizeConnectionKind,
 } from "./utils/connectionKinds.js";
+import { seenTables } from "./composables/databaseGaze.js";
 import { createDatabaseSwitchGlow, resolveSwitchGlow } from "./composables/useDatabaseSwitchGlow.js";
 import { databaseTextColorCss } from "./composables/databaseDecorationStore.js";
 import DatabaseGlowOverlay from "./components/DatabaseGlowOverlay.vue";
@@ -1802,6 +1803,9 @@ watch(
       service: connectionLabel(hit.connectionId, connection?.label || ""),
       label: databaseLabel(hit.connectionId, hit.database),
       markerColor: databaseTextColorCss(decoration?.textColor) || decoration?.color || "",
+      database: hit.database,
+      eyeColor: decoration?.color || "",
+      tables: seenTables(hit.connectionId, hit.database),
     });
   },
 );
@@ -1899,10 +1903,13 @@ function blockUnsupportedEngine(action) {
 }
 
 const INSPECTOR_TITLEBAR_COLLAPSED_WIDTH = 32;
+// Mirrors --wb-frame-gutter: the strip above the inspector also spans the
+// frame showing to its right, so its left edge stays on the pane's edge.
+const FRAME_GUTTER = 8;
 const inspectorTitlebarStyle = computed(() => ({
   width: inspectorCollapsed.value
     ? `${INSPECTOR_TITLEBAR_COLLAPSED_WIDTH}px`
-    : `${Math.max(inspectorWidth.value, INSPECTOR_MIN_WIDTH)}px`,
+    : `${Math.max(inspectorWidth.value, INSPECTOR_MIN_WIDTH) + FRAME_GUTTER}px`,
 }));
 
 function showSaveReminder({ tabId, rowKey, column, kind, message }) {
@@ -6774,6 +6781,8 @@ onBeforeUnmount(() => {
       ref="paneWorkspaceRef"
       :class="{ 'is-dragging': paneIsDragging }"
     >
+      <div class="wb-sheet" aria-hidden="true"></div>
+      <DatabaseGlowOverlay :playback="switchGlowPlayback" :dark="isDark" />
       <WorkbenchActivityRail
         :lead-items="activityRailLeadItems"
         :items="activityRailItems"
@@ -6973,7 +6982,6 @@ onBeforeUnmount(() => {
           @open-new-ssh-tab="openNewSshTabFromWorkspace"
         />
         </WorkbenchErrorBoundary>
-        <DatabaseGlowOverlay :playback="switchGlowPlayback" />
       </section>
 
       <PaneDivider

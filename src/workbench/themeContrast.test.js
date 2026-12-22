@@ -151,6 +151,7 @@ const spec = [
   ["--wb-danger", 4.5, [...canvasSurf, ...floatSurf, ...chromeSurf]],
   ["--wb-danger-text", 4.5, ["--wb-danger-surface", "--wb-dialog-surface", "--wb-workspace-mist"]],
   ["--wb-warning-text", 4.5, ["--wb-warning-surface", "--wb-dialog-surface", "--wb-workspace-mist", "--wb-insert-row"]],
+  ["--wb-fresh-text", 4.5, [...canvasSurf, ...stateSurf, "--wb-list-selected-hover"]],
   ["--wb-success-text", 4.5, ["--wb-success-surface", "--wb-dialog-surface", "--wb-workspace-mist"]],
   ["--wb-accent-control-text", 4.5, ["--wb-accent-control", "--wb-accent-control-hover"]],
   ...["keyword", "string", "number", "comment", "type", "function", "operator", "identifier", "invalid"].map((k) => [`--wb-sql-${k}`, 4.5, ["--wb-table-surface", "--wb-workspace-mist", "--wb-dialog-surface"]]),

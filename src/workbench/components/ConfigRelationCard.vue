@@ -238,11 +238,17 @@ function onRowClick(event) {
   background: var(--wb-field-surface);
 }
 
+/* A card has an outline to say it with. */
+.wb-relation-card.is-detailed.needs-review {
+  border-color: color-mix(in srgb, var(--wb-warning-text) 38%, var(--wb-border));
+}
+
+.wb-relation-card.is-detailed.needs-review.is-conflict {
+  border-color: color-mix(in srgb, var(--wb-danger) 42%, var(--wb-border));
+}
+
 .wb-relation-card.is-detailed.needs-review::before {
-  top: 10px;
-  bottom: 10px;
-  left: -1px;
-  width: 3px;
+  display: none;
 }
 
 .wb-relation-card-row {

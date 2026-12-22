@@ -1,0 +1,1073 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T04:55:50Z",
+  "title": "Design System: Blackcat",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Cat-Eye Teal",
+        "tonalRamp": [
+          "oklch(15% 0.086 183.1)",
+          "oklch(26% 0.086 183.1)",
+          "oklch(38% 0.086 183.1)",
+          "oklch(49% 0.086 183.1)",
+          "oklch(61% 0.086 183.1)",
+          "oklch(72% 0.086 183.1)",
+          "oklch(84% 0.086 183.1)",
+          "oklch(95% 0.086 183.1)"
+        ]
+      },
+      "accent-night": {
+        "role": "primary",
+        "displayName": "Cat-Eye Teal (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.126 177.5)",
+          "oklch(26% 0.126 177.5)",
+          "oklch(38% 0.126 177.5)",
+          "oklch(49% 0.126 177.5)",
+          "oklch(61% 0.126 177.5)",
+          "oklch(72% 0.126 177.5)",
+          "oklch(84% 0.126 177.5)",
+          "oklch(95% 0.126 177.5)"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Strong Teal",
+        "tonalRamp": [
+          "oklch(15% 0.071 184.2)",
+          "oklch(26% 0.071 184.2)",
+          "oklch(38% 0.071 184.2)",
+          "oklch(49% 0.071 184.2)",
+          "oklch(61% 0.071 184.2)",
+          "oklch(72% 0.071 184.2)",
+          "oklch(84% 0.071 184.2)",
+          "oklch(95% 0.071 184.2)"
+        ]
+      },
+      "accent-strong-night": {
+        "role": "primary",
+        "displayName": "Strong Teal (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.103 179.1)",
+          "oklch(26% 0.103 179.1)",
+          "oklch(38% 0.103 179.1)",
+          "oklch(49% 0.103 179.1)",
+          "oklch(61% 0.103 179.1)",
+          "oklch(72% 0.103 179.1)",
+          "oklch(84% 0.103 179.1)",
+          "oklch(95% 0.103 179.1)"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Teal Glass",
+        "tonalRamp": [
+          "oklch(15% 0.086 183.1)",
+          "oklch(26% 0.086 183.1)",
+          "oklch(38% 0.086 183.1)",
+          "oklch(49% 0.086 183.1)",
+          "oklch(61% 0.086 183.1)",
+          "oklch(72% 0.086 183.1)",
+          "oklch(84% 0.086 183.1)",
+          "oklch(95% 0.086 183.1)"
+        ]
+      },
+      "accent-soft-night": {
+        "role": "primary",
+        "displayName": "Teal Glass (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.126 177.5)",
+          "oklch(26% 0.126 177.5)",
+          "oklch(38% 0.126 177.5)",
+          "oklch(49% 0.126 177.5)",
+          "oklch(61% 0.126 177.5)",
+          "oklch(72% 0.126 177.5)",
+          "oklch(84% 0.126 177.5)",
+          "oklch(95% 0.126 177.5)"
+        ]
+      },
+      "accent-control": {
+        "role": "primary",
+        "displayName": "Teal Control",
+        "tonalRamp": [
+          "oklch(15% 0.084 182.7)",
+          "oklch(26% 0.084 182.7)",
+          "oklch(38% 0.084 182.7)",
+          "oklch(49% 0.084 182.7)",
+          "oklch(61% 0.084 182.7)",
+          "oklch(72% 0.084 182.7)",
+          "oklch(84% 0.084 182.7)",
+          "oklch(95% 0.084 182.7)"
+        ]
+      },
+      "accent-control-night": {
+        "role": "primary",
+        "displayName": "Teal Control (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.085 181.8)",
+          "oklch(26% 0.085 181.8)",
+          "oklch(38% 0.085 181.8)",
+          "oklch(49% 0.085 181.8)",
+          "oklch(61% 0.085 181.8)",
+          "oklch(72% 0.085 181.8)",
+          "oklch(84% 0.085 181.8)",
+          "oklch(95% 0.085 181.8)"
+        ]
+      },
+      "accent-control-hover": {
+        "role": "primary",
+        "displayName": "Teal Control, Pointed At",
+        "tonalRamp": [
+          "oklch(15% 0.072 183)",
+          "oklch(26% 0.072 183)",
+          "oklch(38% 0.072 183)",
+          "oklch(49% 0.072 183)",
+          "oklch(61% 0.072 183)",
+          "oklch(72% 0.072 183)",
+          "oklch(84% 0.072 183)",
+          "oklch(95% 0.072 183)"
+        ]
+      },
+      "accent-control-hover-night": {
+        "role": "primary",
+        "displayName": "Teal Control, Pointed At (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.094 180.5)",
+          "oklch(26% 0.094 180.5)",
+          "oklch(38% 0.094 180.5)",
+          "oklch(49% 0.094 180.5)",
+          "oklch(61% 0.094 180.5)",
+          "oklch(72% 0.094 180.5)",
+          "oklch(84% 0.094 180.5)",
+          "oklch(95% 0.094 180.5)"
+        ]
+      },
+      "accent-control-text": {
+        "role": "primary",
+        "displayName": "Label on Teal Control",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(49% 0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0 0)",
+          "oklch(84% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "fresh-text": {
+        "role": "secondary",
+        "displayName": "Fresh Amber",
+        "tonalRamp": [
+          "oklch(15% 0.106 62.3)",
+          "oklch(26% 0.106 62.3)",
+          "oklch(38% 0.106 62.3)",
+          "oklch(49% 0.106 62.3)",
+          "oklch(61% 0.106 62.3)",
+          "oklch(72% 0.106 62.3)",
+          "oklch(84% 0.106 62.3)",
+          "oklch(95% 0.106 62.3)"
+        ]
+      },
+      "fresh-text-night": {
+        "role": "secondary",
+        "displayName": "Fresh Amber (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.127 78.5)",
+          "oklch(26% 0.127 78.5)",
+          "oklch(38% 0.127 78.5)",
+          "oklch(49% 0.127 78.5)",
+          "oklch(61% 0.127 78.5)",
+          "oklch(72% 0.127 78.5)",
+          "oklch(84% 0.127 78.5)",
+          "oklch(95% 0.127 78.5)"
+        ]
+      },
+      "mark-surface": {
+        "role": "secondary",
+        "displayName": "Found Amber",
+        "tonalRamp": [
+          "oklch(15% 0.147 76.5)",
+          "oklch(26% 0.147 76.5)",
+          "oklch(38% 0.147 76.5)",
+          "oklch(49% 0.147 76.5)",
+          "oklch(61% 0.147 76.5)",
+          "oklch(72% 0.147 76.5)",
+          "oklch(84% 0.147 76.5)",
+          "oklch(95% 0.147 76.5)"
+        ]
+      },
+      "mark-surface-night": {
+        "role": "secondary",
+        "displayName": "Found Amber (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.133 75.1)",
+          "oklch(26% 0.133 75.1)",
+          "oklch(38% 0.133 75.1)",
+          "oklch(49% 0.133 75.1)",
+          "oklch(61% 0.133 75.1)",
+          "oklch(72% 0.133 75.1)",
+          "oklch(84% 0.133 75.1)",
+          "oklch(95% 0.133 75.1)"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger Red",
+        "tonalRamp": [
+          "oklch(15% 0.189 26.4)",
+          "oklch(26% 0.189 26.4)",
+          "oklch(38% 0.189 26.4)",
+          "oklch(49% 0.189 26.4)",
+          "oklch(61% 0.189 26.4)",
+          "oklch(72% 0.189 26.4)",
+          "oklch(84% 0.189 26.4)",
+          "oklch(95% 0.189 26.4)"
+        ]
+      },
+      "danger-night": {
+        "role": "tertiary",
+        "displayName": "Danger Red (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.166 22.2)",
+          "oklch(26% 0.166 22.2)",
+          "oklch(38% 0.166 22.2)",
+          "oklch(49% 0.166 22.2)",
+          "oklch(61% 0.166 22.2)",
+          "oklch(72% 0.166 22.2)",
+          "oklch(84% 0.166 22.2)",
+          "oklch(95% 0.166 22.2)"
+        ]
+      },
+      "danger-control": {
+        "role": "tertiary",
+        "displayName": "Danger Control",
+        "tonalRamp": [
+          "oklch(15% 0.189 26.4)",
+          "oklch(26% 0.189 26.4)",
+          "oklch(38% 0.189 26.4)",
+          "oklch(49% 0.189 26.4)",
+          "oklch(61% 0.189 26.4)",
+          "oklch(72% 0.189 26.4)",
+          "oklch(84% 0.189 26.4)",
+          "oklch(95% 0.189 26.4)"
+        ]
+      },
+      "danger-control-night": {
+        "role": "tertiary",
+        "displayName": "Danger Control (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.215 27.3)",
+          "oklch(26% 0.215 27.3)",
+          "oklch(38% 0.215 27.3)",
+          "oklch(49% 0.215 27.3)",
+          "oklch(61% 0.215 27.3)",
+          "oklch(72% 0.215 27.3)",
+          "oklch(84% 0.215 27.3)",
+          "oklch(95% 0.215 27.3)"
+        ]
+      },
+      "danger-control-text": {
+        "role": "tertiary",
+        "displayName": "Label on Danger Control",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(49% 0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0 0)",
+          "oklch(84% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "warning-text": {
+        "role": "tertiary",
+        "displayName": "Warning Ochre",
+        "tonalRamp": [
+          "oklch(15% 0.1 88.7)",
+          "oklch(26% 0.1 88.7)",
+          "oklch(38% 0.1 88.7)",
+          "oklch(49% 0.1 88.7)",
+          "oklch(61% 0.1 88.7)",
+          "oklch(72% 0.1 88.7)",
+          "oklch(84% 0.1 88.7)",
+          "oklch(95% 0.1 88.7)"
+        ]
+      },
+      "warning-text-night": {
+        "role": "tertiary",
+        "displayName": "Warning Ochre (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.113 85.3)",
+          "oklch(26% 0.113 85.3)",
+          "oklch(38% 0.113 85.3)",
+          "oklch(49% 0.113 85.3)",
+          "oklch(61% 0.113 85.3)",
+          "oklch(72% 0.113 85.3)",
+          "oklch(84% 0.113 85.3)",
+          "oklch(95% 0.113 85.3)"
+        ]
+      },
+      "success-text": {
+        "role": "tertiary",
+        "displayName": "Live Green",
+        "tonalRamp": [
+          "oklch(15% 0.094 155.9)",
+          "oklch(26% 0.094 155.9)",
+          "oklch(38% 0.094 155.9)",
+          "oklch(49% 0.094 155.9)",
+          "oklch(61% 0.094 155.9)",
+          "oklch(72% 0.094 155.9)",
+          "oklch(84% 0.094 155.9)",
+          "oklch(95% 0.094 155.9)"
+        ]
+      },
+      "success-text-night": {
+        "role": "tertiary",
+        "displayName": "Live Green (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.112 156.7)",
+          "oklch(26% 0.112 156.7)",
+          "oklch(38% 0.112 156.7)",
+          "oklch(49% 0.112 156.7)",
+          "oklch(61% 0.112 156.7)",
+          "oklch(72% 0.112 156.7)",
+          "oklch(84% 0.112 156.7)",
+          "oklch(95% 0.112 156.7)"
+        ]
+      },
+      "chrome-surface": {
+        "role": "neutral",
+        "displayName": "Coat",
+        "tonalRamp": [
+          "oklch(15% 0.005 183)",
+          "oklch(26% 0.005 183)",
+          "oklch(38% 0.005 183)",
+          "oklch(49% 0.005 183)",
+          "oklch(61% 0.005 183)",
+          "oklch(72% 0.005 183)",
+          "oklch(84% 0.005 183)",
+          "oklch(95% 0.005 183)"
+        ]
+      },
+      "chrome-surface-night": {
+        "role": "neutral",
+        "displayName": "Coat (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.008 196.6)",
+          "oklch(26% 0.008 196.6)",
+          "oklch(38% 0.008 196.6)",
+          "oklch(49% 0.008 196.6)",
+          "oklch(61% 0.008 196.6)",
+          "oklch(72% 0.008 196.6)",
+          "oklch(84% 0.008 196.6)",
+          "oklch(95% 0.008 196.6)"
+        ]
+      },
+      "workspace-mist": {
+        "role": "neutral",
+        "displayName": "Sheet",
+        "tonalRamp": [
+          "oklch(15% 0.002 145.6)",
+          "oklch(26% 0.002 145.6)",
+          "oklch(38% 0.002 145.6)",
+          "oklch(49% 0.002 145.6)",
+          "oklch(61% 0.002 145.6)",
+          "oklch(72% 0.002 145.6)",
+          "oklch(84% 0.002 145.6)",
+          "oklch(95% 0.002 145.6)"
+        ]
+      },
+      "workspace-mist-night": {
+        "role": "neutral",
+        "displayName": "Sheet (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.006 196.6)",
+          "oklch(26% 0.006 196.6)",
+          "oklch(38% 0.006 196.6)",
+          "oklch(49% 0.006 196.6)",
+          "oklch(61% 0.006 196.6)",
+          "oklch(72% 0.006 196.6)",
+          "oklch(84% 0.006 196.6)",
+          "oklch(95% 0.006 196.6)"
+        ]
+      },
+      "grid-header": {
+        "role": "neutral",
+        "displayName": "Grid Header",
+        "tonalRamp": [
+          "oklch(15% 0.003 174.5)",
+          "oklch(26% 0.003 174.5)",
+          "oklch(38% 0.003 174.5)",
+          "oklch(49% 0.003 174.5)",
+          "oklch(61% 0.003 174.5)",
+          "oklch(72% 0.003 174.5)",
+          "oklch(84% 0.003 174.5)",
+          "oklch(95% 0.003 174.5)"
+        ]
+      },
+      "grid-header-night": {
+        "role": "neutral",
+        "displayName": "Grid Header (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.008 196.6)",
+          "oklch(26% 0.008 196.6)",
+          "oklch(38% 0.008 196.6)",
+          "oklch(49% 0.008 196.6)",
+          "oklch(61% 0.008 196.6)",
+          "oklch(72% 0.008 196.6)",
+          "oklch(84% 0.008 196.6)",
+          "oklch(95% 0.008 196.6)"
+        ]
+      },
+      "menu-surface": {
+        "role": "neutral",
+        "displayName": "Menu Surface",
+        "tonalRamp": [
+          "oklch(15% 0.002 145.6)",
+          "oklch(26% 0.002 145.6)",
+          "oklch(38% 0.002 145.6)",
+          "oklch(49% 0.002 145.6)",
+          "oklch(61% 0.002 145.6)",
+          "oklch(72% 0.002 145.6)",
+          "oklch(84% 0.002 145.6)",
+          "oklch(95% 0.002 145.6)"
+        ]
+      },
+      "menu-surface-night": {
+        "role": "neutral",
+        "displayName": "Menu Surface (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.008 196.6)",
+          "oklch(26% 0.008 196.6)",
+          "oklch(38% 0.008 196.6)",
+          "oklch(49% 0.008 196.6)",
+          "oklch(61% 0.008 196.6)",
+          "oklch(72% 0.008 196.6)",
+          "oklch(84% 0.008 196.6)",
+          "oklch(95% 0.008 196.6)"
+        ]
+      },
+      "dialog-surface": {
+        "role": "neutral",
+        "displayName": "Dialog Surface",
+        "tonalRamp": [
+          "oklch(15% 0.002 145.6)",
+          "oklch(26% 0.002 145.6)",
+          "oklch(38% 0.002 145.6)",
+          "oklch(49% 0.002 145.6)",
+          "oklch(61% 0.002 145.6)",
+          "oklch(72% 0.002 145.6)",
+          "oklch(84% 0.002 145.6)",
+          "oklch(95% 0.002 145.6)"
+        ]
+      },
+      "dialog-surface-night": {
+        "role": "neutral",
+        "displayName": "Dialog Surface (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.008 196.6)",
+          "oklch(26% 0.008 196.6)",
+          "oklch(38% 0.008 196.6)",
+          "oklch(49% 0.008 196.6)",
+          "oklch(61% 0.008 196.6)",
+          "oklch(72% 0.008 196.6)",
+          "oklch(84% 0.008 196.6)",
+          "oklch(95% 0.008 196.6)"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control Plate",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(49% 0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0 0)",
+          "oklch(84% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "control-night": {
+        "role": "neutral",
+        "displayName": "Control Plate (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.01 186.1)",
+          "oklch(26% 0.01 186.1)",
+          "oklch(38% 0.01 186.1)",
+          "oklch(49% 0.01 186.1)",
+          "oklch(61% 0.01 186.1)",
+          "oklch(72% 0.01 186.1)",
+          "oklch(84% 0.01 186.1)",
+          "oklch(95% 0.01 186.1)"
+        ]
+      },
+      "control-hover": {
+        "role": "neutral",
+        "displayName": "Control Plate, Pointed At",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(49% 0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0 0)",
+          "oklch(84% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "control-hover-night": {
+        "role": "neutral",
+        "displayName": "Control Plate, Pointed At (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.013 180.5)",
+          "oklch(26% 0.013 180.5)",
+          "oklch(38% 0.013 180.5)",
+          "oklch(49% 0.013 180.5)",
+          "oklch(61% 0.013 180.5)",
+          "oklch(72% 0.013 180.5)",
+          "oklch(84% 0.013 180.5)",
+          "oklch(95% 0.013 180.5)"
+        ]
+      },
+      "field-surface": {
+        "role": "neutral",
+        "displayName": "Field Surface",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(26% 0 0)",
+          "oklch(38% 0 0)",
+          "oklch(49% 0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0 0)",
+          "oklch(84% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "field-surface-night": {
+        "role": "neutral",
+        "displayName": "Field Surface (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.009 196.5)",
+          "oklch(26% 0.009 196.5)",
+          "oklch(38% 0.009 196.5)",
+          "oklch(49% 0.009 196.5)",
+          "oklch(61% 0.009 196.5)",
+          "oklch(72% 0.009 196.5)",
+          "oklch(84% 0.009 196.5)",
+          "oklch(95% 0.009 196.5)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink and Ivory",
+        "tonalRamp": [
+          "oklch(15% 0.013 187.9)",
+          "oklch(26% 0.013 187.9)",
+          "oklch(38% 0.013 187.9)",
+          "oklch(49% 0.013 187.9)",
+          "oklch(61% 0.013 187.9)",
+          "oklch(72% 0.013 187.9)",
+          "oklch(84% 0.013 187.9)",
+          "oklch(95% 0.013 187.9)"
+        ]
+      },
+      "text-night": {
+        "role": "neutral",
+        "displayName": "Ink and Ivory (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.016 86.4)",
+          "oklch(26% 0.016 86.4)",
+          "oklch(38% 0.016 86.4)",
+          "oklch(49% 0.016 86.4)",
+          "oklch(61% 0.016 86.4)",
+          "oklch(72% 0.016 86.4)",
+          "oklch(84% 0.016 86.4)",
+          "oklch(95% 0.016 86.4)"
+        ]
+      },
+      "secondary-text": {
+        "role": "neutral",
+        "displayName": "Quiet Tones",
+        "tonalRamp": [
+          "oklch(15% 0.013 189.3)",
+          "oklch(26% 0.013 189.3)",
+          "oklch(38% 0.013 189.3)",
+          "oklch(49% 0.013 189.3)",
+          "oklch(61% 0.013 189.3)",
+          "oklch(72% 0.013 189.3)",
+          "oklch(84% 0.013 189.3)",
+          "oklch(95% 0.013 189.3)"
+        ]
+      },
+      "secondary-text-night": {
+        "role": "neutral",
+        "displayName": "Quiet Tones (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.013 111.8)",
+          "oklch(26% 0.013 111.8)",
+          "oklch(38% 0.013 111.8)",
+          "oklch(49% 0.013 111.8)",
+          "oklch(61% 0.013 111.8)",
+          "oklch(72% 0.013 111.8)",
+          "oklch(84% 0.013 111.8)",
+          "oklch(95% 0.013 111.8)"
+        ]
+      },
+      "quiet-text": {
+        "role": "neutral",
+        "displayName": "Metadata Text",
+        "tonalRamp": [
+          "oklch(15% 0.014 190)",
+          "oklch(26% 0.014 190)",
+          "oklch(38% 0.014 190)",
+          "oklch(49% 0.014 190)",
+          "oklch(61% 0.014 190)",
+          "oklch(72% 0.014 190)",
+          "oklch(84% 0.014 190)",
+          "oklch(95% 0.014 190)"
+        ]
+      },
+      "quiet-text-night": {
+        "role": "neutral",
+        "displayName": "Metadata Text (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.012 149.8)",
+          "oklch(26% 0.012 149.8)",
+          "oklch(38% 0.012 149.8)",
+          "oklch(49% 0.012 149.8)",
+          "oklch(61% 0.012 149.8)",
+          "oklch(72% 0.012 149.8)",
+          "oklch(84% 0.012 149.8)",
+          "oklch(95% 0.012 149.8)"
+        ]
+      },
+      "tree-text": {
+        "role": "neutral",
+        "displayName": "Sidebar Text",
+        "tonalRamp": [
+          "oklch(15% 0.013 189.2)",
+          "oklch(26% 0.013 189.2)",
+          "oklch(38% 0.013 189.2)",
+          "oklch(49% 0.013 189.2)",
+          "oklch(61% 0.013 189.2)",
+          "oklch(72% 0.013 189.2)",
+          "oklch(84% 0.013 189.2)",
+          "oklch(95% 0.013 189.2)"
+        ]
+      },
+      "tree-text-night": {
+        "role": "neutral",
+        "displayName": "Sidebar Text (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.015 102.5)",
+          "oklch(26% 0.015 102.5)",
+          "oklch(38% 0.015 102.5)",
+          "oklch(49% 0.015 102.5)",
+          "oklch(61% 0.015 102.5)",
+          "oklch(72% 0.015 102.5)",
+          "oklch(84% 0.015 102.5)",
+          "oklch(95% 0.015 102.5)"
+        ]
+      },
+      "disabled": {
+        "role": "neutral",
+        "displayName": "Disabled Text",
+        "tonalRamp": [
+          "oklch(15% 0.012 189.6)",
+          "oklch(26% 0.012 189.6)",
+          "oklch(38% 0.012 189.6)",
+          "oklch(49% 0.012 189.6)",
+          "oklch(61% 0.012 189.6)",
+          "oklch(72% 0.012 189.6)",
+          "oklch(84% 0.012 189.6)",
+          "oklch(95% 0.012 189.6)"
+        ]
+      },
+      "disabled-night": {
+        "role": "neutral",
+        "displayName": "Disabled Text (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.012 158.7)",
+          "oklch(26% 0.012 158.7)",
+          "oklch(38% 0.012 158.7)",
+          "oklch(49% 0.012 158.7)",
+          "oklch(61% 0.012 158.7)",
+          "oklch(72% 0.012 158.7)",
+          "oklch(84% 0.012 158.7)",
+          "oklch(95% 0.012 158.7)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairlines",
+        "tonalRamp": [
+          "oklch(15% 0.034 189.1)",
+          "oklch(26% 0.034 189.1)",
+          "oklch(38% 0.034 189.1)",
+          "oklch(49% 0.034 189.1)",
+          "oklch(61% 0.034 189.1)",
+          "oklch(72% 0.034 189.1)",
+          "oklch(84% 0.034 189.1)",
+          "oklch(95% 0.034 189.1)"
+        ]
+      },
+      "border-night": {
+        "role": "neutral",
+        "displayName": "Hairlines (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.021 173.9)",
+          "oklch(26% 0.021 173.9)",
+          "oklch(38% 0.021 173.9)",
+          "oklch(49% 0.021 173.9)",
+          "oklch(61% 0.021 173.9)",
+          "oklch(72% 0.021 173.9)",
+          "oklch(84% 0.021 173.9)",
+          "oklch(95% 0.021 173.9)"
+        ]
+      },
+      "floating-border": {
+        "role": "neutral",
+        "displayName": "Floating Edge",
+        "tonalRamp": [
+          "oklch(15% 0.034 189.1)",
+          "oklch(26% 0.034 189.1)",
+          "oklch(38% 0.034 189.1)",
+          "oklch(49% 0.034 189.1)",
+          "oklch(61% 0.034 189.1)",
+          "oklch(72% 0.034 189.1)",
+          "oklch(84% 0.034 189.1)",
+          "oklch(95% 0.034 189.1)"
+        ]
+      },
+      "floating-border-night": {
+        "role": "neutral",
+        "displayName": "Floating Edge (Night)",
+        "tonalRamp": [
+          "oklch(15% 0.021 173.9)",
+          "oklch(26% 0.021 173.9)",
+          "oklch(38% 0.021 173.9)",
+          "oklch(49% 0.021 173.9)",
+          "oklch(61% 0.021 173.9)",
+          "oklch(72% 0.021 173.9)",
+          "oklch(84% 0.021 173.9)",
+          "oklch(95% 0.021 173.9)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The name under a database's portrait and other single large words."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Page and panel headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section and dialog titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Grid, lists, menus, fields and buttons."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Hints, metadata and the key beside a menu entry."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Fixed-size badges, counters and key glyphs."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "SQL, definitions and the word NULL."
+      }
+    },
+    "shadows": [
+      {
+        "name": "main-sheet-shadow",
+        "value": "0 1px 2px rgba(13, 38, 36, 0.06), 0 10px 30px -8px rgba(13, 38, 36, 0.16)",
+        "purpose": "Lifts the content sheet off the coat."
+      },
+      {
+        "name": "main-sheet-shadow-night",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 40px -10px rgba(0, 0, 0, 0.6)",
+        "purpose": "The content sheet at night."
+      },
+      {
+        "name": "floating-shadow",
+        "value": "0 1px 2px rgba(13, 38, 36, 0.06), 0 12px 32px -6px rgba(13, 38, 36, 0.18)",
+        "purpose": "Menus, popovers, confirmations and notices."
+      },
+      {
+        "name": "floating-shadow-night",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -6px rgba(0, 0, 0, 0.6)",
+        "purpose": "The same at night."
+      },
+      {
+        "name": "floating-shadow-strong",
+        "value": "0 2px 4px rgba(13, 38, 36, 0.06), 0 24px 56px -12px rgba(13, 38, 36, 0.28)",
+        "purpose": "Larger dialogs and pickers."
+      },
+      {
+        "name": "floating-shadow-strong-night",
+        "value": "0 2px 4px rgba(0, 0, 0, 0.4), 0 28px 64px -12px rgba(0, 0, 0, 0.75)",
+        "purpose": "The same at night."
+      },
+      {
+        "name": "field-ring",
+        "value": "0 0 0 3px color-mix(in srgb, var(--wb-accent) 20%, transparent)",
+        "purpose": "Around the field that has the caret."
+      },
+      {
+        "name": "field-ring-night",
+        "value": "0 0 0 3px color-mix(in srgb, var(--wb-accent) 24%, transparent)",
+        "purpose": "The same at night."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Whatever appears or answers the pointer."
+      },
+      {
+        "name": "ease-in",
+        "value": "cubic-bezier(0.4, 0, 1, 1)",
+        "purpose": "Whatever leaves."
+      },
+      {
+        "name": "duration-fast",
+        "value": "120ms",
+        "purpose": "Menus and small state changes."
+      },
+      {
+        "name": "duration-base",
+        "value": "180ms",
+        "purpose": "Dialogs and popovers."
+      },
+      {
+        "name": "duration-slow",
+        "value": "240ms",
+        "purpose": "The longest feedback."
+      },
+      {
+        "name": "pane-collapse",
+        "value": "0.28s",
+        "purpose": "Sidebar and inspector folding, with the edge of the sheet."
+      },
+      {
+        "name": "picture-reveal",
+        "value": "0.32s cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The coat and its soft copy fade in once."
+      },
+      {
+        "name": "eye-open",
+        "value": "0.62s cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "The lids of a database's portrait open once, then the eye is still."
+      },
+      {
+        "name": "database-switch",
+        "value": "1900ms",
+        "purpose": "One light along the sheet's left, top and right edges when work moves to another database."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "window-min",
+        "value": "1120px"
+      },
+      {
+        "name": "inspector-folds",
+        "value": "780px"
+      },
+      {
+        "name": "touch-controls",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "The quiet plate for every ordinary action. Its border firms and its plate brightens under the pointer; pressed, it shows Teal Glass.",
+      "html": "<button type=\"button\" class=\"ds-button\">Add filter</button>",
+      "css": ".ds-button { min-height: 28px; padding: 4px 12px; border: 1px solid var(--wb-border); border-radius: 6px; background: var(--wb-control); color: var(--wb-text); font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-button:hover:not(:disabled) { border-color: var(--wb-border-strong); background: var(--wb-control-hover); } .ds-button:focus-visible { border-color: var(--wb-accent); outline: 2px solid var(--wb-accent); outline-offset: 1px; } .ds-button:active:not(:disabled) { background: var(--wb-accent-soft); } .ds-button:disabled { color: var(--wb-disabled); cursor: default; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one step forward in a dialog or toolbar. Disabled, it turns grey.",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">Import</button>",
+      "css": ".ds-button-primary { min-height: 28px; padding: 4px 12px; border: 1px solid transparent; border-radius: 6px; background: var(--wb-accent-control); color: var(--wb-accent-control-text); font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-button-primary:hover:not(:disabled) { border-color: var(--wb-border-strong); background: var(--wb-accent-control-hover); } .ds-button-primary:focus-visible { background: var(--wb-accent-control-hover); border-color: var(--wb-accent); outline: 2px solid var(--wb-accent); outline-offset: 1px; } .ds-button-primary:disabled { border-color: transparent; background: var(--wb-accent-soft); color: var(--wb-accent-strong); cursor: not-allowed; filter: saturate(0); }"
+    },
+    {
+      "name": "Destructive Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Confirms a deletion or an overwrite, always beside a Cancel that holds the focus.",
+      "html": "<button type=\"button\" class=\"ds-button-danger\">Delete</button>",
+      "css": ".ds-button-danger { min-height: 28px; padding: 4px 12px; border: 1px solid transparent; border-radius: 6px; background: var(--wb-danger-control); color: var(--wb-danger-control-text); font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-button-danger:hover:not(:disabled) { border-color: var(--wb-border-strong); background: var(--wb-danger-control-hover); } .ds-button-danger:focus-visible { background: var(--wb-danger-control-hover); border-color: var(--wb-accent); outline: 2px solid var(--wb-accent); outline-offset: 1px; } .ds-button-danger:disabled { border-color: transparent; background: var(--wb-danger-surface); color: var(--wb-danger-text); cursor: not-allowed; filter: saturate(0); }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "The search of a table or list toolbar. The whole field takes the accent border and the soft ring while it has the caret.",
+      "html": "<label class=\"ds-search\"><svg class=\"ds-search-icon\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input class=\"ds-search-input\" type=\"search\" placeholder=\"Search this table\" aria-label=\"Search this table\"></label>",
+      "css": ".ds-search { display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box; width: 280px; height: 30px; padding: 0 3px 0 9px; border: 1px solid var(--wb-border); border-radius: 8px; background: var(--wb-field-surface); box-shadow: var(--wb-control-inset); transition: border-color 0.15s ease, box-shadow 0.15s ease; } .ds-search:focus-within { border-color: var(--wb-accent); box-shadow: var(--wb-field-ring); } .ds-search-icon { flex: 0 0 auto; margin-right: 2px; color: var(--wb-secondary-text); } .ds-search-input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; color: var(--wb-text); font: 400 var(--wb-fs-body) var(--wb-font-ui); caret-color: var(--wb-text); } .ds-search-input:focus { outline: none; } .ds-search-input::placeholder { color: var(--wb-field-placeholder); opacity: 1; }"
+    },
+    {
+      "name": "Tabs",
+      "kind": "nav",
+      "refersTo": "tab-current",
+      "description": "Bare on the coat, the name over its source. The current tab is teal glass, 10% by day and 16% at night, with an accent edge of 44% (50% at night).",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\" aria-label=\"Open tabs\"><button type=\"button\" class=\"ds-tab-home\" role=\"tab\" aria-selected=\"false\"><svg class=\"ds-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"/><path d=\"M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></svg>Home</button><button type=\"button\" class=\"ds-tab\" role=\"tab\" aria-selected=\"true\">orders<span class=\"ds-tab-source\">shop</span></button><button type=\"button\" class=\"ds-tab\" role=\"tab\" aria-selected=\"false\">customers<span class=\"ds-tab-source\">shop</span></button></div>",
+      "css": ".ds-tabs { display: flex; align-items: center; gap: 4px; padding: 4px 8px; background: var(--wb-chrome-surface); } .ds-tab { display: flex; flex-direction: column; justify-content: center; gap: 1px; height: 32px; min-width: 112px; padding: 0 29px 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--wb-text); text-align: left; font: 500 var(--wb-fs-body)/1.08 var(--wb-font-ui); transition: background-color 0.14s ease, border-color 0.14s ease; } .ds-tab-source { color: var(--wb-tab-source-text, var(--wb-secondary-text)); font-size: var(--wb-fs-micro); font-weight: 450; line-height: 1.1; } .ds-tab:hover { border-color: color-mix(in srgb, var(--wb-accent) 26%, transparent); background: color-mix(in srgb, var(--wb-accent-strong) 6%, color-mix(in srgb, var(--wb-chrome-surface) 88%, transparent)); } .ds-tab[aria-selected=\"true\"] { border-color: color-mix(in srgb, var(--wb-accent) 44%, transparent); background: color-mix(in srgb, var(--wb-accent-strong) 10%, color-mix(in srgb, var(--wb-chrome-surface) 88%, transparent)); color: var(--wb-accent-strong); font-weight: 650; } .ds-tab[aria-selected=\"true\"]:hover { background: color-mix(in srgb, var(--wb-accent-strong) 15%, color-mix(in srgb, var(--wb-chrome-surface) 88%, transparent)); } .ds-tab:focus-visible, .ds-tab-home:focus-visible { outline: 2px solid var(--wb-text); outline-offset: -2px; } .ds-tab-home { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: 88px; height: 28px; padding: 0 5px; border: 1px solid var(--wb-tab-border); border-radius: 999px; background: transparent; color: var(--wb-tab-source-text, var(--wb-secondary-text)); font: 500 var(--wb-fs-body)/1.2 var(--wb-font-ui); transition: background-color 0.14s ease, border-color 0.14s ease; } .ds-tab-home:hover { border-color: var(--wb-tab-active-border); background: var(--wb-control-hover); color: var(--wb-text); } .ds-tab-home[aria-selected=\"true\"] { border-color: color-mix(in srgb, var(--wb-accent) 32%, transparent); background: color-mix(in srgb, var(--wb-accent) 12%, color-mix(in srgb, var(--wb-chrome-surface) 88%, transparent)); color: var(--wb-accent-strong); font-weight: 600; } @media (prefers-reduced-motion: reduce) { .ds-tab, .ds-tab-home { transition: none; } }"
+    },
+    {
+      "name": "Sidebar Rows",
+      "kind": "nav",
+      "refersTo": "tree-row",
+      "description": "Databases and tables as bare text on the coat. The current database has a 13% tint (22% at night), a steady 34% ring (42%) and weight 650.",
+      "html": "<div class=\"ds-tree\" role=\"tree\" aria-label=\"Databases\"><button type=\"button\" class=\"ds-tree-row\" role=\"treeitem\" aria-expanded=\"true\" aria-current=\"true\"><svg class=\"ds-tree-open\" width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"/></svg><svg class=\"ds-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><ellipse cx=\"12\" cy=\"5\" rx=\"9\" ry=\"3\"/><path d=\"M3 5V19A9 3 0 0 0 21 19V5\"/><path d=\"M3 12A9 3 0 0 0 21 12\"/></svg>shop</button><button type=\"button\" class=\"ds-tree-row\" role=\"treeitem\"><span></span><svg class=\"ds-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/></svg>orders</button><button type=\"button\" class=\"ds-tree-row\" role=\"treeitem\"><span></span><svg class=\"ds-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/></svg>customers</button></div>",
+      "css": ".ds-tree { display: grid; width: 260px; padding: 6px 8px; background: var(--wb-chrome-surface); } .ds-tree-row { display: grid; grid-template-columns: 12px 16px minmax(0, 1fr); align-items: center; gap: 5px; min-height: 28px; padding: 0 7px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--wb-tree-text); text-align: left; font: 400 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.16s ease, border-color 0.16s ease; } .ds-tree-row:hover { border-color: color-mix(in srgb, var(--wb-accent) 20%, transparent); background: var(--wb-accent-soft); } .ds-tree-row:focus-visible { border-color: var(--wb-accent); background: var(--wb-accent-soft); outline: none; } .ds-tree-row[aria-current=\"true\"] { border-color: color-mix(in srgb, var(--wb-accent) 34%, transparent); background: color-mix(in srgb, var(--wb-accent) 13%, transparent); color: var(--wb-accent-strong); font-weight: 650; } .ds-tree-row[aria-current=\"true\"]:focus-visible { border-color: var(--wb-accent); } .ds-tree-open { transform: rotate(90deg); }"
+    },
+    {
+      "name": "Context Menu",
+      "kind": "custom",
+      "refersTo": "menu",
+      "description": "Floats on the menu surface with the shared edge and shadow; each entry shows the key that does the same.",
+      "html": "<div class=\"ds-menu\" role=\"menu\" aria-label=\"Table\"><button type=\"button\" class=\"ds-menu-item\" role=\"menuitem\"><svg class=\"ds-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/></svg>Open<kbd class=\"ds-menu-key\" aria-hidden=\"true\">Enter</kbd></button><button type=\"button\" class=\"ds-menu-item\" role=\"menuitem\"><svg class=\"ds-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/></svg>Rename<kbd class=\"ds-menu-key\" aria-hidden=\"true\">F2</kbd></button><hr class=\"ds-menu-separator\"><button type=\"button\" class=\"ds-menu-item ds-menu-danger\" role=\"menuitem\"><svg class=\"ds-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 6h18\"/><path d=\"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6\"/><path d=\"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2\"/><line x1=\"10\" x2=\"10\" y1=\"11\" y2=\"17\"/><line x1=\"14\" x2=\"14\" y1=\"11\" y2=\"17\"/></svg>Delete<kbd class=\"ds-menu-key\" aria-hidden=\"true\">Delete</kbd></button></div>",
+      "css": ".ds-menu { display: inline-grid; min-width: 176px; padding: 5px; border-radius: var(--wb-radius-menu); background: var(--wb-menu-surface); box-shadow: 0 0 0 1px var(--wb-floating-border), var(--wb-floating-shadow); transform-origin: top left; animation: ds-menu-in var(--wb-duration-fast) var(--wb-ease-out); } .ds-menu-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--wb-text); text-align: left; font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; } .ds-menu-item:hover, .ds-menu-item:focus-visible { background: var(--wb-accent-soft); } .ds-menu-item:hover { border-color: var(--wb-border-strong); } .ds-menu-item:focus-visible { outline: 2px solid var(--wb-accent); outline-offset: -2px; } .ds-menu-item:disabled { background: transparent; color: var(--wb-disabled); cursor: default; } .ds-menu-key { margin-left: auto; padding-left: 24px; color: var(--wb-quiet-text); font: inherit; font-size: var(--wb-fs-caption); font-variant-numeric: tabular-nums; } .ds-menu-danger, .ds-menu-danger .ds-menu-key { color: var(--wb-danger); } .ds-menu-separator { width: auto; margin: 4px 2px; border: 0; border-top: 1px solid var(--wb-line); } @keyframes ds-menu-in { from { opacity: 0; translate: 0 -3px; scale: 0.98; } } @media (prefers-reduced-motion: reduce) { .ds-menu { animation: none; } }"
+    },
+    {
+      "name": "Kind Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Names the kind of a tab or object. It is a label and never a button.",
+      "html": "<span class=\"ds-chip\">SQL</span>",
+      "css": ".ds-chip { display: inline-block; padding: 1px 6px; border-radius: 999px; background: var(--wb-accent-soft); color: var(--wb-accent-strong); font: 650 var(--wb-fs-micro)/1.3 var(--wb-font-ui); }"
+    },
+    {
+      "name": "Confirmation Dialog",
+      "kind": "card",
+      "refersTo": "dialog",
+      "description": "Names what will happen, starts with the focus on Cancel and fills only the destructive button.",
+      "html": "<section class=\"ds-dialog\" role=\"alertdialog\" aria-label=\"Delete table\"><strong class=\"ds-dialog-title\">Delete table</strong><p class=\"ds-dialog-message\">Delete the table orders and all of its rows?</p><div class=\"ds-dialog-actions\"><button type=\"button\" class=\"ds-dialog-cancel\">Cancel</button><button type=\"button\" class=\"ds-dialog-delete\">Delete</button></div></section>",
+      "css": ".ds-dialog { box-sizing: border-box; width: min(420px, 100%); padding: 16px 18px; border-radius: var(--wb-radius-dialog); background: var(--wb-dialog-surface); color: var(--wb-text); box-shadow: 0 0 0 1px var(--wb-floating-border), var(--wb-floating-shadow); font: 400 var(--wb-fs-body) var(--wb-font-ui); animation: ds-dialog-in var(--wb-duration-base) var(--wb-ease-out); } .ds-dialog-title { display: block; margin-bottom: 14px; font-size: var(--wb-fs-title); } .ds-dialog-message { margin: 0; line-height: 1.5; } .ds-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; } .ds-dialog-cancel { min-height: 28px; padding: 4px 12px; border: 1px solid var(--wb-border); border-radius: 6px; background: var(--wb-control); color: var(--wb-text); font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-dialog-cancel:hover:not(:disabled) { border-color: var(--wb-border-strong); background: var(--wb-control-hover); } .ds-dialog-cancel:focus-visible { border-color: var(--wb-accent); outline: 2px solid var(--wb-accent); outline-offset: 1px; } .ds-dialog-cancel:active:not(:disabled) { background: var(--wb-accent-soft); } .ds-dialog-cancel:disabled { color: var(--wb-disabled); cursor: default; } .ds-dialog-delete { min-height: 28px; padding: 4px 12px; border: 1px solid transparent; border-radius: 6px; background: var(--wb-danger-control); color: var(--wb-danger-control-text); font: 500 var(--wb-fs-body) var(--wb-font-ui); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; } .ds-dialog-delete:hover:not(:disabled) { border-color: var(--wb-border-strong); background: var(--wb-danger-control-hover); } .ds-dialog-delete:focus-visible { background: var(--wb-danger-control-hover); border-color: var(--wb-accent); outline: 2px solid var(--wb-accent); outline-offset: 1px; } .ds-dialog-delete:disabled { border-color: transparent; background: var(--wb-danger-surface); color: var(--wb-danger-text); cursor: not-allowed; filter: saturate(0); } @keyframes ds-dialog-in { from { opacity: 0; translate: 0 6px; scale: 0.985; } } @media (prefers-reduced-motion: reduce) { .ds-dialog { animation: none; } }"
+    },
+    {
+      "name": "Data Grid",
+      "kind": "custom",
+      "refersTo": "grid-header",
+      "description": "Opaque header and row numbers, hairlines, and a 2px accent frame with a square fill handle around the selected cell. A search hit has Found Amber behind it.",
+      "html": "<table class=\"ds-grid\"><thead><tr><th class=\"ds-grid-index\" aria-label=\"Row\"></th><th class=\"ds-grid-number\">id</th><th>name</th><th>note</th></tr></thead><tbody><tr class=\"ds-grid-row\"><td class=\"ds-grid-index\">1</td><td class=\"ds-grid-number\">1001</td><td>Snow scarf</td><td class=\"ds-grid-null\">NULL</td></tr><tr class=\"ds-grid-row\"><td class=\"ds-grid-index\">2</td><td class=\"ds-grid-number\">1002</td><td class=\"ds-grid-selected\" tabindex=\"0\" aria-selected=\"true\">Night scarf<span class=\"ds-grid-handle\"></span></td><td>in <mark class=\"ds-grid-mark\">stock</mark></td></tr><tr class=\"ds-grid-row\"><td class=\"ds-grid-index\">3</td><td class=\"ds-grid-number\">1003</td><td>Amber button</td><td>sold out</td></tr></tbody></table>",
+      "css": ".ds-grid { border-collapse: separate; border-spacing: 0; color: var(--wb-text); font: 400 var(--wb-fs-body)/1.32 var(--wb-font-ui); } .ds-grid th, .ds-grid td { box-sizing: border-box; height: 28px; min-width: 92px; padding: 0 7px; border-right: 1px solid var(--wb-line); border-bottom: 1px solid var(--wb-line); background: var(--wb-grid-row); text-align: left; white-space: nowrap; } .ds-grid th { border-bottom-color: var(--wb-border-strong); background: var(--wb-grid-header); color: var(--wb-grid-heading); font-weight: 650; } .ds-grid-row:nth-child(even) td { background: var(--wb-grid-row-alt); } .ds-grid-row:hover td { background: var(--wb-row-hover); } .ds-grid .ds-grid-index { width: 38px; min-width: 38px; padding: 0; background: var(--wb-index-surface); color: var(--wb-quiet-text); text-align: center; font-variant-numeric: tabular-nums; } .ds-grid td.ds-grid-index:hover { background: var(--wb-row-selected); color: var(--wb-accent-strong); } .ds-grid .ds-grid-number { text-align: right; font-variant-numeric: tabular-nums; } .ds-grid .ds-grid-null { background: linear-gradient(var(--wb-null-cell-tint), var(--wb-null-cell-tint)), var(--wb-grid-row); color: var(--wb-quiet-text); font-family: var(--wb-font-mono); } .ds-grid .ds-grid-selected { position: relative; box-shadow: inset 0 0 0 2px var(--wb-accent); } .ds-grid-selected:focus-visible { outline: none; } .ds-grid-handle { position: absolute; right: -1px; bottom: 0; width: var(--wb-fill-handle-size); height: var(--wb-fill-handle-size); background: var(--wb-accent); box-shadow: 0 0 0 1px var(--wb-grid-row); } .ds-grid-mark { border-radius: 3px; background: var(--wb-mark-surface); color: inherit; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Black Cat on Watch",
+    "overview": "The window is a black cat watching over the data. Its frame (title bar, rail, sidebar, tab strips) is the coat: night fur in the dark appearance, snow in the light one. The work lies on one calm, rounded sheet inside that frame, and every database has an eye of its own, grown from its real tables. Character lives in the coat and the eyes; the sheet belongs to the data.\n\nThis is a tool people work in all day: dense, exact and plain about state. Text is 13px, rows are 28 to 30px high, and colour is spent on meaning. Grey panels beside a tinted rail are refused: there is one coat and one sheet. Speed is part of the look. A table that scrolls late feels wrong however good it looks, so the rules about layers, clips and motion around the data weigh as much as the rules about colour.",
+    "keyCharacteristics": [
+      "Fur edge to edge with bare tabs and sidebar rows on it, and one rounded sheet for all the rest.",
+      "Teal acts, amber tells, each with a light and a dark value.",
+      "The platform's own typefaces in six fixed sizes, for Chinese and English on the same line.",
+      "An eye for every database, drawn from its tables and then still.",
+      "One soft picture and one veil behind a scrolling table, and nothing else."
+    ],
+    "rules": [
+      {
+        "name": "The Two Colours Rule",
+        "body": "Teal acts, amber tells. Teal marks what can be pressed, what is current and what was chosen, keys, favourites and switches included. Amber marks only what changed recently or what a search found, never decoration. Red, ochre and green report status; SQL syntax, kinds of search hit and the colours people give a database keep palettes of their own.",
+        "section": "colors"
+      },
+      {
+        "name": "The Both Appearances Rule",
+        "body": "Every colour has a light and a dark value, and a variable mixed from the accent is declared in both blocks, because it keeps the accent of the element that declares it. Colour themes rely on this: slate and azure replace the accent family together with the frame, sheet and grid neutrals, and the macOS preset derives the accent family from the system accent. Amber and the status colours stay.",
+        "section": "colors"
+      },
+      {
+        "name": "The Six Sizes Rule",
+        "body": "Interface text is 11, 12, 13, 14, 16 or 20px, always through a size token. No stylesheet, component style or inline style writes a size of its own.",
+        "section": "typography"
+      },
+      {
+        "name": "The System Face Rule",
+        "body": "The interface is set in the platform's faces on purpose: they cover Chinese and English alike, are there from the first frame and give way to the face a person picks. A downloaded display face would break all three.",
+        "section": "typography"
+      },
+      {
+        "name": "The Known Contrast Rule",
+        "body": "Text in the accent uses the strong shade; the plain accent fills, borders and rings. Text steps back by colour (secondary, quiet, disabled), never by opacity, so its contrast stays a known number.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Sheet Rule",
+        "body": "Every page of the main area and the inspector lies on the same sheet under the same veil and stays transparent itself. Small parts may have a surface; a page may not.",
+        "section": "layout"
+      },
+      {
+        "name": "The Bare Frame Rule",
+        "body": "Title bar, rail, sidebar and tab strips are transparent over one canvas and never get a tint of their own, because a second layer makes neighbouring strips differ. Colour on the frame belongs to single items and their states.",
+        "section": "layout"
+      },
+      {
+        "name": "The Measured Fit Rule",
+        "body": "Toolbars step down by measuring whether the row still fits: all labels, then secondary actions folded, then icons, then one overflow menu. Actions sit in the row and never float over the search field. When space runs short the inspector folds first, before the main area drops under 780px.",
+        "section": "layout"
+      },
+      {
+        "name": "The Floating Tokens Rule",
+        "body": "Whatever floats takes its 1px edge and its shadow from the floating tokens, and its corners from the menu or the dialog radius. Nothing brings a shadow of its own.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Quiet Table Rule",
+        "body": "A scrolling table redraws every layer behind it. So behind the rows the interface lays one opaque soft picture and one veil, and nothing more: no translucent panel, no rounded clip, no CSS blur, no animation. Each part of a pane rounds the corners of the sheet it reaches. Measure with `node scripts/perf/grid-scroll.mjs` before and after adding a layer.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Solid Edge Rule",
+        "body": "What rows slide under is opaque: grid headers, row numbers, frozen cells, code gutters. A list heading that is part of the sheet (the home list, the SQL library, the days of the change history) is clear at rest and turns to 94% sheet colour with a light blur once rows pass beneath it.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Eyes Are Data Rule",
+        "body": "An eye shows a database's tables, a colour theme to pick, or the doze of an empty place. It is never an ornament, and nothing in it keeps moving.",
+        "section": "components"
+      },
+      {
+        "name": "The Paint Once Rule",
+        "body": "Whatever costs time to draw is drawn once, after the frame it appears in: small eyes right after it, portraits and the soft copy at the next quiet moment. No page, list or table waits for them.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do leave the background of a new page transparent and let the shared sheet carry it.",
+      "Do give a new colour its light and its dark value, then run `src/workbench/themeContrast.test.js` (every theme in both appearances: main text 7:1, other text 4.5:1, disabled 3:1), `src/workbench/typographyTokens.test.js` and `src/workbench/workbenchCssPolish.test.js`.",
+      "Do show state with more than colour: an edge, a weight, an icon or a word.",
+      "Do bring usable rows first and let eyes, counts and soft copies follow.",
+      "Do keep feedback between 120 and 240ms and give every movement a still version for reduced motion."
+    ],
+    "donts": [
+      "Don't tint the title bar, the rail, the sidebar or a tab strip.",
+      "Don't use amber for keys, favourites, settings or decoration.",
+      "Don't set text in the plain accent, and don't fade it with opacity.",
+      "Don't put a rounded clip, a translucent layer, a CSS blur or an animation around or behind a scrolling table.",
+      "Don't give a menu, popover or dialog a shadow, edge or radius of its own.",
+      "Don't use an eye as ornament, and don't keep one moving."
+    ]
+  }
+}

@@ -14,6 +14,7 @@ import { sqlResultPane, sqlResultStatusText } from "../sqlExecutionState.js";
 import { connectionHasCapability } from "../utils/connectionKinds.js";
 import SqlCodeEditor from "./SqlCodeEditor.vue";
 import SqlHistoryDialog from "./SqlHistoryDialog.vue";
+import SleepingEye from "./SleepingEye.vue";
 import SqlResultGrid from "./SqlResultGrid.vue";
 
 const props = defineProps({
@@ -216,7 +217,7 @@ function reopenRecentFile(file) {
       <div v-else-if="resultPane === 'messages'" class="wb-sql-messages"><p v-for="(message, index) in tab.messages" :key="index" :class="`is-${message.type}`"><time>{{ message.durationMs ? `${message.durationMs} ms` : '' }}</time>{{ message.text }}</p><p v-if="!tab.messages.length">{{ t('m_64fbe1d11eea') }}</p></div>
       <pre v-else-if="resultPane === 'plan'" class="wb-sql-plan">{{ typeof tab.executionPlan === 'string' ? tab.executionPlan : JSON.stringify(tab.executionPlan, null, 2) }}</pre>
       <div v-else-if="resultPane === 'summary'" class="wb-sql-result-summary" :class="{ 'is-failed': query.currentResult.value?.status === 'failed' }"><strong>{{ sqlResultStatusText(query.currentResult.value) }}</strong><code v-if="query.currentResult.value?.sql">{{ query.currentResult.value.sql }}</code></div>
-      <div v-else class="wb-sql-output-empty">{{ t('m_083c76d3309e') }}</div>
+      <div v-else class="wb-sql-output-empty"><SleepingEye :size="120" />{{ t('m_083c76d3309e') }}</div>
       <footer v-if="query.currentResult.value" class="wb-sql-result-status"><span>{{ sqlResultStatusText(query.currentResult.value) }}</span><b v-if="query.currentResult.value.truncated">{{ t('m_b3a1e0e714f8') }} {{ tab.limit }} {{ t('m_39aac487d527') }}</b></footer>
     </section>
     <SqlHistoryDialog ref="historyRef" :open="query.historyOpen.value" :invoke-workbench="invokeWorkbench" :connection-id="tab.connectionId" :recent-files="query.recentFiles.value" @close="query.historyOpen.value = false" @open-sql="reopenHistory" @open-file="reopenRecentFile" @remove-recent="query.removeRecentFile" />

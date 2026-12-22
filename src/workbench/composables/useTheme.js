@@ -50,7 +50,7 @@ function rootBackgroundToken(theme) {
 }
 
 function rootBackgroundColor(theme) {
-  return theme === DARK_THEME ? "#0c0c0e" : "#eaebed";
+  return theme === DARK_THEME ? "#0a0d0d" : "#e7eceb";
 }
 
 export function createThemeController({

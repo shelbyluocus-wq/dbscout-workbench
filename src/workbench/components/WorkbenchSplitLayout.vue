@@ -46,6 +46,7 @@ const props = defineProps({
   leftEdge: { type: Boolean, default: true },
   rightEdge: { type: Boolean, default: true },
   topEdge: { type: Boolean, default: true },
+  bottomEdge: { type: Boolean, default: true },
 });
 
 const emit = defineEmits([
@@ -236,6 +237,7 @@ onBeforeUnmount(finishResize);
         :left-edge="leftEdge"
         :right-edge="layout.direction === 'vertical' ? rightEdge : false"
         :top-edge="topEdge"
+        :bottom-edge="layout.direction === 'vertical' ? false : bottomEdge"
         @focus-pane="emit('focus-pane', $event)"
         @split-pane="(...args) => emit('split-pane', ...args)"
         @close-pane="emit('close-pane', $event)"
@@ -333,6 +335,7 @@ onBeforeUnmount(finishResize);
         :left-edge="layout.direction === 'vertical' ? leftEdge : false"
         :right-edge="rightEdge"
         :top-edge="layout.direction === 'vertical' ? false : topEdge"
+        :bottom-edge="bottomEdge"
         @focus-pane="emit('focus-pane', $event)"
         @split-pane="(...args) => emit('split-pane', ...args)"
         @close-pane="emit('close-pane', $event)"
@@ -424,6 +427,7 @@ onBeforeUnmount(finishResize);
     :left-edge="leftEdge"
     :right-edge="rightEdge"
     :top-edge="topEdge"
+    :bottom-edge="bottomEdge"
     @focus-pane="emit('focus-pane', $event)"
     @split-pane="(...args) => emit('split-pane', ...args)"
     @close-pane="emit('close-pane', $event)"

@@ -452,7 +452,7 @@ async function removeSelected() {
 
 .wb-rf-plan-quick-select:hover:not(:disabled) {
   border-color: var(--wb-border);
-  background: var(--wb-control-surface);
+  background: var(--wb-control-hover);
   color: var(--wb-text);
 }
 

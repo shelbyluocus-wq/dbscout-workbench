@@ -1581,6 +1581,8 @@ export default Object.freeze({
   "tableFolders.submit": "提交",
   "tableFolders.submitCount": "提交（{count}）",
   "tableFolders.otherDatabase": "只能加入这个数据库的表",
+  "iris.legendSize": "每一束是一张表，越靠近边缘，数据越多。",
+  "iris.legendFresh": "琥珀色的，最近改过。",
   "inspector.emptyHint": "选择一张表，即可在这里查看字段与备注。",
   "grid.freezeAtCell": "冻结到第 {row} 行第 {column} 列",
   "grid.freezeAtThisCell": "冻结到此单元格",

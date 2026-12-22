@@ -26,23 +26,64 @@
   pointer-events: none;
   background: var(--wb-chrome-surface);
 }
-.wb-wallpaper-art {
+.wb-wallpaper-art,
+.wb-wallpaper-soft {
   position: absolute;
   inset: calc(-1 * var(--wb-wallpaper-overscan));
   width: calc(100% + var(--wb-wallpaper-overscan) * 2);
   height: calc(100% + var(--wb-wallpaper-overscan) * 2);
   max-width: none;
   object-fit: cover;
+}
+.wb-wallpaper-art {
   opacity: var(--wb-wallpaper-strength);
-  filter: blur(var(--wb-wallpaper-blur));
+  filter: var(--wb-wallpaper-filter);
 }
 /* A picture fades in once, when its strength is known; the sliders stay
    immediate. An animation, not a transition: a cached picture can be measured
    before it was ever painted, which gives a transition nothing to start from. */
 .wb-wallpaper-art.is-measured { animation: wb-wallpaper-reveal 0.32s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes wb-wallpaper-reveal { from { opacity: 0; } }
+/* Behind the content the same picture shows as if through frosted paper: its
+   light and colour stay, its texture is left to the frame, so data never
+   competes with it. The paper's own colour scatters into it, which is also what
+   lifts the sheet off the frame. Cut to the outline of .wb-sheet, which lays the
+   veil on top. Opaque, and never given an opacity of its own once it has faded
+   in: a group would be blended again for every step a table scrolls. */
+.wb-wallpaper-frost {
+  position: absolute;
+  inset: 0;
+  background: var(--wb-workspace-mist);
+  animation: wb-wallpaper-reveal 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  clip-path: inset(
+    var(--wb-titlebar-height) var(--wb-frame-gutter) var(--wb-frame-gutter)
+    calc(var(--wb-activity-rail-width) + var(--wb-sidebar-slot-width) * 1px)
+    round var(--wb-workspace-corner-radius)
+  );
+  transition: clip-path var(--wb-pane-collapse-duration) var(--wb-pane-collapse-ease);
+}
+.wb-wallpaper-soft { opacity: calc(var(--wb-wallpaper-strength) * 0.776); }
+/* The picture leaves out what the frosted sheet hides. The hole stays 6px
+   inside the sheet, clear of its rounded corners, and moves along with it. */
+.wb-wallpaper-canvas.is-covered > .wb-wallpaper-art {
+  --wb-hole-left: calc(var(--wb-wallpaper-overscan) + var(--wb-activity-rail-width) + var(--wb-sidebar-slot-width) * 1px + 6px);
+  --wb-hole-top: calc(var(--wb-wallpaper-overscan) + var(--wb-titlebar-height) + 6px);
+  --wb-hole-end: calc(100% - var(--wb-wallpaper-overscan) - var(--wb-frame-gutter) - 6px);
+  clip-path: polygon(
+    evenodd,
+    0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    var(--wb-hole-left) var(--wb-hole-top), var(--wb-hole-end) var(--wb-hole-top),
+    var(--wb-hole-end) var(--wb-hole-end), var(--wb-hole-left) var(--wb-hole-end),
+    var(--wb-hole-left) var(--wb-hole-top)
+  );
+  transition: clip-path var(--wb-pane-collapse-duration) var(--wb-pane-collapse-ease);
+}
+.mysql-workbench.is-dragging .wb-wallpaper-canvas > * { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .wb-wallpaper-art.is-measured { animation: none; }
+  /* Still an animation: its end is what tells the picture to step aside. */
+  .wb-wallpaper-frost { animation-duration: 1ms; transition: none; }
+  .wb-wallpaper-canvas.is-covered > .wb-wallpaper-art { transition: none; }
 }
 
 /* ── Frame ─────────────────────────────────────────────────────────────── */
@@ -63,18 +104,8 @@
 }
 
 /* ── Content sheet ─────────────────────────────────────────────────────── */
-/* The corner mask becomes the sheet itself: one veil under every pane of the
-   main area, rounded where the outline is. */
-.mysql-workbench.has-wallpaper .wb-main::before {
-  inset: var(--wb-titlebar-height) 0 0 1px;
-  z-index: -1;
-  width: auto;
-  height: auto;
-  border-top-left-radius: calc(var(--wb-workspace-corner-radius) - 1px);
-  background: var(--wb-wallpaper-sheet);
-}
-.mysql-workbench.has-wallpaper .wb-main::after { background: none; }
-.mysql-workbench.has-wallpaper .wb-inspector { background: var(--wb-wallpaper-sheet); }
+/* One veil under every pane of the main area and the inspector. */
+.mysql-workbench.has-wallpaper .wb-sheet { background: var(--wb-wallpaper-sheet); }
 /* Surfaces that only repeated the sheet colour step aside for the veil; menus,
    editors, headers, sticky/frozen cells and dialogs keep their own surfaces. */
 .mysql-workbench.has-wallpaper :is(
@@ -90,9 +121,12 @@
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
 }
-/* The SQL library's section headings follow the same rule. */
-.mysql-workbench.has-wallpaper .wb-sql-library-scroll:not(.is-scrolled) .wb-sql-library-section-heading { background: transparent; }
-.mysql-workbench.has-wallpaper .wb-sql-library-scroll.is-scrolled .wb-sql-library-section-heading {
+/* The SQL library's section headings and the days of the change history follow
+   the same rule. */
+.mysql-workbench.has-wallpaper .wb-sql-library-scroll:not(.is-scrolled) .wb-sql-library-section-heading,
+.mysql-workbench.has-wallpaper .wb-thv-timeline:not(.is-scrolled) .wb-thv-day-head { background: transparent; }
+.mysql-workbench.has-wallpaper .wb-sql-library-scroll.is-scrolled .wb-sql-library-section-heading,
+.mysql-workbench.has-wallpaper .wb-thv-timeline.is-scrolled .wb-thv-day-head {
   background: color-mix(in srgb, var(--wb-workspace-mist) 94%, transparent);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
@@ -106,24 +140,21 @@
   backdrop-filter: none;
 }
 /* Every page sits on the same sheet, so the veil (and with it the scope) is
-   one setting: SQL, table design, table folders and the inspector drop their
-   page colours too. Sticky headers, row numbers, frozen cells, code gutters,
+   one setting: SQL, table design, change history, table folders and the
+   inspector drop their page colours too. Sticky headers, row numbers, frozen cells, code gutters,
    inputs and buttons keep their surfaces so scrolled content never shows
    through them. */
 .mysql-workbench.has-wallpaper :is(
   .wb-sql-library, .wb-sql-library-header, .wb-sql-library-toolbar, .wb-sql-library-scroll,
   .wb-sql-library-section, .wb-sql-workspace, .wb-sql-toolbar, .wb-sql-filebar, .wb-sql-editor-pane,
-  .wb-sql-code-editor, .wb-sql-output, .wb-sql-result-scroll, .wb-design-editor, .wb-design-header, .wb-design-grid-wrap,
-  .wb-folder-page, .wb-inspector-table-status,
+  .wb-sql-code-editor, .wb-sql-output, .wb-sql-output-tabs, .wb-sql-resize, .wb-sql-result-scroll,
+  .wb-design-editor, .wb-design-header, .wb-design-grid-wrap,
+  .wb-folder-page, .wb-folder-sidebar, .wb-folder-header, .wb-inspector-table-status,
+  .wb-thv-root, .wb-thv-rail, .wb-thv-stage, .wb-thv-grid-scroller,
   .wb-redis-workspace, .wb-redis-header, .wb-redis-sidebar, .wb-redis-detail,
   .wb-ssh-workspace, .wb-ssh-header, .wb-ssh-files
 ) { background: transparent; }
 .mysql-workbench.has-wallpaper .wb-design-grid tbody tr:not(:hover, .is-selected) td { background: transparent; }
-/* Pages with opaque headers follow the sheet's rounded corner themselves. */
-.mysql-workbench.has-wallpaper .wb-pane-tabbar.is-left-edge-pane.is-top-edge-pane ~ *,
-.mysql-workbench.has-wallpaper .wb-pane-tabbar.is-left-edge-pane.is-top-edge-pane + * > header:first-child {
-  border-top-left-radius: var(--wb-workspace-corner-radius);
-}
 /* The active tab is a piece of the sheet reaching into the frame: same veil,
    and its curves are drawn without overlapping it (overlaps would double up). */
 .mysql-workbench.has-wallpaper .wb-tab { --wb-active-tab-surface: var(--wb-wallpaper-sheet); }

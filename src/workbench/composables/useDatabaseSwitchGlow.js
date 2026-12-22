@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 // 切库流光：跨数据库切换标签时，沿中间内容区三边（左/顶/右）播放一段流光，
 // 并在区域中央浮现「服务名 · 数据库显示名」，提醒用户当前所在的库。
@@ -64,7 +64,7 @@ export function resolveSwitchGlow({ tabs = [], prevTabId = "", nextTabId = "" } 
 
 // 播放状态：play() 推入一条带自增 id 的播放记录，到期按 id 清除；重复触发自然重播。
 export function createDatabaseSwitchGlow({ duration = GLOW_DURATION } = {}) {
-  const playback = ref(null);
+  const playback = shallowRef(null);
   let sequence = 0;
   let timer = 0;
 
@@ -88,6 +88,10 @@ export function createDatabaseSwitchGlow({ duration = GLOW_DURATION } = {}) {
       service: String(payload.service || ""),
       label: String(payload.label || ""),
       markerColor: String(payload.markerColor || ""),
+      // Which eye opens beside the name (see components/DatabaseIris.vue).
+      database: String(payload.database || ""),
+      eyeColor: String(payload.eyeColor || ""),
+      tables: payload.tables || [],
     };
     clearTimer();
     timer = globalThis.setTimeout?.(() => {

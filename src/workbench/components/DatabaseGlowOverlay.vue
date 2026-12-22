@@ -1,43 +1,45 @@
 <script setup>
-import { computed } from "vue";
+// Switching to another database's tab sends one light along the content sheet
+// (up its left edge, across the top, down the right) while that database's eye
+// opens beside its name. Presentation only: every movement is a keyframe in
+// workbench.css (wb-db-glow-*), and a new playback id replays them.
+import { nextTick, ref, watch } from "vue";
+import DatabaseIris from "./DatabaseIris.vue";
+import { sheetGlowPath } from "../utils/sheetGlowPath.js";
 
-// 切库流光覆盖层：跨数据库切换标签时，沿中间内容区三边（左/顶/右）播放一段
-// 流光，并在区域中央浮现「服务名 · 数据库显示名」。纯展示组件，动画全部在 CSS
-// keyframes 中（workbench.css 的 wb-db-glow-*），:key 变化即重播。
 const props = defineProps({
   playback: { type: Object, default: null },
+  dark: { type: Boolean, default: false },
 });
 
-// U 形轨迹：左下角升起 → 顶边（标签栏下沿）横穿 → 右侧降下，无底边。
-// 坐标按 100×100 viewBox 书写，配合 preserveAspectRatio="none" 自适应区域尺寸。
-const GLOW_PATH = "M 0.4 100 L 0.4 1.6 Q 0.4 0.4 1.6 0.4 L 98.4 0.4 Q 99.6 0.4 99.6 1.6 L 99.6 100";
+const layer = ref(null);
+const path = ref("");
 
-const dotStyle = computed(() => ({
-  background: props.playback?.markerColor || "var(--wb-glow-color)",
-}));
+// The sheet does not resize within the two seconds this plays: measure once.
+watch(() => props.playback?.id, async (id) => {
+  path.value = "";
+  if (!id) return;
+  await nextTick();
+  const { offsetWidth, offsetHeight } = layer.value || {};
+  path.value = sheetGlowPath(offsetWidth, offsetHeight);
+}, { immediate: true });
 </script>
 
 <template>
-  <div v-if="playback" :key="playback.id" class="wb-db-glow-layer" aria-hidden="true">
-    <svg class="wb-db-glow-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
-      <path
-        class="wb-db-glow-path wb-db-glow-path-halo"
-        :d="GLOW_PATH"
-        pathLength="100"
-        vector-effect="non-scaling-stroke"
-      />
-      <path
-        class="wb-db-glow-path wb-db-glow-path-core"
-        :d="GLOW_PATH"
-        pathLength="100"
-        vector-effect="non-scaling-stroke"
-      />
+  <div v-if="playback" :key="playback.id" ref="layer" class="wb-db-glow-layer" aria-hidden="true">
+    <svg v-if="path" class="wb-db-glow-svg" focusable="false">
+      <path class="wb-db-glow-path is-halo" :d="path" pathLength="100" />
+      <path class="wb-db-glow-path is-tail" :d="path" pathLength="100" />
+      <path class="wb-db-glow-path is-core" :d="path" pathLength="100" />
     </svg>
     <div class="wb-db-glow-label">
-      <span class="wb-db-glow-label-dot" :style="dotStyle"></span>
+      <DatabaseIris
+        class="wb-db-glow-label-iris" :name="playback.database" :tables="playback.tables"
+        :color="playback.eyeColor" :dark="dark" :size="26"
+      />
       <span v-if="playback.service" class="wb-db-glow-label-engine">{{ playback.service }}</span>
       <span v-if="playback.service" class="wb-db-glow-label-sep">·</span>
-      <span class="wb-db-glow-label-name">{{ playback.label }}</span>
+      <span class="wb-db-glow-label-name" :style="playback.markerColor ? { color: playback.markerColor } : null">{{ playback.label }}</span>
     </div>
   </div>
 </template>

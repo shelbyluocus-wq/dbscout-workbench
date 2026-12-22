@@ -8,21 +8,25 @@ one, ask before proceeding.
 
 ## Local wallpaper appearance
 
-Settings → Wallpaper provides twelve bundled stills and local PNG/JPEG/WebP/MP4
+Settings → Wallpaper provides fourteen bundled stills and local PNG/JPEG/WebP/MP4
 selection. Custom media forms a shared library with no application-imposed count
 limit: multi-file add/drop preserves earlier files, each tile can be deleted,
 and deleting a selected file clears only appearances using it to None. Legacy
 single-file selections migrate intact. The panel's Light/Dark switch changes the
 app's saved appearance immediately. Light and dark appearance each keep their own picture, visibility and
-blur; new installations start with the recommended pair (frost-folds at 100% /
-indigo-folds at 48%, no blur, whole window with 56% behind content) and older single-wallpaper settings apply to both. The frame
+blur; new installations start with the recommended pair (snow-coat / night-coat,
+both at 100%, no blur, whole window with 56% behind content), settings that
+still hold the previous pair untouched (frost-folds at 100% / indigo-folds at
+48%) move to it, and older single-wallpaper settings apply to both. The frame
 (title bar, rail, sidebar, tab strips) is transparent over one canvas and must
-never get a tint of its own; every page of the main area sits on one sheet
-veil. A shared scope chooses Whole window (default; the veil follows the
-"behind content" slider) or Frame only (near-solid sheet); sticky headers, row
+never get a tint of its own; every page of the main area and the inspector sit
+on one rounded sheet (`.wb-sheet`) with one veil, over a soft copy of the
+picture that `wallpaperFrost.js` makes once per picture. A shared scope chooses Whole window (default; the veil follows the
+"behind content" slider) or Frame only (near-solid sheet); table headers, row
 numbers, frozen cells and code gutters stay opaque either way. Settings open as
 a right-side panel over a clear backdrop so the window previews changes live;
-slider and bundled-picture changes show before their save completes.
+slider and bundled-picture changes show before their save completes, and a
+change made before the last one was written carries that one along.
 `wallpaperTone.js` caps a picture's opacity where frame labels still meet AA.
 `wallpaperState.js` / `wallpaperStorage.js` own settings and custom media;
 `WallpaperCanvas.vue` and `WallpaperSettingsDialog.vue` own presentation. Keep
@@ -96,7 +100,8 @@ Interface text uses six tokens defined in `workbench.css` `:root`:
 13px), `--wb-fs-title` (section and dialog titles), `--wb-fs-heading`
 (page/panel headings), `--wb-fs-display` (empty-state heroes). Never hard-code
 `font-size` in CSS, `<style>` blocks, or inline styles — use a token;
-`src/workbench/typographyTokens.test.js` enforces it.
+`src/workbench/typographyTokens.test.js` enforces it. Code is set in
+`--wb-font-mono`, which every platform defines.
 
 ### Text color & contrast
 
@@ -106,6 +111,41 @@ is for fills, borders and focus rings only. Filled danger buttons use the
 with no opacity stacking — never dim text with `opacity`. State de-emphasis
 uses quiet text tokens rather than opacity. `src/workbench/themeContrast.test.js`
 enforces token contrast across all color themes and light/dark modes.
+
+### Visual identity
+
+The window is a black cat: its frame is the coat (night fur in dark, snow in
+light), the content lies on one calm rounded sheet, and every database has an
+eye of its own. `DESIGN.md` describes the whole system (tokens, type, components,
+named rules); the rules that break easily:
+
+- **One sheet.** `.wb-sheet` is the only surface of the main area and the
+  inspector; both are transparent above it. Each part of a pane rounds the
+  corners it reaches (`--wb-workspace-corner-radius`), with no rounded clip or
+  translucent layer around them: a scrolling table redraws all of it. Menus use
+  `--wb-radius-menu`, dialogs `--wb-radius-dialog`, and everything that floats
+  takes its edge and shadow from the `--wb-floating-*` tokens.
+- **Two colours.** Cat-eye teal is the accent; amber means "changed recently"
+  (`--wb-fresh-text`) or "found here" (`--wb-mark-surface`), never decoration:
+  keys, favorites and other settings are teal. A field with the
+  caret shows `--wb-field-ring`. A variable that uses `var(--wb-accent)` must
+  be declared in the light and in the dark block, because it keeps the accent
+  of the element that declares it.
+- **Eyes are data.** `utils/databaseIris.js` plans and paints an eye from the
+  database's real tables: a bundle of fibres per table, by name clockwise from
+  the top, ending nearer the rim for more data, amber for the last few that
+  changed (`freshTableNames`, the tables whose dates the home list shows in
+  amber too); colour and grain come from the name or the database's own
+  decoration. `DatabaseIris.vue` draws it on a canvas once,
+  after the frame in which it appears, and nothing keeps moving.
+  `DatabasePortrait.vue` is the large one beside a database home; it and the
+  table list point at the same table through `composables/databaseGaze.js`.
+  `SleepingEye.vue`, an eye dozing between its lids, is what an empty workspace
+  and an empty query result show.
+  Do not use eyes as mere ornament or animate them behind scrolling content.
+- Checks: `node --test src/workbench/utils/databaseIris.test.js
+  src/workbench/databaseGaze.test.js src/workbench/wallpaperFrost.test.js
+  src/workbench/colorThemes.test.js src/workbench/workbenchCssPolish.test.js`.
 
 ## Project Overview
 
@@ -195,9 +235,10 @@ capabilities:
   Folders live in localStorage (`dbscout.table-folders.v1`) and stay in step
   across windows through storage events.
 - **Switch-database glow** — when open tabs span ≥2 databases,
-  switching to another database's tab plays a traveling glow along the center
-  pane's left/top/right edges and floats "<connection name> · <database label>"
-  (both alias/decoration-aware) mid-pane; the effect color is configurable per
+  switching to another database's tab sends one light along the content sheet's
+  left/top/right edges (`utils/sheetGlowPath.js`) and floats
+  "<connection name> · <database label>" (both alias/decoration-aware) beside
+  that database's eye mid-pane; the effect color is configurable per
   light/dark theme in the settings drawer.
 - **Connection close and grouping** — connections in the sidebar can be
   closed without being removed: a closed connection stays in the tree in a
@@ -462,8 +503,8 @@ capabilities:
   (`DBSCOUT_SIDEBAR_ZOOM_TEST_URL`, default `http://127.0.0.1:1431`; WebKit
   and Chromium at 80/100/130/200%).
 - **Desktop integration** — system tray with hide-to-tray, global shortcut
-  (`Alt+Shift+F`) to toggle the window, light/dark theme, a switchable color-theme system (slate / teal /
-  azure presets with a settings-drawer picker), and an SVN-based
+  (`Alt+Shift+F`) to toggle the window, light/dark theme, a switchable color-theme system (teal, the
+  default, / slate / azure presets with a settings-drawer picker), and an SVN-based
   in-app updater. On macOS the app additionally behaves like a Mac app:
   a native menu bar built from `utils/nativeAppMenuModel.js` +
   `composables/useNativeAppMenu.js` (labels/accelerators come from the live
@@ -488,7 +529,7 @@ capabilities:
   a "system accent" color-theme preset (`macos_accent_color` command reads
   `AppleAccentColor`, `systemAccentTheme.js` derives the accent tokens and
   picks control text by luminance; re-read on window focus while active,
-  unavailable outside Tauri macOS and falls back to slate);
+  unavailable outside Tauri macOS and falls back to the default teal);
   `data-wb-platform="macos"` on `<html>` drives Mac font stacks, smaller
   rounded scrollbars, `overscroll-behavior:none`, and native-style popup
   menus (translucent + backdrop blur); relation maps support trackpad
@@ -757,6 +798,8 @@ from UI):
   (activity-rail entries, order, and live shortcut labels), `useContextMenu.js`,
   `useConfirm.js`, `useEscClose.js`, `useShortcuts.js`, `useTheme.js`,
   `useTabWindowDrag.js`, `useUpdater.js`
+- Database eyes: `databaseGaze.js` — the portrait of the home in front and the
+  table being pointed at, in the eye or in the list
 - Color theme: `colorThemes.js` (preset registry) + `colorThemeController.js`
   (injects token overrides as a runtime <style> using the base selectors, so
   teleported surfaces inherit for free); persisted in localStorage`
@@ -775,6 +818,9 @@ from UI):
   `connectionConfigImport.js`, `connectionDisplay.js`, `workspacePersistence.js`,
   `markdown.js`, `updaterAdapter.js`, `xlsxLimit.js` / `xlsxWorkbook.js`,
   `performanceMarks.js`, `sidebarSearchHistory.js`, `tabActivation.js`,
+  `databaseIris.js` / `oklch.js` (a database's eye: geometry, painting and
+  perceptual colour), `terminalTheme.js` (the SSH terminal's palette),
+  `whenIdle.js` (work for the next quiet moment, WebKit included),
   `selectedCellIdentity.js, `columnTypes.js` (numeric-type detection for
   right-aligned tabular data cells)`,
   `homeDesignTargets.js` (home-page multi-select → table-design targets),

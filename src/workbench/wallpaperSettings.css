@@ -14,10 +14,10 @@
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100vw - 16px));
-  border: 1px solid var(--wb-border);
-  border-radius: 12px;
+  border: 1px solid var(--wb-floating-border);
+  border-radius: var(--wb-radius-dialog);
   background: linear-gradient(var(--wb-dialog-surface), var(--wb-dialog-surface)), var(--wb-chrome-surface);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--wb-floating-shadow-strong);
   color: var(--wb-text);
   font-size: var(--wb-fs-body);
   overflow: hidden;
@@ -201,12 +201,12 @@
    block reaches the miniature through wb-floating-themed; a light miniature
    in a dark window needs the base light surfaces spelled out. */
 .wb-wallpaper-overlay[data-theme="dark"] .wb-wallpaper-preview[data-theme="light"] {
-  --wb-chrome-surface: #f6f6f4;
-  --wb-workspace-mist: #f9f9f7;
-  --wb-workspace-mist-border: rgba(45, 55, 72, 0.22);
-  --wb-grid-header: #eff1f4;
-  --wb-text: #1a1c20;
-  --wb-line: rgba(0, 0, 0, 0.06);
+  --wb-chrome-surface: #e9eeed;
+  --wb-workspace-mist: #fbfcfb;
+  --wb-workspace-mist-border: rgba(18, 50, 48, 0.17);
+  --wb-grid-header: #f2f5f4;
+  --wb-text: #17201f;
+  --wb-line: rgba(16, 44, 42, 0.075);
 }
 
 .wb-wallpaper-preview-art {
@@ -262,23 +262,20 @@
 .wb-wallpaper-mini-sidebar i:nth-child(3n) { width: 86%; }
 
 .wb-wallpaper-mini-sheet {
-  inset: 12% 0 0 29%;
-  border-top: 1px solid var(--wb-workspace-mist-border);
-  border-left: 1px solid var(--wb-workspace-mist-border);
-  border-top-left-radius: 6px;
+  inset: 13% 2.2% 4% 29%;
+  border: 1px solid var(--wb-workspace-mist-border);
+  border-radius: 6px;
   background: color-mix(in srgb, var(--wb-workspace-mist) var(--wb-wallpaper-preview-veil), transparent);
   transition: background-color 0.2s ease;
 }
 
 .wb-wallpaper-mini-tab {
-  bottom: 100%;
-  left: 5%;
+  bottom: calc(100% + 4px);
+  left: 2%;
   width: 20%;
-  height: 11px;
-  border: 1px solid var(--wb-workspace-mist-border);
-  border-bottom: 0;
-  border-radius: 4px 4px 0 0;
-  background: inherit;
+  height: 8px;
+  border: 1px solid color-mix(in srgb, var(--wb-text) 26%, transparent);
+  border-radius: 3px;
 }
 
 .wb-wallpaper-mini-toolbar {
@@ -305,6 +302,8 @@
   right: 0;
   bottom: 0;
   left: 0;
+  overflow: hidden;
+  border-radius: 0 0 5px 5px;
 }
 
 .wb-wallpaper-mini-rows i {

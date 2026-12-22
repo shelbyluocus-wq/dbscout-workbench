@@ -277,12 +277,12 @@ async function copyReport() {
 }
 
 .wb-audit-status.is-loading {
-  background: var(--wb-surface-subtle, var(--wb-control-hover));
+  background: var(--wb-control-hover);
   color: var(--wb-secondary-text);
 }
 
 .wb-audit-status.is-healthy {
-  background: color-mix(in srgb, var(--wb-success, #16a34a) 12%, transparent);
+  background: color-mix(in srgb, var(--wb-success-text) 12%, transparent);
   color: var(--wb-success-text, var(--wb-text));
 }
 

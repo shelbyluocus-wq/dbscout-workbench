@@ -8,8 +8,8 @@
 // colour themes (darkest light chrome, lightest dark chrome) and the quiet text
 // token, so a ceiling holds for every theme.
 export const WALLPAPER_TONE_REFERENCE = Object.freeze({
-  light: Object.freeze({ base: Object.freeze([231, 236, 236]), text: Object.freeze([79, 86, 97]) }),
-  dark: Object.freeze({ base: Object.freeze([27, 31, 35]), text: Object.freeze([162, 169, 179]) }),
+  light: Object.freeze({ base: Object.freeze([231, 236, 236]), text: Object.freeze([77, 88, 87]) }),
+  dark: Object.freeze({ base: Object.freeze([27, 31, 35]), text: Object.freeze([165, 172, 166]) }),
 });
 export const WALLPAPER_MIN_CONTRAST = 4.5;
 const SAMPLE_WIDTH = 48;

@@ -1581,6 +1581,8 @@ export default Object.freeze({
   "tableFolders.submit": "Submit",
   "tableFolders.submitCount": "Submit ({count})",
   "tableFolders.otherDatabase": "Only tables of this database can join its folders",
+  "iris.legendSize": "Each bundle of fibres is a table; the nearer the rim, the more data.",
+  "iris.legendFresh": "Amber ones changed recently.",
   "inspector.emptyHint": "Select a table to see its columns and comments here.",
   "grid.freezeAtCell": "Freeze at row {row}, column {column}",
   "grid.freezeAtThisCell": "Freeze at this cell",

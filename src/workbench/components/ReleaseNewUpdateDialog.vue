@@ -175,7 +175,7 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector('[aria-checke
 
 .wb-rf-new-platform-form input {
   flex: 1 1 180px;
-  height: var(--wb-rf-control-h);
+  height: 32px;
   min-width: 0;
   padding: 0 11px;
   border: 1px solid var(--wb-border);

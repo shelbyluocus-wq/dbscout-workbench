@@ -89,6 +89,7 @@
 /* A platform as a note: a tinted card with a crisp semantic border for its state. */
 .wb-rf-note {
   --wb-rf-note-edge: var(--wb-border-strong);
+  --wb-rf-note-edge-share: 24%;
   --wb-rf-note-tint: transparent;
 
   position: relative;
@@ -96,7 +97,7 @@
   flex: none;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--wb-rf-note-edge) 45%, var(--wb-border));
+  border: 1px solid color-mix(in srgb, var(--wb-rf-note-edge) var(--wb-rf-note-edge-share), var(--wb-border));
   border-radius: 12px;
   background: color-mix(in srgb, var(--wb-rf-note-tint) 100%, var(--wb-table-surface));
   box-shadow: none;
@@ -119,12 +120,13 @@
 
 .wb-rf-note.is-attention {
   --wb-rf-note-edge: var(--wb-warning-text);
+  --wb-rf-note-edge-share: 48%;
   --wb-rf-note-tint: color-mix(in srgb, var(--wb-warning-surface) 55%, var(--wb-table-surface));
 }
 
 .wb-rf-note.is-done {
   --wb-rf-note-edge: var(--wb-success-text);
-  --wb-rf-note-tint: color-mix(in srgb, var(--wb-success-surface) 40%, var(--wb-table-surface));
+  --wb-rf-note-tint: color-mix(in srgb, var(--wb-success-surface) 22%, var(--wb-table-surface));
 }
 
 .wb-rf-note.is-selected {
@@ -338,7 +340,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--wb-text) 18%, transparent);
+  background: var(--wb-overlay);
 }
 
 .wb-rf-modal {
@@ -348,8 +350,8 @@
   max-height: calc(100% - 24px);
   padding: 24px 26px 20px;
   overflow-y: auto;
-  border-radius: 16px;
-  background: var(--wb-menu-surface);
+  border-radius: var(--wb-radius-dialog);
+  background: var(--wb-dialog-surface);
   box-shadow: 0 0 0 1px var(--wb-floating-border), var(--wb-floating-shadow-strong);
   outline: none;
 }

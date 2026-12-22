@@ -301,7 +301,7 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector("input")?.foc
   padding: 0 8px;
   border: 1px solid var(--wb-border);
   border-radius: 7px;
-  background: var(--wb-control-surface);
+  background: var(--wb-control);
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
   font-weight: 500;
