@@ -1,12 +1,13 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ChevronDown, ChevronUp, X } from "lucide-vue-next";
+import { ChevronDown, ChevronUp } from "lucide-vue-next";
 import { useEscClose } from "../composables/useEscClose.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { gridSelectionCount } from "../utils/gridCellSelection.js";
 import { formatOrderedRowIdentity } from "../utils/rowIdentity.js";
 import { findSearchRanges, highlightSearchRanges, contiguousSearchPreview } from "../utils/searchMatch.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   // focusedPaneState：当前焦点 pane 的能力注册表（选区、定位、替换等）。
@@ -130,10 +131,8 @@ function startColumnResize(which, event) {
     : which === "name"
       ? nameColWidth.value
       : currentValueColumnWidth();
-  let dragged = false;
   const onMove = (moveEvent) => {
     const next = Math.max(48, Math.round(startWidth + moveEvent.clientX - startX));
-    if (Math.abs(moveEvent.clientX - startX) > 2) dragged = true;
     if (which === "identity") identityColWidth.value = next;
     else if (which === "name") nameColWidth.value = next;
     else valueColWidth.value = next;
@@ -141,11 +140,6 @@ function startColumnResize(which, event) {
   const onUp = () => {
     window.removeEventListener("mousemove", onMove);
     window.removeEventListener("mouseup", onUp);
-    // 拖拽结束时若鼠标已移出弹窗，随后的 click 会落在遮罩上触发关闭——吞掉它。
-    if (dragged) {
-      suppressOverlayClick = true;
-      setTimeout(() => { suppressOverlayClick = false; }, 0);
-    }
   };
   window.addEventListener("mousemove", onMove);
   window.addEventListener("mouseup", onUp);
@@ -759,27 +753,24 @@ onBeforeUnmount(() => {
   <div class="wb-dialog-overlay wb-find-replace-overlay">
     <section
       ref="dialogRef"
-      class="wb-dialog wb-find-replace-dialog"
+      class="wb-dialog is-stacked wb-find-replace-dialog"
       :class="{ 'has-custom-height': dialogHeight != null }"
       :style="dialogStyle"
       role="dialog"
       aria-labelledby="wb-find-replace-title"
       tabindex="-1"
     >
-      <header class="wb-find-replace-header" @mousedown="startDragMove">
-        <strong id="wb-find-replace-title" class="wb-find-replace-title">{{ t('m_644df97760a6') }}</strong>
-        <button
-          type="button"
-          class="wb-dialog-close"
-          :aria-label="t('m_edbac2c6e327')"
-          :disabled="isBusy"
-          @click="emit('close')"
-        >
-          <X :size="22" :stroke-width="2" aria-hidden="true" />
-        </button>
-      </header>
+      <DialogHeader
+        title-id="wb-find-replace-title"
+        class="wb-find-replace-header"
+        :title="t('m_644df97760a6')"
+        :close-label="t('m_edbac2c6e327')"
+        :busy="isBusy"
+        @mousedown="startDragMove"
+        @close="emit('close')"
+      />
 
-      <nav class="wb-find-replace-tabs" role="tablist">
+      <div class="wb-segment wb-find-replace-tabs" role="tablist" :aria-label="t('m_644df97760a6')">
         <button
           type="button"
           role="tab"
@@ -787,7 +778,7 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': activeTab === 'find' }"
           :aria-selected="activeTab === 'find'"
           @click="switchTab('find')"
-        > {{ t('m_3003318e729a') }} </button>
+        >{{ t('m_3003318e729a') }}</button>
         <button
           type="button"
           role="tab"
@@ -795,10 +786,10 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': activeTab === 'replace' }"
           :aria-selected="activeTab === 'replace'"
           @click="switchTab('replace')"
-        > {{ t('m_131b13aa2659') }} </button>
-      </nav>
+        >{{ t('m_131b13aa2659') }}</button>
+      </div>
 
-      <div class="wb-dialog-body wb-find-replace-body">
+      <div class="wb-dialog-form">
         <label class="wb-dialog-field wb-replace-field">
           <span>{{ t('m_bf603c449cd8') }}</span>
           <span class="wb-find-input-row">
@@ -814,24 +805,20 @@ onBeforeUnmount(() => {
             />
             <button
               type="button"
-              class="wb-find-nav-button"
+              class="wb-dialog-icon-button wb-find-nav-button"
               :aria-label="t('m_bd4b9718f1f0')"
               :title="`${t('m_bd4b9718f1f0')}（Shift+Enter）`"
               :disabled="!canNavigate"
               @click.prevent="goToPrevious"
-            >
-              <ChevronUp :size="16" :stroke-width="2" aria-hidden="true" />
-            </button>
+            ><ChevronUp :size="16" aria-hidden="true" /></button>
             <button
               type="button"
-              class="wb-find-nav-button"
+              class="wb-dialog-icon-button wb-find-nav-button"
               :aria-label="t('m_a898d7c3d78c')"
               :title="`${t('m_a898d7c3d78c')}（Enter）`"
               :disabled="!canNavigate"
               @click.prevent="goToNext"
-            >
-              <ChevronDown :size="16" :stroke-width="2" aria-hidden="true" />
-            </button>
+            ><ChevronDown :size="16" aria-hidden="true" /></button>
           </span>
         </label>
         <label v-if="activeTab === 'replace'" class="wb-dialog-field wb-replace-field">
@@ -845,7 +832,6 @@ onBeforeUnmount(() => {
             @keydown.enter.prevent="replaceCurrent"
           />
         </label>
-
         <label v-if="columnOptions.length" class="wb-dialog-field wb-replace-field">
           <span>{{ t('findReplace.columnScope') }}</span>
           <select v-model="selectedColumn" :disabled="isBusy">
@@ -855,92 +841,77 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </label>
-
-        <div class="wb-find-replace-options">
-          <div class="wb-find-replace-checks">
-            <label class="wb-replace-option">
-              <input v-model="caseSensitive" type="checkbox" :disabled="isBusy" />
-              <span>{{ t('m_8c7e3447ec67') }}</span>
-            </label>
-            <label class="wb-replace-option">
-              <input v-model="wholeCell" type="checkbox" :disabled="isBusy" />
-              <span>{{ t('findReplace.wholeCell') }}</span>
-            </label>
-          </div>
-          <span class="wb-find-replace-scope-text" :class="{ 'is-selection': scopeIsSelection }">
-            <template v-if="scopeIsSelection">{{ t('m_e0efb68c4a25') }} {{ selectionCellCount }} {{ t('m_5e6d00b1ff75') }}</template>
+        <div class="wb-dialog-options">
+          <label class="wb-dialog-check">
+            <input v-model="caseSensitive" type="checkbox" :disabled="isBusy" />
+            {{ t('m_8c7e3447ec67') }}
+          </label>
+          <label class="wb-dialog-check">
+            <input v-model="wholeCell" type="checkbox" :disabled="isBusy" />
+            {{ t('findReplace.wholeCell') }}
+          </label>
+          <span class="wb-dialog-hint wb-dialog-toolbar-end wb-find-replace-scope-text">
+            <strong v-if="scopeIsSelection">{{ t('m_e0efb68c4a25') }} {{ selectionCellCount }} {{ t('m_5e6d00b1ff75') }}</strong>
             <template v-else>{{ t('m_21c41420e543') }}</template>
           </span>
         </div>
-
-        <template v-if="listExpanded">
-          <div ref="resultsRef" class="wb-find-results" :class="{ 'is-loading': listLoading }">
-            <div class="wb-find-results-head" :style="gridTemplateStyle">
-              <span class="wb-find-results-head-cell"> {{ t('m_58e4aa4164f7') }} <i class="wb-find-results-col-resize" @mousedown="startColumnResize('identity', $event)" />
-              </span>
-              <span class="wb-find-results-head-cell"> {{ t('m_c06d21404eee') }} <i class="wb-find-results-col-resize" @mousedown="startColumnResize('name', $event)" />
-              </span>
-              <span class="wb-find-results-head-cell"> {{ t('m_cda1d55c5231') }} <i class="wb-find-results-col-resize" @mousedown="startColumnResize('value', $event)" />
-              </span>
-              <span />
-            </div>
-            <div v-if="listError" class="wb-find-results-empty">{{ listError }}</div>
-            <div v-else-if="findText && !matches.length && !listLoading" class="wb-find-results-empty"> {{ t('m_06e53a170b95') }} </div>
-            <div v-else-if="!findText" class="wb-find-results-empty">{{ t('m_76cd1a40f209') }}</div>
-            <template v-else>
-              <button
-                v-for="(match, index) in matches"
-                :key="`${identityLabel(match.rowIdentity)}|${match.columnName}|${index}`"
-                type="button"
-                class="wb-find-result-row"
-                :class="{ 'is-active': index === activeIndex }"
-                :style="gridTemplateStyle"
-                @click="jumpToMatch(index)"
-              >
-                <span class="wb-find-result-identity" :title="identityLabel(match.rowIdentity)">
-                  {{ identityLabel(match.rowIdentity) }}
-                </span>
-                <span class="wb-find-result-column" :title="columnTooltip(match.columnName)">{{ columnLabel(match.columnName) }}</span>
-                <!-- eslint-disable-next-line vue/no-v-html -->
-                <span class="wb-find-result-value" v-html="matchPreviewHtml(match)" />
-                <span v-if="match.occurrences > 1" class="wb-find-result-count">×{{ match.occurrences }}</span>
-              </button>
-            </template>
-          </div>
-          <p v-if="listSummary" class="wb-find-results-summary">{{ listSummary }}</p>
-        </template>
-
-        <p v-if="feedback.text" class="wb-replace-feedback" :class="`is-${feedback.kind || 'info'}`">
-          {{ feedback.text }}
-        </p>
       </div>
 
-      <footer class="wb-dialog-actions wb-replace-footer">
-        <div class="wb-replace-footer-left">
-          <button
-            type="button"
-            class="wb-find-all-button"
-            :class="{ 'is-expanded': listExpanded }"
-            :disabled="isBusy || !findText"
-            @click="toggleFindAll"
-          > {{ t('m_dde41ecd61f7') }} <component :is="listExpanded ? ChevronUp : ChevronDown" class="wb-find-all-caret" :size="14" aria-hidden="true" />
-          </button>
+      <template v-if="listExpanded">
+        <div ref="resultsRef" class="wb-dialog-list wb-find-results" :class="{ 'is-loading': listLoading }">
+          <div class="wb-find-results-head" :style="gridTemplateStyle">
+            <span>{{ t('m_58e4aa4164f7') }}<i class="wb-find-results-col-resize" @mousedown="startColumnResize('identity', $event)" /></span>
+            <span>{{ t('m_c06d21404eee') }}<i class="wb-find-results-col-resize" @mousedown="startColumnResize('name', $event)" /></span>
+            <span>{{ t('m_cda1d55c5231') }}<i class="wb-find-results-col-resize" @mousedown="startColumnResize('value', $event)" /></span>
+            <span></span>
+          </div>
+          <p v-if="listError" class="wb-find-results-empty">{{ listError }}</p>
+          <p v-else-if="!findText" class="wb-find-results-empty">{{ t('m_76cd1a40f209') }}</p>
+          <p v-else-if="!matches.length && !listLoading" class="wb-find-results-empty">{{ t('m_06e53a170b95') }}</p>
+          <template v-else>
+            <button
+              v-for="(match, index) in matches"
+              :key="`${identityLabel(match.rowIdentity)}|${match.columnName}|${index}`"
+              type="button"
+              class="wb-find-result-row"
+              :class="{ 'is-active': index === activeIndex }"
+              :style="gridTemplateStyle"
+              @click="jumpToMatch(index)"
+            >
+              <span class="wb-find-result-identity" :title="identityLabel(match.rowIdentity)">{{ identityLabel(match.rowIdentity) }}</span>
+              <span class="wb-find-result-column" :title="columnTooltip(match.columnName)">{{ columnLabel(match.columnName) }}</span>
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <span class="wb-find-result-value" v-html="matchPreviewHtml(match)" />
+              <span v-if="match.occurrences > 1" class="wb-find-result-count">×{{ match.occurrences }}</span>
+            </button>
+          </template>
         </div>
-        <div v-if="activeTab === 'replace'" class="wb-replace-footer-right">
+        <p v-if="listSummary" class="wb-dialog-hint wb-find-results-summary">{{ listSummary }}</p>
+      </template>
+
+      <p v-if="feedback.text" class="wb-dialog-hint wb-replace-feedback" :class="{ 'is-problem': feedback.kind === 'error' }" role="status">
+        {{ feedback.text }}
+      </p>
+
+      <footer class="wb-dialog-actions">
+        <button
+          type="button"
+          class="wb-dialog-aside-action wb-find-all-button"
+          :aria-expanded="listExpanded"
+          :disabled="isBusy || !findText"
+          @click="toggleFindAll"
+        >
+          {{ t('m_dde41ecd61f7') }}
+          <component :is="listExpanded ? ChevronUp : ChevronDown" :size="14" aria-hidden="true" />
+        </button>
+        <template v-if="activeTab === 'replace'">
           <button type="button" :disabled="!canReplace" @click="replaceCurrent">{{ t('m_131b13aa2659') }}</button>
-          <button
-            type="button"
-            class="wb-dialog-primary wb-replace-all-button"
-            :disabled="!canReplace"
-            @click="replaceAll"
-          > {{ t('m_2357445f30da') }} </button>
-        </div>
+          <button type="button" class="wb-dialog-primary wb-replace-all-button" :disabled="!canReplace" @click="replaceAll">
+            {{ t('m_2357445f30da') }}
+          </button>
+        </template>
       </footer>
-      <span
-        class="wb-find-replace-resize-handle"
-        aria-hidden="true"
-        @mousedown="startDialogResize"
-      />
+      <span class="wb-find-replace-resize-handle" aria-hidden="true" @mousedown="startDialogResize" />
     </section>
   </div>
 </template>

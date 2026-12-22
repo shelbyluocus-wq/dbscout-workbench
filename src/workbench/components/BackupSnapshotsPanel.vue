@@ -9,7 +9,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  Search,
   Server,
   Table2,
 } from "lucide-vue-next";
@@ -19,6 +18,7 @@ import { useAliases } from "../composables/aliasStore.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { formatBackupSize, formatGmBackupLocalTimestamp } from "../utils/backupDisplay.js";
 import { connectionHasCapability } from "../utils/connectionKinds.js";
+import DialogSearch from "./DialogSearch.vue";
 
 const props = defineProps({
   backup: { type: Object, required: true },
@@ -399,8 +399,7 @@ async function onTableBackupDbChange(event) {
   });
 }
 
-function onTableBackupSearchInput(event) {
-  const search = event.target.value;
+function onTableBackupSearch(search) {
   props.backup.setGmTableBackupFilters({ search });
   if (tableSearchTimer) clearTimeout(tableSearchTimer);
   tableSearchTimer = setTimeout(() => {
@@ -493,19 +492,16 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((progress.value.done / progress.value.total) * 100));
 });
 
-const progressStyle = computed(() => ({
-  "--wb-backup-progress-scale": Math.max(0, Math.min(1, progressPercent.value / 100)),
-}));
 </script>
 
 <template>
   <div class="wb-backup-snapshots-panel">
     <div class="wb-backup-source-bar">
-      <div class="wb-backup-gm-mode-switch" role="tablist" :aria-label="t('backup.gm.modeSwitchAria')">
+      <div class="wb-segment" role="tablist" :aria-label="t('backup.gm.modeSwitchAria')">
         <button
           type="button"
           role="tab"
-          :class="{ active: !isTableHistoryMode }"
+          :class="{ 'is-active': !isTableHistoryMode }"
           :aria-selected="!isTableHistoryMode"
           :disabled="busy.restoring"
           @click="switchViewMode('hourly')"
@@ -513,7 +509,7 @@ const progressStyle = computed(() => ({
         <button
           type="button"
           role="tab"
-          :class="{ active: isTableHistoryMode }"
+          :class="{ 'is-active': isTableHistoryMode }"
           :aria-selected="isTableHistoryMode"
           :disabled="busy.restoring"
           @click="switchViewMode('table-history')"
@@ -541,21 +537,17 @@ const progressStyle = computed(() => ({
       </div>
     </div>
 
-    <div v-if="progress.active" class="wb-backup-progress-card" aria-live="polite">
-      <p class="wb-backup-progress-text">
-        {{ progress.message || t('backup.snapshot.progress', { done: progress.done, total: progress.total }) }}
-      </p>
+    <section v-if="progress.active" class="wb-dialog-progress" aria-live="polite">
       <div
-        class="wb-backup-progress"
+        class="wb-dialog-progress-line"
         role="progressbar"
         aria-valuemin="0"
         aria-valuemax="100"
         :aria-valuenow="progressPercent"
-        :style="progressStyle"
-      >
-        <span class="wb-backup-progress-fill"></span>
-      </div>
-    </div>
+        :style="{ '--wb-dialog-progress': progressPercent / 100 }"
+      ><span></span></div>
+      <p>{{ progress.message || t('backup.snapshot.progress', { done: progress.done, total: progress.total }) }}</p>
+    </section>
 
     <div class="wb-backup-toolbar wb-backup-snapshot-toolbar wb-backup-gm-toolbar">
       <div class="wb-backup-filter-fields">
@@ -630,18 +622,15 @@ const progressStyle = computed(() => ({
               <option v-for="db in gmTableBackups.databases" :key="db" :value="db">{{ db }}</option>
             </select>
           </label>
-          <label class="wb-backup-gm-search wb-backup-gm-table-search">
-            <Search :size="14" aria-hidden="true" />
-            <input
-              :value="gmTableBackups.search"
-              type="search"
-              :placeholder="t('backup.gm.searchTablePlaceholder')"
-              :aria-label="t('backup.gm.searchTablePlaceholder')"
-              :disabled="busy.restoring"
-              @input="onTableBackupSearchInput"
-            />
-          </label>
-          <label class="wb-backup-gm-include-deleted">
+          <DialogSearch
+            class="wb-backup-gm-table-search"
+            :model-value="gmTableBackups.search"
+            :placeholder="t('backup.gm.searchTablePlaceholder')"
+            :aria-label="t('backup.gm.searchTablePlaceholder')"
+            :disabled="busy.restoring"
+            @update:model-value="onTableBackupSearch"
+          />
+          <label class="wb-dialog-check wb-backup-gm-include-deleted">
             <input
               type="checkbox"
               :checked="gmTableBackups.includeDeleted"
@@ -762,7 +751,7 @@ const progressStyle = computed(() => ({
           <div class="wb-backup-row-actions">
             <button
               type="button"
-              class="wb-dialog-primary wb-backup-action-btn wb-backup-icon-text"
+              class="wb-backup-action-btn wb-backup-icon-text"
               :disabled="!gmTargetReady || busy.restoring"
               :title="gmTargetMissingMessage"
               @click="onRestoreGmTableVersion(version)"
@@ -780,7 +769,7 @@ const progressStyle = computed(() => ({
     >
       <div class="wb-backup-list-header">
         <strong>{{ t('backup.gm.tableHistory.listLabel') }}</strong>
-        <span class="wb-backup-count" :data-empty="gmTableBackups.items.length === 0">{{ gmTableBackups.items.length }}</span>
+        <span class="wb-backup-count">{{ gmTableBackups.items.length }}</span>
         <span v-if="gmTableBackups.lastRunTs" class="wb-backup-meta wb-backup-gm-last-run">
           {{ t('backup.gm.tableHistory.lastScan', { time: formatGmBackupLocalTimestamp(gmTableBackups.lastRunTs) }) }}
         </span>
@@ -822,7 +811,7 @@ const progressStyle = computed(() => ({
           <div class="wb-backup-row-actions">
             <button
               type="button"
-              class="wb-dialog-primary wb-backup-action-btn wb-backup-icon-text"
+              class="wb-backup-action-btn wb-backup-icon-text"
               :disabled="busy.restoring"
               @click="backup.openGmTableBackupVersions(item)"
             ><History :size="14" aria-hidden="true" />{{ t('backup.gm.tableHistory.viewVersionsBtn') }}</button>
@@ -847,16 +836,13 @@ const progressStyle = computed(() => ({
       </div>
 
       <div class="wb-backup-gm-picker-controls">
-        <label class="wb-backup-gm-search">
-          <Search :size="14" aria-hidden="true" />
-          <input
-            v-model="gmBackups.tableSearch"
-            type="search"
-            :placeholder="t('backup.gm.searchTablePlaceholder')"
-            :aria-label="t('backup.gm.searchTablePlaceholder')"
-            :disabled="gmBackups.tablesLoading || busy.restoring"
-          />
-        </label>
+        <DialogSearch
+          v-model="gmBackups.tableSearch"
+          class="wb-backup-gm-search"
+          :placeholder="t('backup.gm.searchTablePlaceholder')"
+          :aria-label="t('backup.gm.searchTablePlaceholder')"
+          :disabled="gmBackups.tablesLoading || busy.restoring"
+        />
         <div class="wb-backup-gm-picker-bulk">
           <button
             type="button"
@@ -928,7 +914,7 @@ const progressStyle = computed(() => ({
     <section v-else class="wb-backup-snapshot-section" :aria-label="t('backup.gm.listLabel')">
       <div class="wb-backup-list-header">
         <strong>{{ t('backup.gm.listLabel') }}</strong>
-        <span class="wb-backup-count" :data-empty="gmBackups.items.length === 0">{{ gmBackups.items.length }}</span>
+        <span class="wb-backup-count">{{ gmBackups.items.length }}</span>
       </div>
 
       <div class="wb-backup-list wb-backup-snapshots">
@@ -959,13 +945,13 @@ const progressStyle = computed(() => ({
           <div class="wb-backup-row-actions">
             <button
               type="button"
-              class="wb-dialog-primary wb-backup-action-btn wb-backup-icon-text"
+              class="wb-backup-action-btn wb-backup-icon-text"
               :disabled="busy.restoring"
               @click="onOpenGmTables(item)"
             ><Table2 :size="14" aria-hidden="true" />{{ t('backup.gm.pickTablesBtn') }}</button>
             <button
               type="button"
-              class="wb-backup-action-btn wb-backup-action-danger wb-backup-icon-text"
+              class="wb-backup-action-btn wb-backup-icon-text"
               :disabled="!gmTargetReady || busy.restoring"
               :title="gmTargetMissingMessage"
               @click="onRestoreGmFullDatabase(item)"

@@ -24,6 +24,7 @@ import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { invokeWorkbench, isTauriRuntime, listenWorkbenchEvent } from "../utils/tauriBridge.js";
 import { SshConnectionIcon } from "./workbenchIcons.js";
+import DialogHeader from "./DialogHeader.vue";
 import SshTerminalCanvas from "./SshTerminalCanvas.vue";
 import SshDirectoryNode from "./SshDirectoryNode.vue";
 import SshRemoteFileModal from "./SshRemoteFileModal.vue";
@@ -963,11 +964,8 @@ watch(externalEditorPath, () => {
     <!-- Create file/dir prompt -->
     <div v-if="promptModal.open" class="wb-dialog-overlay" @mousedown.self="promptModal.open = false">
       <form class="wb-dialog" role="dialog" aria-modal="true" @submit.prevent="submitCreatePrompt">
-        <header class="wb-dialog-header">
-          <strong>{{ promptModal.title }}</strong>
-          <button type="button" class="wb-dialog-close" @click="promptModal.open = false">×</button>
-        </header>
-        <label class="wb-dialog-field">
+        <DialogHeader :title="promptModal.title" @close="promptModal.open = false" />
+        <label class="wb-dialog-field is-above">
           <span>{{ promptModal.parentPath }}</span>
           <input v-model="promptModal.value" class="wb-ops-mono-input" autofocus />
         </label>

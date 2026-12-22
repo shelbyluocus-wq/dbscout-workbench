@@ -47,6 +47,7 @@ function dynamicKeys() {
   add("plan.category.", PLAN_MEMO_CATEGORIES);
   add("svn.choice.", CONFLICT_CHOICES);
   add("files.filter.", ["copy", "excluded"]);
+  add("files.", ["added", "modified", "deleted", "excluded"]);
   add("files.status.", ["A", "M", "D"]);
   add("transfer.stage.", ["script", "locate", "copy"]);
   add("cocos.exit.", ["success", "invalidOptions", "buildError", "unknown"]);
@@ -81,6 +82,8 @@ function dynamicKeys() {
   add("history.title.", ["revert", "resolve"]);
   add("home.action.", ["new", "build", "svn", "plans"], ["", ".hint"]);
   add("home.plan.", ["open", "close"]);
+  add("home.", ["attention", "active", "pending", "week"]);
+  add("diff.", ["split", "unified"]);
   add("build.problem.", ["noProject", "projectMissing", "notCocosProject", "noEditor", "editorMissing", "noPlatform", "familyMismatch", "versionMismatch", "configMissing", "nativeWithoutConfig"]);
   add("build.qa.", ["findings", "failed", "nodeMissing", "missing"]);
   add("build.hint.", ["sdk", "ndk", "jdk"]);

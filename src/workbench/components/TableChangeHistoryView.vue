@@ -17,7 +17,6 @@ import {
   Search,
   Server,
   Table2,
-  TriangleAlert,
   X,
 } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
@@ -40,7 +39,9 @@ import {
   resolveColumnRevealScroll,
   resolveFrozenColumns,
 } from "../utils/tableHistoryLayout.js";
+import DialogHeader from "./DialogHeader.vue";
 import TableHistoryChangeMap from "./TableHistoryChangeMap.vue";
+import { useEscClose } from "../composables/useEscClose.js";
 import { useTableChangeHistory } from "../composables/useTableChangeHistory.js";
 import { invokeWorkbench as defaultInvokeWorkbench } from "../utils/tauriBridge.js";
 
@@ -103,6 +104,7 @@ const restoreApplying = ref(false);
 const restoreNotice = ref("");
 const restoreError = ref("");
 const restoreModal = ref(null);
+const restoreDialogRef = ref(null);
 
 let currentScrollTop = 0;
 let virtualWindowFrame = 0;
@@ -436,6 +438,8 @@ function closeRestoreModal() {
   restoreModal.value = null;
 }
 
+useEscClose(() => Boolean(restoreModal.value), closeRestoreModal, () => restoreApplying.value, { dialogRef: restoreDialogRef });
+
 async function confirmRestore() {
   const modal = restoreModal.value;
   if (!modal || restoreApplying.value) return;
@@ -698,12 +702,6 @@ function handleSearchKeydown(event) {
 }
 
 function handleViewKeydown(event) {
-  if (event.key === "Escape" && restoreModal.value) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeRestoreModal();
-    return;
-  }
   if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === "f") {
     event.preventDefault();
     searchInputRef.value?.focus?.();
@@ -2272,67 +2270,45 @@ onBeforeUnmount(() => {
       </main>
     </div>
 
-    <!-- Transactional Restore Confirmation Modal -->
-    <Teleport to="body">
-      <div
-        v-if="restoreModal"
-        class="wb-thv-restore-backdrop"
-        @pointerdown.self="closeRestoreModal"
-      >
+    <Teleport to=".mysql-workbench">
+      <div v-if="restoreModal" class="wb-dialog-overlay">
         <section
-          class="wb-thv-restore-dialog"
+          ref="restoreDialogRef"
+          class="wb-dialog is-stacked wb-thv-restore-dialog"
           role="dialog"
           aria-modal="true"
-          :aria-label="t('tableHistory.restore.dialogTitle', { table: tableName })"
+          aria-labelledby="wb-thv-restore-title"
+          tabindex="-1"
         >
-          <header class="wb-thv-restore-dialog-head">
-            <span class="wb-thv-restore-dialog-icon" aria-hidden="true">
-              <TriangleAlert :size="18" :stroke-width="2" />
-            </span>
-            <div class="wb-thv-restore-dialog-title">
-              <h3>{{ t('tableHistory.restore.dialogTitle', { table: tableName }) }}</h3>
-              <p>{{ t('tableHistory.restore.dialogSubtitle', { target: restoreModal.targetLabel }) }}</p>
-            </div>
-          </header>
+          <DialogHeader
+            title-id="wb-thv-restore-title"
+            :title="t('tableHistory.restore.dialogTitle', { table: tableName })"
+            :caption="t('tableHistory.restore.dialogSubtitle', { target: restoreModal.targetLabel })"
+            :busy="restoreApplying"
+            @close="closeRestoreModal"
+          />
 
-          <dl class="wb-thv-restore-facts">
-            <dt>{{ t('tableHistory.restore.factTarget') }}</dt>
-            <dd><strong>{{ restoreModal.targetLabel }}</strong></dd>
+          <dl class="wb-dialog-facts">
             <dt>{{ t('tableHistory.restore.factScope') }}</dt>
             <dd>{{ t('tableHistory.restore.factScopeValue', { revisions: restoreModal.undoneRevisions, rows: restoreModal.preview.total }) }}</dd>
             <dt>{{ t('tableHistory.restore.factChanges') }}</dt>
             <dd class="wb-thv-restore-counts">
-              <span class="wb-thv-count-pill" data-kind="update">{{ t('tableHistory.restore.countUpdate', { count: restoreModal.preview.updated }) }}</span>
-              <span class="wb-thv-count-pill" data-kind="insert">{{ t('tableHistory.restore.countInsert', { count: restoreModal.preview.inserted }) }}</span>
-              <span class="wb-thv-count-pill" data-kind="delete">{{ t('tableHistory.restore.countDelete', { count: restoreModal.preview.deleted }) }}</span>
+              <span v-if="restoreModal.preview.updated">{{ t('tableHistory.restore.countUpdate', { count: restoreModal.preview.updated }) }}</span>
+              <span v-if="restoreModal.preview.inserted">{{ t('tableHistory.restore.countInsert', { count: restoreModal.preview.inserted }) }}</span>
+              <span v-if="restoreModal.preview.deleted">{{ t('tableHistory.restore.countDelete', { count: restoreModal.preview.deleted }) }}</span>
             </dd>
           </dl>
 
-          <p v-if="restoreExternalCautionTime" class="wb-thv-restore-warn" role="status">
+          <p v-if="restoreExternalCautionTime" class="wb-dialog-hint is-warning" role="status">
             {{ t('tableHistory.restore.externalCaution', { time: fullTime(restoreExternalCautionTime) }) }}
           </p>
-          <p class="wb-thv-restore-note">{{ t('tableHistory.restore.safetyNote') }}</p>
-          <p v-if="restoreModal.error" class="wb-thv-restore-modal-error" role="alert">
-            {{ restoreModal.error }}
-          </p>
+          <p class="wb-dialog-hint">{{ t('tableHistory.restore.safetyNote') }}</p>
+          <p v-if="restoreModal.error" class="wb-dialog-error" role="alert">{{ restoreModal.error }}</p>
 
-          <footer class="wb-thv-restore-actions">
-            <button
-              type="button"
-              class="wb-thv-restore-cancel"
-              :disabled="restoreApplying"
-              @click="closeRestoreModal"
-            >
-              {{ t('m_2cd0f3be8738') }}
-            </button>
-            <button
-              type="button"
-              class="wb-thv-restore-confirm"
-              :disabled="restoreApplying"
-              @click="confirmRestore"
-            >
-              <RotateCcw :size="13" :stroke-width="2" aria-hidden="true" />
-              <span>{{ restoreApplying ? t('tableHistory.restore.applying') : t('tableHistory.restore.confirm') }}</span>
+          <footer class="wb-dialog-actions">
+            <button type="button" autofocus :disabled="restoreApplying" @click="closeRestoreModal">{{ t('m_2cd0f3be8738') }}</button>
+            <button type="button" class="wb-dialog-primary danger" :disabled="restoreApplying" @click="confirmRestore">
+              {{ restoreApplying ? t('tableHistory.restore.applying') : t('tableHistory.restore.confirm') }}
             </button>
           </footer>
         </section>

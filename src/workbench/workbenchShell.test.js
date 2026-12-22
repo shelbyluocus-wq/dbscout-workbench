@@ -10,6 +10,8 @@ const visibleTextSnippets = (source) => [
   ...source.matchAll(/>([^<>{}\r\n]*(?:\.\.\.)[^<>{}\r\n]*)</g),
   ...source.matchAll(/\b(?:placeholder|title|aria-label)=["']([^"']*(?:\.\.\.)[^"']*)["']/g),
 ].map((match) => match[1] || match[0]);
+// Windows take everything they share from one stylesheet of their own.
+const readWindowStyles = () => read("./windows.css");
 const DARK_THEME_SELECTOR = '.mysql-workbench[data-theme="dark"], .wb-floating-themed[data-theme="dark"]';
 
 function cssRuleBody(css, selector) {
@@ -113,7 +115,6 @@ test("workbench components render polished desktop database chrome", () => {
   assert.match(styles, /--wb-accent/);
   assert.match(styles, /--wb-glass/);
   assert.match(styles, /backdrop-filter/);
-  assert.match(styles, /@supports/);
   assert.match(styles, /\.wb-grid\s*\{[\s\S]*font-size:\s*var\(--wb-fs-body\)/);
   assert.match(styles, /\.wb-table-toolbar/);
   assert.match(styles, /\.wb-row-index/);
@@ -582,7 +583,7 @@ test("focused panes republish their current shortcut handlers after a split-pane
 test("table design editor exposes SQL preview and explicit ALTER TABLE confirmation", () => {
   const editor = read("./components/TableDesignEditor.vue");
   const saveButton = editor.match(/<button[^>]*class="wb-design-primary"[^>]*>[\s\S]*?<\/button>/)?.[0] || "";
-  const confirmButton = editor.match(/<button[^>]*class="wb-design-danger"[\s\S]*?>执行 ALTER TABLE<\/button>/)?.[0] || "";
+  const confirmButton = editor.match(/<button[^>]*class="wb-dialog-primary danger"[^>]*>执行 ALTER TABLE<\/button>/)?.[0] || "";
 
   assert.match(editor, /useTableDesign/);
   assert.match(editor, /previewDesign/);
@@ -741,7 +742,7 @@ test("sidebar uses a compact connection database table tree without an internal 
   assert.match(sidebar, /toggleDatabaseExpansion/);
   assert.match(sidebar, /isConnectionExpanded/);
   assert.match(sidebar, /isDatabaseExpanded/);
-  assert.match(sidebar, /:aria-expanded="isConnectionExpanded/);
+  assert.match(sidebar, /:aria-expanded="[^"]*\bisConnectionExpanded\(/);
   assert.match(sidebar, /:aria-expanded="isDatabaseExpanded/);
   assert.match(sidebar, /class="wb-source-tree"/);
   assert.match(sidebar, /class="wb-database-branch"/);
@@ -760,36 +761,35 @@ test("sidebar uses a compact connection database table tree without an internal 
 
 test("table copy dialog uses a flat table list with target selection in the header", () => {
   const dialog = read("./components/TableCopyDialog.vue");
-  const selectionPanel = read("./components/TableCopySelectionPanel.vue");
-  const header = dialog.match(/<header[^>]*class="[^"]*wb-dialog-header[^"]*"[\s\S]*?<\/header>/)?.[0] || "";
+  const pickList = read("./components/TablePickList.vue");
+  const chosenList = read("./components/ChosenTableList.vue");
+  const virtualRows = read("./composables/useVirtualRows.js");
 
   assert.doesNotMatch(dialog, /发送表结构/);
   assert.doesNotMatch(dialog, /全部展开|全部折叠/);
   assert.doesNotMatch(dialog, /wb-table-copy-group-header|wb-table-copy-chevron|collapsedGroups|tableGroups/);
-  assert.match(dialog, /filteredTables/);
-  assert.match(dialog, /visibleRows/);
-  assert.match(dialog, /@scroll\.passive="onScroll"/);
-  assert.doesNotMatch(dialog, /addEventListener\("scroll"|removeEventListener\("scroll"/);
-  assert.match(header, /<h2>发送表<\/h2>/);
-  assert.match(header, /aria-label="关闭发送窗口"/);
+  assert.match(dialog, /<TablePickList[\s\S]*?:tables="foundTables"/);
+  for (const list of [pickList, chosenList]) {
+    assert.match(list, /v-for="table in visibleRows"/);
+    assert.match(list, /@scroll\.passive="onScroll"/);
+  }
+  assert.doesNotMatch(virtualRows, /addEventListener\("scroll"|removeEventListener\("scroll"/);
+  assert.match(dialog, /<DialogHeader\s+title="发送表"[\s\S]*?close-label="关闭发送窗口"/);
   assert.match(dialog, /aria-label="目标连接"/);
   assert.match(dialog, /aria-label="目标数据库"[\s\S]*请选择目标数据库/);
   assert.doesNotMatch(dialog, /wb-table-copy-connection-field/);
   assert.match(dialog, /rowCount/);
   assert.match(dialog, /resultWarnings/);
-  assert.match(dialog, /TableCopySelectionPanel/);
-  assert.match(dialog, /:tables="selectedTables"/);
-  assert.match(dialog, /:indeterminate="selectionIsPartial"/);
+  assert.match(dialog, /<ChosenTableList[\s\S]*?list-label="当前已选择的表"[\s\S]*?:tables="selectedTables"/);
+  assert.match(dialog, /@remove="removeSelectedTable"/);
+  assert.match(dialog, /:indeterminate="partlyChosen"/);
   assert.match(dialog, /CONFIRM_TABLE_PREVIEW_LIMIT/);
   assert.match(dialog, /confirmationTableNames\(\)/);
-  assert.match(dialog, /role="radiogroup" aria-label="发送模式"/);
-  assert.match(dialog, /value="overwrite"/);
+  assert.match(dialog, /<SegmentedControl[\s\S]*?label="发送模式"/);
+  assert.match(dialog, /value: "overwrite"/);
   assert.match(dialog, /覆盖发送所选表/);
   assert.match(dialog, /danger: isOverwriteMode\.value/);
-  assert.match(selectionPanel, /aria-label="当前已选择的表"/);
-  assert.match(selectionPanel, /visibleRows/);
-  assert.match(selectionPanel, /@scroll\.passive="onScroll"/);
-  assert.match(selectionPanel, /@click="emit\('remove', table\.name\)"/);
+  assert.match(chosenList, /@click="emit\('remove', table\.name\)"/);
 });
 
 test("batch transfer dialogs expose workbook and per-table Excel modes", () => {
@@ -800,10 +800,11 @@ test("batch transfer dialogs expose workbook and per-table Excel modes", () => {
   const commands = read("../../src-tauri/src/commands.rs");
   const lib = read("../../src-tauri/src/lib.rs");
 
-  assert.match(exportDialog, /role="radiogroup" aria-label="[^"]*导出模式"/);
+  assert.match(read("./components/SegmentedControl.vue"), /role="radiogroup" :aria-label="label"/);
+  assert.match(exportDialog, /<SegmentedControl[\s\S]*?label="[^"]*导出模式"/);
   assert.match(exportDialog, /setBatchExportMode/);
   assert.match(exportDialog, /batch\.mode === "separate"/);
-  assert.match(importDialog, /role="radiogroup" aria-label="[^"]*导入模式"/);
+  assert.match(importDialog, /<SegmentedControl[\s\S]*?label="[^"]*导入模式"/);
   assert.match(importDialog, /setBatchImportMode/);
   assert.match(importDialog, /:multiple="batch\.mode === 'separate'"/);
   assert.match(importDialog, /filePrompt/);
@@ -840,13 +841,15 @@ test("batch import exposes a cancellable read-only change comparison", () => {
   assert.match(dialog, /transfer\.compareBatchImportChanges\(\)/);
   assert.match(dialog, /transfer\.cancelBatchImportComparison\(\)/);
   assert.match(dialog, /对比变化/);
-  assert.match(comparison, /预计新增/);
-  assert.match(comparison, /对比已取消，仅显示已完成部分/);
+  // Every kind of change is counted on the filter above the rows.
+  assert.match(comparison, /states = \["inserted", "updated", "deleted"\]/);
+  assert.match(comparison, /count: filterCount\(option\.value\)/);
+  assert.match(comparison, /t\("comparison\.cancelled"\)/);
   assert.match(comparison, /BatchImportDiffGrid/);
   assert.match(diffGrid, /row\.after/);
   assert.match(diffGrid, /row\.before/);
   assert.match(diffGrid, /formatValue/);
-  assert.match(comparison, /role="tablist" aria-label="变化类型"/);
+  assert.match(comparison, /<SegmentedControl\s+v-model="activeFilter"[^>]*label="变化类型"/);
   assert.match(transfer, /previewOnly:\s*true/);
   assert.match(types, /pub preview_only:\s*bool/);
 });
@@ -856,6 +859,7 @@ test("table comparison supports complete rows, primary-key visibility, fullscree
   const importDialog = read("./components/ImportWizardDialog.vue");
   const comparison = read("./components/BatchImportComparison.vue");
   const diffGrid = read("./components/BatchImportDiffGrid.vue");
+  const diffRow = read("./components/BatchImportDiffRow.vue");
   const styles = read("./workbench.css");
   const fullRows = read("./composables/useBatchComparisonFullRows.js");
   const types = read("../../src-tauri/src/types.rs");
@@ -876,8 +880,9 @@ test("table comparison supports complete rows, primary-key visibility, fullscree
   assert.match(comparison, /inject\(["']theme["']/);
   assert.match(comparison, /wb-floating-themed/);
   assert.match(comparison, /:data-theme="isFullscreen \? theme : undefined"/);
-  assert.match(styles, /\.wb-batch-comparison\.is-fullscreen\s*\{[^}]*background:\s*var\(--wb-dialog-surface\)/s);
-  assert.match(styles, /\.wb-batch-comparison\.is-fullscreen\s*\{[^}]*color:\s*var\(--wb-text\)/s);
+  // It brings its own surface along: filling the app, it lies on no window.
+  assert.match(styles, /\n\.wb-batch-comparison\s*\{[^}]*background:\s*var\(--wb-dialog-surface\)/s);
+  assert.match(styles, /\n\.wb-batch-comparison\s*\{[^}]*color:\s*var\(--wb-text\)/s);
   assert.match(styles, /\.wb-batch-comparison\.is-fullscreen,\s*\n\.wb-batch-comparison\.is-table-stage\s*\{[^}]*top:\s*var\(--wb-titlebar-height\)/s);
   assert.match(comparison, /wb-table-stage-bar" data-tauri-drag-region/);
   assert.match(comparison, /:data-tauri-drag-region="isFullscreen \|\| undefined"/);
@@ -890,7 +895,7 @@ test("table comparison supports complete rows, primary-key visibility, fullscree
   assert.match(diffGrid, /beginColumnResize/);
   assert.match(diffGrid, /autoFitColumn/);
   assert.match(diffGrid, /setPaneRef/);
-  assert.match(diffGrid, /wb-batch-diff-status/);
+  assert.match(diffRow, /wb-batch-diff-status/);
   assert.match(fullRows, /open_table_session/);
   assert.match(fullRows, /fetch_table_page/);
   assert.match(types, /pub row_statuses:\s*Vec<String>/);
@@ -930,6 +935,7 @@ test("batch import dialog supports wide drag-and-drop with an enlarged empty dro
   const orchestrator = read("./MySqlWorkbench.vue");
   const dialog = read("./components/BatchImportDialog.vue");
   const styles = read("./workbench.css");
+  const windows = readWindowStyles();
   const dropHelper = read("./utils/batchImportDrop.js");
 
   assert.match(dialog, /@dragenter="onOverlayDragEnter"/);
@@ -937,15 +943,17 @@ test("batch import dialog supports wide drag-and-drop with an enlarged empty dro
   assert.match(dialog, /@dragleave="onOverlayDragLeave"/);
   assert.match(dialog, /@drop="onOverlayDrop"/);
   assert.match(dialog, /is-file-dragging/);
-  assert.match(dialog, /wb-batch-import-drop-overlay/);
+  assert.match(dialog, /v-if="showDropCover" class="wb-dialog-drop is-cover is-dragging"/);
   assert.match(dialog, /emit\("files-dropped"/);
   assert.match(orchestrator, /@files-dropped="onBatchImportFilesDropped"/);
   assert.match(orchestrator, /setBatchImportMode\(payload\.mode\)/);
   assert.match(dropHelper, /export function planBatchImportDrop/);
   assert.match(dropHelper, /export async function extractDroppedBatchImportFiles/);
-  assert.match(styles, /\.wb-batch-file-drop\.is-empty\s*\{[^}]*min-height:\s*240px/s);
-  assert.match(styles, /\.wb-batch-import-dialog\.is-user-sized \.wb-batch-file-drop\.is-empty\s*\{[^}]*flex:\s*1 1 auto/s);
-  assert.match(styles, /\.wb-batch-import-drop-overlay\s*\{[^}]*pointer-events:\s*none/s);
+  // The empty zone is a target one cannot miss; with a file in it, one line.
+  assert.match(windows, /\.wb-dialog-drop\s*\{[^}]*min-height:\s*200px/s);
+  assert.match(windows, /\.wb-dialog-drop\.has-file\s*\{[^}]*min-height:\s*[34]\dpx/s);
+  assert.match(styles, /\.wb-batch-import-dialog\.is-user-sized > \.wb-dialog-drop:not\(\.has-file, \.is-cover\)\s*\{[^}]*flex:\s*1 1 auto/s);
+  assert.match(windows, /> \.wb-dialog-drop\.is-cover\s*\{[^}]*pointer-events:\s*none/s);
 });
 
 test("table comparison panes can be dragged to resize left, right, and the detail band", () => {
@@ -989,18 +997,19 @@ test("table comparison cells can be moved with arrow keys", () => {
 
 test("arrow-key comparison does not draw a window-edge focus ring", () => {
   const styles = read("./workbench.css");
+  const windows = readWindowStyles();
   assert.match(
     styles,
     /html,\s*body,\s*#app\s*\{[^}]*outline:\s*none/s,
     "viewport shells must not show the UA focus ring",
   );
   assert.match(
-    styles,
+    windows,
     /\.wb-dialog-overlay\s*\{[^}]*outline:\s*none/s,
     "the full-window overlay must not show the UA focus ring",
   );
   assert.match(
-    styles,
+    windows,
     /\.wb-dialog\s*\{[^}]*outline:\s*none/s,
     "dialog focus traps must not show the UA focus ring",
   );
@@ -1037,14 +1046,10 @@ test("table comparison search mirrors the regular table search controls and navi
 
 test("batch import comparison view does not repeat the leftover import result summary", () => {
   const dialog = read("./components/BatchImportDialog.vue");
-  const styles = read("./workbench.css");
-  const hideChrome = styles.match(
-    /\.wb-dialog\.is-comparison-mode \.wb-batch-mode-switch,[\s\S]*?\{[^}]*\}/,
-  )?.[0] || "";
 
-  assert.match(dialog, /wb-batch-import-summary/);
-  assert.match(hideChrome, /\.wb-dialog\.is-comparison-mode \.wb-batch-import-summary/);
-  assert.match(hideChrome, /display:\s*none/);
+  assert.match(dialog, /v-if="batch\.result && !comparing" class="[^"]*\bwb-batch-import-summary\b/);
+  assert.match(dialog, /<SegmentedControl\s+v-if="!comparing"/);
+  assert.match(dialog, /<button\s+v-if="!comparing"\s+type="button"\s+class="wb-dialog-drop"/);
 });
 
 test("batch import always uses guarded full-table sync without a mode toggle", () => {
@@ -1057,7 +1062,7 @@ test("batch import always uses guarded full-table sync without a mode toggle", (
   assert.doesNotMatch(dialog, /同步为 Excel 完整内容/);
   assert.doesNotMatch(dialog, /setBatchImportDeleteMissingRows|deleteMissingRows/);
   assert.match(dialog, /开始同步/);
-  assert.match(comparison, /预计删除/);
+  assert.match(comparison, /states = \[[^\]]*"deleted"/);
   assert.match(diffGrid, /row\.status === ["']deleted["']/);
   assert.doesNotMatch(transfer, /setBatchImportDeleteMissingRows|deleteMissingRows/);
   assert.doesNotMatch(transfer, /invokeWorkbench\("import_rows"/);
@@ -1069,7 +1074,7 @@ test("batch import always uses guarded full-table sync without a mode toggle", (
 
 test("import wizard assumes the first row is the header without a redundant toggle", () => {
   const dialog = read("./components/ImportWizardDialog.vue");
-  const stepTwo = dialog.match(/<!-- Step 2:[\s\S]*?<!-- Step 3:/)?.[0] || "";
+  const stepTwo = dialog.match(/<!-- 2\. A look at its rows -->[\s\S]*?<!-- 3\. /)?.[0] || "";
 
   assert.ok(stepTwo, "Expected import wizard preview step to exist");
   assert.doesNotMatch(stepTwo, /type="checkbox"/);
@@ -1360,7 +1365,6 @@ test("database and table context menus share overwrite sync and send actions", (
   const orchestrator = read("./MySqlWorkbench.vue");
   const sidebar = read("./components/WorkbenchSidebar.vue");
   const menu = read("./components/ContextMenu.vue");
-  const styles = read("./workbench.css");
 
   assert.match(sidebar, /kind:\s*["']database["']/);
   assert.match(sidebar, /connectionId:\s*connection\.id/);
@@ -1381,7 +1385,7 @@ test("database and table context menus share overwrite sync and send actions", (
   assert.match(orchestrator, /@sync-database="openDatabaseSync"/);
   assert.match(orchestrator, /@send-table="openTableCopyFromContext"/);
   assert.match(orchestrator, /<DatabaseSyncDialog/);
-  assert.match(styles, /\.wb-database-sync-dialog/);
+  assert.match(readWindowStyles(), /\.wb-database-sync-dialog,/);
 });
 
 test("database sync dialog renders and wires source and target selectors", () => {
@@ -1390,10 +1394,8 @@ test("database sync dialog renders and wires source and target selectors", () =>
 
   assert.match(dialog, /target-change/);
   assert.match(dialog, /function\s+targetChanged/);
-  assert.match(dialog, />源库<\/span>[\s\S]*<select[^>]*:value="sync\.dialog\.sourceDatabase"/);
-  assert.match(dialog, /<option\s+v-for="database in sync\.sourceDatabaseOptions\.value"/);
-  assert.match(dialog, />目标库（将被覆盖）<\/span>[\s\S]*<select[^>]*:value="sync\.dialog\.targetDatabase"/);
-  assert.match(dialog, /<option\s+v-for="database in sync\.availableTargetDatabases\.value"/);
+  assert.match(dialog, />源库<\/span>\s*<WorkbenchSelect\s+:model-value="sync\.dialog\.sourceDatabase"\s+:options="sync\.sourceDatabaseOptions\.value"/);
+  assert.match(dialog, />目标库（将被覆盖）<\/span>\s*<WorkbenchSelect\s+:model-value="sync\.dialog\.targetDatabase"\s+:options="sync\.availableTargetDatabases\.value"/);
   assert.match(dialog, /@change="targetChanged"/);
   assert.match(orchestrator, /@target-change="databaseSync\.setTargetDatabase"/);
 });
@@ -1403,8 +1405,7 @@ test("database sync dialog excludes tables from a searchable live-filtered list"
 
   assert.match(dialog, /v-model="searchQuery"/);
   assert.match(dialog, /aria-label="搜索可排除的源库表"/);
-  assert.match(dialog, /v-for="row in visibleRows"/);
-  assert.match(dialog, /@change="toggleTable\(row\.name\)"/);
+  assert.match(dialog, /<TablePickList[\s\S]*?:tables="filteredTables"[\s\S]*?@toggle="toggleTable"/);
   assert.match(dialog, /table\.name\.toLowerCase\(\)\.includes\(query\)/);
   assert.match(dialog, /sync\.removeExcludedTable\(tableName\)/);
   assert.match(dialog, /SyncExclusionTemplates/);
@@ -1473,7 +1474,7 @@ test("database sync dialog keeps every long-running stage visibly active", () =>
   assert.match(dialog, /elapsed/);
   assert.match(dialog, /最近更新/);
   assert.match(dialog, /is-indeterminate/);
-  assert.match(dialog, /wb-database-sync-activity/);
+  assert.match(dialog, /class="wb-dialog-progress-line"\s+:class="\{ 'is-indeterminate': isIndeterminate \}"/);
   assert.match(dialog, /verify:\s*["']逐表一致性校验["']/);
   assert.match(dialog, /repair:\s*["']自动修复差异表["']/);
 });
@@ -1506,7 +1507,7 @@ test("backup center settings use scoped number steppers and close after saved fe
   const settings = read("./components/BackupSettingsPanel.vue");
   const snapshots = read("./components/BackupSnapshotsPanel.vue");
   const dialog = [shell, settings, snapshots].join("\n");
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
   const composable = read("./composables/useBackupCenter.js");
   const mock = read("./mock/mockBackend.js");
   const commands = read("../../src-tauri/src/commands.rs");
@@ -1562,12 +1563,10 @@ test("backup center settings use scoped number steppers and close after saved fe
   assert.match(styles, /\.wb-backup-config-field > \.wb-backup-config-input\s*\{[^}]*justify-self:\s*start/s);
   assert.match(styles, /\.wb-backup-config-field > \.wb-backup-config-input\s*\{[^}]*text-align:\s*left/s);
   assert.match(styles, /\.wb-backup-snapshot-toolbar\s*\{/);
-  assert.match(styles, /\.wb-backup-row-actions\s*\{[^}]*gap:\s*10px/s);
   assert.match(styles, /\.wb-backup-row-actions\s*\{[^}]*flex-wrap:\s*wrap/s);
-  assert.match(styles, /\.wb-backup-storage-control\s*\{[^}]*gap:\s*10px/s);
-  assert.match(styles, /\.wb-backup-storage-control\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
+  assert.match(styles, /\.wb-backup-storage-control,[^{]*\{[^}]*flex:\s*1\s+1\s+auto/s);
   assert.match(styles, /\.wb-backup-storage-path\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
-  assert.match(styles, /\.wb-backup-storage-path\s*\{[^}]*border:\s*1px\s+solid\s+var\(--wb-border-strong\)/s);
+  assert.match(styles, /\.wb-backup-storage-path\s*\{[^}]*border:\s*1px\s+solid\s+var\(--wb-line\)/s);
   assert.match(styles, /\.wb-backup-storage-path\s*\{[^}]*color:\s*var\(--wb-text\)/s);
   assert.doesNotMatch(styles, /\.wb-backup-config-layout\s*\{/);
   assert.doesNotMatch(styles, /\.wb-backup-config-main\s*\{/);
@@ -1867,7 +1866,7 @@ test("find and replace stays non-modal, anchors resize at the top-left, and foll
   assert.match(dialog, /dialogHeight\.value\s*=\s*clamp\([\s\S]*?minimumHeight,[\s\S]*?maximumHeight/);
   assert.match(dialog, /watch\(\[activeTab,\s*listExpanded,\s*\(\)\s*=>\s*feedback\.value\.text\][\s\S]*?nextTick\(ensureDialogFitsContent\)/);
   assert.doesNotMatch(dialog, /MIN_DIALOG_HEIGHT/);
-  assert.match(styles, /\.wb-find-replace-dialog\.is-measuring-minimum\s+\.wb-find-results\s*\{[^}]*flex:\s*0 0 120px;[^}]*max-height:\s*120px;/s);
+  assert.match(styles, /\.wb-find-replace-dialog\.is-measuring-minimum > \.wb-find-results\s*\{[^}]*flex:\s*0 0 120px;[^}]*max-height:\s*120px;/s);
   assert.match(dialog, /const\s+activeTableIdentity\s*=\s*computed/);
   assert.match(dialog, /watch\(activeTableIdentity,[\s\S]*?scheduleListRefresh\(\)/);
   assert.match(dialog, /tableIdentity\s*!==\s*activeTableIdentity\.value/);
@@ -1895,7 +1894,7 @@ test("find and replace docks beside the grid, keeps the match uncovered, and has
   assert.match(dialog, /const docked = gridCornerPositions\(/);
   assert.match(dialog, /await props\.paneState\.locateListMatch\?\.\(match\);\s*await keepActiveMatchVisible\(\);/);
   assert.match(dialog, /aria-activedescendant/);
-  assert.match(dialog, /class="wb-find-input-row"[\s\S]*?class="wb-find-nav-button"[\s\S]*?class="wb-find-nav-button"/);
+  assert.match(dialog, /class="wb-find-input-row"[\s\S]*?class="wb-dialog-icon-button wb-find-nav-button"[\s\S]*?class="wb-dialog-icon-button wb-find-nav-button"/);
   assert.equal((dialog.match(/class="wb-dialog-primary/g) || []).length, 1);
   assert.doesNotMatch(dialog, /<button type="button" :disabled="isBusy" @click="emit\('close'\)">/);
 });
@@ -1965,13 +1964,14 @@ test("workbench exposes a persisted theme toggle synchronized with the native wi
   assert.match(sidebar, /useCellHighlight\(\{[\s\S]*getTheme:\s*\(\) => currentTheme\.value,[\s\S]*themeRef:\s*currentTheme,[\s\S]*\}\)/);
   assert.doesNotMatch(sidebar, /<header[\s\S]*设置/);
   assert.doesNotMatch(sidebar, /<strong>设置<\/strong>/);
-  assert.match(sidebar, /class="wb-sidebar-theme-segment"/);
+  assert.match(sidebar, /<SegmentedControl[^>]*:model-value="themePreference"[^>]*:options="themeChoices"/s);
   assert.match(sidebar, /class="wb-sidebar-settings-label"[\s\S]*外观/);
   assert.doesNotMatch(sidebar, /M4 7h7/);
   assert.doesNotMatch(sidebar, /M19\.4 15a7\.8/);
   assert.match(sidebar, /emit\(["']set-theme["'], nextTheme\)/);
-  assert.match(sidebar, />浅色<\/button>/);
-  assert.match(sidebar, />深色<\/button>/);
+  for (const [value, label] of [["light", "浅色"], ["dark", "深色"]]) {
+    assert.match(sidebar, new RegExp(`value: "${value}", label: ["']${label}["']`));
+  }
   assert.match(theme, /getCurrentWindow/);
   assert.match(theme, /\.setTheme\(theme\)/);
   assert.doesNotMatch(theme, /set_window_chrome_theme/);
@@ -2190,10 +2190,9 @@ test("theme palettes style the full workbench and its sidebar settings control",
   }
   assert.doesNotMatch(styles, /\.wb-sidebar-settings-trigger|\.wb-sidebar-settings-icon|\.wb-sidebar-settings-dock/);
   assert.match(styles, /\.wb-sidebar-settings-sheet\s*\{/);
-  assert.match(styles, /\.wb-sidebar-theme-segment\s*\{/);
   assert.match(styles, /\.wb-sidebar-settings-label\s*\{[^}]*font-size:\s*var\(--wb-fs-body\)/s);
   assert.match(styles, /\.wb-sidebar-settings-label svg\s*\{[^}]*width:\s*17px/s);
-  assert.match(styles, /\.wb-sidebar-theme-segment button\s*\{[^}]*font-size:\s*var\(--wb-fs-body\)/s);
+  assert.match(readWindowStyles(), /\.wb-segment button\s*\{[^}]*font-size:\s*var\(--wb-fs-body\)/s);
   assert.doesNotMatch(styles, /\.wb-sidebar-settings-dock\s*\{/);
   assert.match(styles, /\.wb-sidebar\s*\{[^}]*position:\s*relative/s);
   assert.match(styles, /\.wb-grid-shell\s*\{[^}]*background:\s*var\(--wb-workspace-mist-canvas\)/s);
@@ -2539,7 +2538,7 @@ test("semantic text tokens keep metadata and support content readable in both th
   assert.match(styles, /\.wb-cell-identity-label,[\s\S]*?\.wb-cell-identity-count\s*\{[^}]*color:\s*var\(--wb-quiet-text\)/s);
   assert.match(styles, /\.wb-row-index\s*\{[^}]*color:\s*var\(--wb-quiet-text\)/s);
   assert.match(styles, /\.wb-grid-loading\s*\{[^}]*color:\s*var\(--wb-secondary-text\)/s);
-  assert.match(styles, /\.wb-dialog-field\s*\{[^}]*color:\s*var\(--wb-secondary-text\)/s);
+  assert.match(readWindowStyles(), /\.wb-dialog-field\s*\{[^}]*color:\s*var\(--wb-secondary-text\)/s);
 });
 
 test("inspector detail divider has a discoverable resize treatment", () => {
@@ -3128,11 +3127,10 @@ test("Ctrl/Cmd+Backquote no longer opens the database home or shows tab shortcut
 
 test("shortcut settings dialog does not overflow and protects overlay clicks", () => {
   const dialog = read("./components/ShortcutSettingsDialog.vue");
-  const styles = read("./workbench.css");
 
   // The dialog is Teleported to body so it is not clipped by the sidebar's
   // `contain: paint` and the overlay truly covers the full viewport.
-  assert.match(dialog, /<Teleport\s+to="body">\s*<div[\s\S]*?v-if="open"[\s\S]*?class="[^"]*\bwb-shortcut-dialog-overlay\b[^"]*"/);
+  assert.match(dialog, /<Teleport\s+to="body">\s*<div[\s\S]*?v-if="open"[\s\S]*?class="[^"]*\bwb-dialog-overlay\b[^"]*"/);
 
   // A stray click outside the dialog cannot discard an in-progress shortcut capture.
   assert.doesNotMatch(dialog, /@click\.self="close"/);
@@ -3140,15 +3138,14 @@ test("shortcut settings dialog does not overflow and protects overlay clicks", (
   // Escape closes the dialog when not capturing a new shortcut.
   assert.match(dialog, /if\s*\(event\.key\s*===\s*["']Escape["']\)\s*\{[\s\S]*?if\s*\(listeningAction\.value\)\s*\{[\s\S]*?cancelRebind\(\);[\s\S]*?\}\s*else\s*\{[\s\S]*?close\(\);/);
 
-  // Stacked row layout: label on its own line and a body row for combo + actions.
-  assert.match(dialog, /class="wb-shortcut-row-body"/);
-  assert.match(dialog, /class="wb-shortcut-row-label"/);
-
-  // Dialog width is capped and rows stack vertically so long labels never force
-  // horizontal overflow.
-  assert.match(styles, /\.wb-shortcut-dialog\s*\{[\s\S]*?width:\s*min\(520px,\s*calc\(100vw\s+-\s*32px\)\)/);
-  assert.match(styles, /\.wb-shortcut-row\s*\{[\s\S]*?flex-direction:\s*column/);
-  assert.match(styles, /\.wb-shortcut-row-label\s*\{[\s\S]*?overflow-wrap:\s*break-word/);
+  // The window's width is capped; a long label takes a second line and never
+  // pushes the keys or the buttons out.
+  assert.match(dialog, /\.wb-shortcut-dialog\s*\{[^}]*width:\s*min\(\d+px,\s*calc\(100vw\s+-\s*32px\)\)/s);
+  assert.match(dialog, /\.wb-shortcut-row\s*\{[^}]*height:\s*auto/s);
+  assert.match(dialog, /\.wb-shortcut-row-label\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*break-word/s);
+  assert.match(dialog, /\.wb-shortcut-row-actions\s*\{[^}]*flex:\s*0 0 auto/s);
+  // Its buttons also appear for whoever reaches the row with the keyboard.
+  assert.match(dialog, /\.wb-shortcut-row:is\(:hover, :focus-within, \.is-listening\) \.wb-shortcut-row-actions\s*\{[^}]*opacity:\s*1/s);
 });
 
 test("shortcut settings dialog inherits the active theme after teleporting to body", () => {
@@ -3156,7 +3153,7 @@ test("shortcut settings dialog inherits the active theme after teleporting to bo
   const sidebar = read("./components/WorkbenchSidebar.vue");
 
   assert.match(dialog, /theme:\s*\{\s*type:\s*String,\s*default:\s*["']light["']\s*\}/);
-  assert.match(dialog, /class="wb-shortcut-dialog-overlay wb-floating-themed"/);
+  assert.match(dialog, /class="wb-dialog-overlay wb-floating-themed"/);
   assert.match(dialog, /:data-theme="theme"/);
   assert.match(sidebar, /<ShortcutSettingsDialog[\s\S]*?:theme="currentTheme"/);
 });
@@ -3170,11 +3167,12 @@ test("teleported themed surfaces reuse the workbench scrollbar palette", () => {
 });
 
 test("shortcut settings completion action uses the themed primary control palette", () => {
-  const styles = read("./workbench.css");
+  const styles = readWindowStyles();
 
-  assert.match(styles, /\.wb-shortcut-dialog-primary\s*\{[^}]*background:\s*var\(--wb-accent-control\)/s);
-  assert.match(styles, /\.wb-shortcut-dialog-primary\s*\{[^}]*color:\s*var\(--wb-accent-control-text\)/s);
-  assert.match(styles, /\.wb-shortcut-dialog-primary:hover:not\(:disabled\),\s*\.wb-shortcut-dialog-primary:focus-visible\s*\{[^}]*background:\s*var\(--wb-accent-control-hover\)/s);
+  assert.match(read("./components/ShortcutSettingsDialog.vue"), /class="wb-dialog-primary" @click="close">完成</);
+  assert.match(styles, /\.wb-dialog-primary\s*\{[^}]*background:\s*var\(--wb-accent-control\)/s);
+  assert.match(styles, /\.wb-dialog-primary\s*\{[^}]*color:\s*var\(--wb-accent-control-text\)/s);
+  assert.match(styles, /\.wb-dialog-primary:hover:not\(:disabled\),\s*\.wb-dialog-primary:focus-visible\s*\{[^}]*background:\s*var\(--wb-accent-control-hover\)/s);
 });
 
 test("tauri main window uses custom web chrome by default", () => {
@@ -3325,7 +3323,7 @@ test("workbench exposes an in-app updater entry and dialog", () => {
   assert.match(dialog, /unavailable/);
   assert.match(dialog, /立即重启/);
   assert.doesNotMatch(dialog, /Gitee/);
-  assert.match(styles, /\.wb-dialog-header\s*\{[\s\S]*?justify-content:\s*space-between;/);
+  assert.match(dialog, /<DialogHeader/);
 
   assert.match(notice, /发现新版本/);
   assert.match(notice, /查看更新/);
@@ -3334,10 +3332,10 @@ test("workbench exposes an in-app updater entry and dialog", () => {
   assert.match(notice, /update\.value\?\.body/);
 
   assert.match(styles, /\.wb-update-button/);
-  assert.match(styles, /\.wb-update-dialog/);
+  assert.match(readWindowStyles(), /\.wb-update-dialog/);
   assert.match(styles, /\.wb-update-notice/);
   assert.match(styles, /\.wb-update-notice-notes/);
-  assert.match(styles, /\.wb-update-progress/);
+  assert.match(dialog, /class="wb-dialog-progress-line wb-update-progress"[\s\S]*?role="progressbar"/);
   assert.match(styles, /wb-update-pulse/);
   assert.match(styles, /prefers-reduced-motion:\s*reduce/);
 });
@@ -3852,7 +3850,7 @@ test("table transfer failure banner stays inside the dialog", () => {
   assert.match(dialog, /wb-table-transfer-error/);
   assert.match(
     dialog,
-    /\.wb-table-transfer-dialog\s*\{[^}]*max-height:\s*calc\(100vh\s*-\s*48px\)/s,
+    /\.wb-table-transfer-dialog\.is-stacked\s*\{[^}]*max-height:\s*calc\(100vh\s*-\s*48px\)/s,
   );
   assert.match(
     dialog,
@@ -3863,12 +3861,12 @@ test("table transfer failure banner stays inside the dialog", () => {
 test("table transfer dialog lets users add, rename and delete their own templates", () => {
   const dialog = read("./components/TableTransferDialog.vue");
   // A new template is named in place, where its tab is about to appear.
-  assert.match(dialog, /class="wb-table-transfer-add"[\s\S]*?@click="startAddTemplate"/);
+  assert.match(dialog, /class="wb-dialog-text-button wb-table-transfer-add"[\s\S]*?@click="startAddTemplate"/);
   assert.match(dialog, /@dblclick="startRenameTemplate\(item\)"/);
   // Every template can be renamed; only user templates offer delete, and
   // nothing else acts on a template while a name is typed.
-  assert.match(dialog, /v-if="!nameEdit\.mode" class="wb-table-transfer-template-actions"/);
-  assert.match(dialog, /v-if="!activeTemplate\.builtIn"[\s\S]{0,160}?class="is-danger"/);
+  assert.match(dialog, /v-if="!nameEdit\.mode" class="wb-dialog-toolbar-end wb-table-transfer-template-actions"/);
+  assert.match(dialog, /v-if="!activeTemplate\.builtIn"[\s\S]{0,320}?@click="deleteActiveTemplate"/);
   // Switching windows (e.g. to copy a name) must not save a half-typed name.
   assert.match(dialog, /function onNameBlur\(\) \{[\s\S]*?if \(!document\.hasFocus\(\)\) return;/);
   // Chinese input methods confirm candidates with Enter; that must not commit the name.

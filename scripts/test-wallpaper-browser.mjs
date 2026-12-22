@@ -188,7 +188,7 @@ for (const [name, engine] of Object.entries({ chromium, webkit }).filter(([key])
       await open();
       await page.waitForTimeout(400);
       // Both segmented controls center their text, including the appearance hint.
-      const segments = await page.locator(".wb-wallpaper-segment button").evaluateAll((buttons) => buttons.map((button) => {
+      const segments = await page.locator(".wb-wallpaper-panel .wb-segment button").evaluateAll((buttons) => buttons.map((button) => {
         const box = button.getBoundingClientRect();
         const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
         const range = document.createRange();
@@ -227,7 +227,7 @@ for (const [name, engine] of Object.entries({ chromium, webkit }).filter(([key])
       const target = document.querySelector(".wb-wallpaper-panel");
       target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
       await new Promise((resolve) => requestAnimationFrame(resolve));
-      if (!document.querySelector(".wb-wallpaper-dropzone")) throw new Error("no drop target shown");
+      if (!document.querySelector(".wb-wallpaper-panel > .wb-dialog-drop")) throw new Error("no drop target shown");
       target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
     }, png);
     await page.locator('[data-wallpaper-id^="custom-"][aria-checked="true"]').waitFor();

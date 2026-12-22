@@ -40,28 +40,23 @@ function openAddPlatform() {
 
 <template>
   <aside class="wb-rf-board" :aria-label="t('releaseFlow.board.label')">
-    <div class="wb-rf-board-top">
-      <button type="button" class="wb-rf-btn wb-rf-board-new" data-release-new-update @click="openNewUpdate()">
-        <Plus :size="15" aria-hidden="true" />{{ t('releaseFlow.board.new') }}
+    <button type="button" class="wb-rf-btn wb-rf-board-new" data-release-new-update @click="openNewUpdate()">
+      <Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.board.new') }}
+    </button>
+    <div class="wb-dialog-section-head wb-rf-board-head">
+      <span>{{ t('releaseFlow.board.platforms') }}</span>
+      <button
+        type="button"
+        class="wb-dialog-icon-button"
+        data-board-add-platform
+        :title="t('releaseFlow.platformEditor.add')"
+        :aria-label="t('releaseFlow.platformEditor.add')"
+        @click="openAddPlatform"
+      >
+        <Plus :size="14" aria-hidden="true" />
       </button>
     </div>
     <div class="wb-rf-board-scroll">
-      <div class="wb-rf-board-head">
-        <p class="wb-rf-board-caption">
-          <span>{{ t('releaseFlow.board.platforms') }}</span>
-          <span class="wb-rf-board-count">{{ cards.length }}</span>
-        </p>
-        <button
-          type="button"
-          class="wb-rf-board-add"
-          data-board-add-platform
-          :title="t('releaseFlow.platformEditor.add')"
-          :aria-label="t('releaseFlow.platformEditor.add')"
-          @click="openAddPlatform"
-        >
-          <Plus :size="13" aria-hidden="true" />{{ t('releaseFlow.platformEditor.addShort') }}
-        </button>
-      </div>
       <ReleasePlatformCard
         v-for="card in cards"
         :key="card.platformId"

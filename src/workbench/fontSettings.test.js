@@ -29,24 +29,22 @@ test("font dialog loads the searchable system picker and keeps preview actions",
   const dialog = read("./components/FontSettingsDialog.vue");
   const picker = read("./components/SystemFontPicker.vue");
 
-  assert.match(dialog, /class="wb-shortcut-dialog-overlay wb-font-dialog-overlay wb-floating-themed"/);
-  assert.match(dialog, /:data-theme="theme"/);
+  assert.match(dialog, /class="wb-dialog-overlay wb-floating-themed" :data-theme="theme"/);
   assert.match(dialog, /createSystemFontsController\(props\.invokeWorkbench\)/);
   assert.match(dialog, /systemFonts\.load\(\)/);
-  assert.match(dialog, /<span>选择界面字体<\/span>/);
+  assert.match(dialog, /<DialogHeader[^>]*title="字体设置"/);
   assert.match(dialog, /<SystemFontPicker[\s\S]*?v-model="draftPreference"/);
   assert.match(dialog, /v-model:weight="draftWeight"/);
   assert.match(dialog, /:fonts="systemFonts\.fonts\.value"/);
   assert.match(dialog, /class="wb-font-preview"\s+:style="previewStyle"/);
   assert.match(dialog, /fontWeight:\s*draftWeight\.value/);
-  assert.match(dialog, /class="wb-font-preview-label">效果预览/);
-  assert.match(dialog, /class="wb-font-preview-sample"/);
+  assert.match(dialog, /<strong>效果预览<\/strong>/);
   assert.match(dialog, /@click="restoreDefault">恢复默认/);
   assert.match(dialog, /@click="close">取消/);
   assert.match(dialog, /@click="apply">应用/);
   assert.match(dialog, /event\.key === "Escape"/);
 
-  assert.match(picker, /type="search"/);
+  assert.match(picker, /<DialogSearch/);
   assert.match(picker, /placeholder="搜索本机字体"/);
   assert.match(picker, /@keydown\.enter\.prevent="chooseCustomQuery"/);
   assert.match(picker, /aria-label="界面字体字重"/);
@@ -54,33 +52,31 @@ test("font dialog loads the searchable system picker and keeps preview actions",
   assert.match(picker, /selectedFont\.value\?\.weights/);
   assert.match(picker, /closestAvailableWeight/);
   assert.match(picker, /emit\("update:weight",\s*normalizeFontWeight/);
-  assert.match(picker, /class="wb-font-family-list"/);
-  assert.match(picker, /size="7"/);
+  // A list like the others, still one stop for the keyboard.
+  assert.match(picker, /class="wb-dialog-list"\s+role="listbox"\s+tabindex="0"/);
+  assert.match(picker, /:aria-activedescendant=/);
+  assert.match(picker, /role="option"\s+:aria-selected="index === chosenIndex"/);
   assert.match(picker, /本机字体/);
   assert.match(picker, /fonts\.length/);
-  assert.match(picker, /使用 “\{\{ customQueryFamily \}\}”/);
+  assert.match(picker, /使用 “[^\n]*customQueryFamily\.value\}”/);
   assert.match(picker, /role="alert"/);
   assert.match(picker, />重试<\/button>/);
 });
 
 test("font settings remain readable and responsive in both themes", () => {
   const styles = read("./workbench.css");
+  const dialog = read("./components/FontSettingsDialog.vue");
+  const search = read("./windows.css");
 
-  assert.match(styles, /\.wb-font-dialog\s*\{[^}]*width:\s*min\(640px,\s*calc\(100vw - 32px\)\)/s);
-  assert.match(styles, /\.wb-font-dialog\s*\{[^}]*background:\s*var\(--wb-dialog-surface\)/s);
-  assert.match(styles, /\.wb-font-dialog-overlay\s*\{[^}]*background:\s*var\(--wb-overlay\)[^}]*backdrop-filter:\s*blur\(1\.5px\)/s);
-  assert.match(styles, /\.wb-font-dialog-body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 328px\) minmax\(0, 1fr\)[^}]*grid-template-areas:\s*"controls preview"[^}]*overflow-y:\s*auto/s);
-  assert.match(styles, /\.wb-font-field\s*>\s*span\s*\{[^}]*font-size:\s*var\(--wb-fs-title\)[^}]*font-weight:\s*700/s);
-  assert.match(styles, /\.wb-font-search,\s*\.wb-font-family-list\s*\{[^}]*background:\s*var\(--wb-field-surface\)/s);
-  assert.match(styles, /\.wb-font-family-list\s*\{[^}]*height:\s*176px[^}]*scrollbar-gutter:\s*stable/s);
-  assert.match(styles, /\.wb-font-search::placeholder\s*\{[^}]*color:\s*var\(--wb-quiet-text\)[^}]*opacity:\s*1/s);
+  assert.match(dialog, /\.wb-font-dialog\s*\{[^}]*width:\s*min\(640px,\s*calc\(100vw - 32px\)\)/s);
+  assert.match(dialog, /\.wb-font-columns\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0, 1fr\)\)/s);
+  assert.match(search, /\.wb-dialog-search > input\s*\{/);
   assert.match(styles, /--wb-font-weight-ui:\s*400/);
   assert.match(styles, /font-weight:\s*var\(--wb-font-weight-ui\)/);
-  assert.match(styles, /\.wb-font-weight-field select\s*\{[^}]*height:\s*34px/s);
-  assert.match(styles, /\.wb-font-preview\s*\{[^}]*overflow-wrap:\s*anywhere/s);
-  assert.match(styles, /\.wb-font-preview-sample strong\s*\{[^}]*font-weight:\s*inherit/s);
-  assert.match(styles, /@media\s*\(max-width:\s*560px\)[\s\S]*?grid-template-areas:\s*"preview"\s*"controls"[\s\S]*?\.wb-font-preview\s*\{[^}]*border-bottom:/s);
-  assert.match(styles, /@media\s*\(max-width:\s*420px\)[\s\S]*?\.wb-font-dialog-footer-actions\s*\{[\s\S]*?grid-template-columns:\s*1fr 1fr/s);
+  // The preview shows the font as it is: its own weight, and room for its shapes.
+  assert.match(dialog, /\.wb-font-preview\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+  assert.match(dialog, /\.wb-font-preview strong\s*\{[^}]*font-weight:\s*inherit/s);
+  assert.match(dialog, /@media\s*\(max-width:\s*560px\)[\s\S]*?\.wb-font-columns\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
 });
 
 test("system font command is wired across desktop and browser modes", () => {

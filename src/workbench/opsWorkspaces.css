@@ -14,22 +14,13 @@
   align-items: flex-end;
 }
 
-.wb-dialog-field-host {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .wb-dialog-field-port {
   flex: 0 0 92px;
 }
 
 .wb-dialog-field-grow {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
-}
-
-.wb-dialog-field-charset {
-  flex: 0 0 132px;
 }
 
 .wb-dialog-key-textarea {
@@ -43,58 +34,6 @@
   font-size: var(--wb-fs-caption);
   line-height: 1.45;
   resize: vertical;
-}
-
-.wb-dialog-key-textarea:focus {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: -1px;
-}
-
-/* Segmented control shared across dialog & workspaces */
-.wb-segmented-control {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  width: 100%;
-  padding: 2px;
-  border: 1px solid var(--wb-border);
-  border-radius: 7px;
-  background: var(--wb-tree-surface);
-  gap: 2px;
-}
-
-.wb-segmented-control.is-inline {
-  width: auto;
-  grid-auto-columns: auto;
-}
-
-.wb-segmented-option {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 24px;
-  padding: 2px 10px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--wb-duration-fast) var(--wb-ease-out), color var(--wb-duration-fast) var(--wb-ease-out);
-}
-
-.wb-segmented-option:hover {
-  color: var(--wb-text);
-}
-
-.wb-segmented-option.is-active {
-  background: var(--wb-table-surface);
-  color: var(--wb-text);
-  font-weight: 600;
-  box-shadow: var(--wb-control-shadow);
 }
 
 /* Sidebar leaf chevron alignment */
@@ -161,19 +100,14 @@
   font-weight: 600;
 }
 
+/* How the connection is: a dot that says it, and the word. */
 .wb-ops-status-pill {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--wb-border);
-  border-radius: 999px;
-  background: var(--wb-field-surface);
+  gap: 6px;
   color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-micro);
-  font-weight: 600;
+  font-size: var(--wb-fs-caption);
 }
 
 .wb-ops-status-dot {
@@ -183,50 +117,34 @@
   background: var(--wb-disabled);
 }
 
-.wb-ops-status-pill.is-online,
-.wb-ops-status-pill.is-success {
-  border-color: var(--wb-success-border);
-  background: var(--wb-success-surface);
-  color: var(--wb-success-text);
-}
-
-.wb-ops-status-pill.is-online .wb-ops-status-dot,
-.wb-ops-status-pill.is-success .wb-ops-status-dot {
+.wb-ops-status-pill:is(.is-online, .is-success) .wb-ops-status-dot {
   background: var(--wb-success-text);
 }
 
-.wb-ops-status-pill.is-running {
-  border-color: var(--wb-border-strong);
-  background: var(--wb-accent-soft);
-  color: var(--wb-accent-strong);
+.wb-ops-status-pill.is-running .wb-ops-status-dot {
+  background: var(--wb-accent);
 }
 
-.wb-ops-status-pill.is-canceled {
-  border-color: var(--wb-warning-border);
-  background: var(--wb-warning-surface);
-  color: var(--wb-warning-text);
+.wb-ops-status-pill.is-canceled .wb-ops-status-dot {
+  background: var(--wb-warning-text);
 }
 
 .wb-ops-status-pill.is-error {
-  border-color: var(--wb-danger-border);
-  background: var(--wb-danger-surface);
-  color: var(--wb-danger-text);
+  color: var(--wb-danger);
+}
+
+.wb-ops-status-pill.is-error .wb-ops-status-dot {
+  background: var(--wb-danger);
 }
 
 .wb-ops-meta-chip {
   flex: none;
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--wb-line);
-  background: var(--wb-tree-surface);
   color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-micro);
-  font-weight: 500;
+  font-size: var(--wb-fs-caption);
+  white-space: nowrap;
 }
 
 .wb-ops-meta-chip.is-warn {
-  border-color: var(--wb-warning-border);
-  background: var(--wb-warning-surface);
   color: var(--wb-warning-text);
 }
 
@@ -250,10 +168,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 27px;
-  padding: 3px 10px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: 6px;
-  font-size: var(--wb-fs-caption);
+  font-size: var(--wb-fs-body);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -288,15 +206,18 @@
   background: var(--wb-accent-control-hover);
 }
 
+/* It looks like the others until the pointer is on it. */
 .wb-ops-btn-danger-subtle {
-  border: 1px solid var(--wb-danger-border);
-  background: transparent;
-  color: var(--wb-danger);
+  border: 1px solid var(--wb-border);
+  background: var(--wb-control);
+  color: var(--wb-text);
+  box-shadow: var(--wb-control-shadow);
 }
 
 .wb-ops-btn-danger-subtle:hover:not(:disabled) {
-  background: var(--wb-danger-surface);
-  color: var(--wb-danger-text);
+  border-color: var(--wb-danger-border);
+  background: var(--wb-control-hover);
+  color: var(--wb-danger);
 }
 
 .wb-ops-btn-subtle:disabled,
@@ -326,14 +247,8 @@
   color: var(--wb-text);
 }
 
-.wb-ops-icon-btn.is-danger {
-  color: var(--wb-danger);
-}
-
 .wb-ops-icon-btn.is-danger:hover:not(:disabled) {
-  border-color: var(--wb-danger-border);
-  background: var(--wb-danger-surface);
-  color: var(--wb-danger-text);
+  color: var(--wb-danger);
 }
 
 .wb-ops-icon-btn:disabled {
@@ -358,6 +273,12 @@
 }
 
 .wb-ops-link-btn.is-danger {
+  color: var(--wb-secondary-text);
+  font-weight: 500;
+}
+
+.wb-ops-link-btn.is-danger:hover {
+  background: var(--wb-control-hover);
   color: var(--wb-danger);
 }
 
@@ -482,13 +403,9 @@
 }
 
 .wb-redis-limit-box select {
-  height: 26px;
-  padding: 0 6px;
-  border: 1px solid var(--wb-border);
-  border-radius: 5px;
-  background: var(--wb-field-surface);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-caption);
+  width: 84px;
+  height: 28px;
+  padding-left: 8px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -555,56 +472,17 @@
   background: var(--wb-list-selected);
 }
 
+/* What kind of value a key holds, in a column of its own. */
 .wb-redis-kind-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid var(--wb-border);
-  background: var(--wb-field-surface);
+  flex: 0 0 34px;
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-micro);
-  font-weight: 650;
-  letter-spacing: 0.02em;
+  font-weight: 500;
 }
 
 .wb-redis-kind-tag.is-large {
-  height: 21px;
-  padding: 0 7px;
-}
-
-.wb-redis-kind-tag.is-hash {
-  color: var(--wb-hit-column-comment-text);
-  background: var(--wb-hit-column-comment-bg);
-  border-color: var(--wb-hit-column-comment-border);
-}
-
-.wb-redis-kind-tag.is-zset {
-  color: var(--wb-hit-column-name-text);
-  background: var(--wb-hit-column-name-bg);
-  border-color: var(--wb-hit-column-name-border);
-}
-
-.wb-redis-kind-tag.is-string {
-  color: var(--wb-hit-table-name-text);
-  background: var(--wb-hit-table-name-bg);
-  border-color: var(--wb-hit-table-name-border);
-}
-
-.wb-redis-kind-tag.is-list,
-.wb-redis-kind-tag.is-set {
-  color: var(--wb-hit-table-comment-text);
-  background: var(--wb-hit-table-comment-bg);
-  border-color: var(--wb-hit-table-comment-border);
-}
-
-.wb-redis-kind-tag.is-ReJSON-RL,
-.wb-redis-kind-tag.is-stream {
-  color: var(--wb-hit-value-text);
-  background: var(--wb-hit-value-bg);
-  border-color: var(--wb-hit-value-border);
+  flex: none;
+  font-size: var(--wb-fs-caption);
 }
 
 .wb-redis-key-name {
@@ -1060,15 +938,10 @@
 }
 
 .wb-redis-json-tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
-  border: 1px solid var(--wb-hit-value-border);
-  border-radius: 4px;
-  background: var(--wb-hit-value-bg);
-  color: var(--wb-hit-value-text);
+  margin-right: 8px;
+  color: var(--wb-quiet-text);
   font-size: var(--wb-fs-micro);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .wb-redis-item-actions {
@@ -1469,6 +1342,11 @@
   min-width: 0;
 }
 
+.wb-ops-inline-input-row > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .wb-ssh-status-strip {
   display: flex;
   flex: 0 0 30px;
@@ -1488,113 +1366,6 @@
   align-items: center;
   gap: 8px;
 }
-
-/* ── Shared Ops Modals (Memory, Status, File Editor, Monitor, Transfers) ─── */
-.wb-ops-modal-md { width: min(520px, calc(100vw - 32px)); }
-.wb-ops-modal-md .wb-dialog-field {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-}
-.wb-ops-modal-md .wb-dialog-field > span {
-  justify-self: start;
-  text-align: left;
-}
-.wb-ops-modal-lg { width: min(820px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 40px)); display: flex; flex-direction: column; gap: 12px; }
-.wb-ops-modal-xl { width: min(980px, calc(100vw - 32px)); max-height: min(740px, calc(100vh - 40px)); display: flex; flex-direction: column; gap: 12px; }
-
-.wb-ops-modal-title-group {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.wb-ops-modal-subtitle,
-.wb-ops-modal-hint {
-  margin: 0;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-}
-
-.wb-ops-modal-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--wb-secondary-text);
-  font-family: var(--wb-font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
-  font-size: var(--wb-fs-caption);
-}
-
-.wb-ops-modal-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.wb-ops-summary-grid.is-cols-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.wb-ops-summary-block {
-  padding: 10px 12px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-field-surface);
-}
-
-.wb-ops-summary-block h3,
-.wb-ops-section-head h3 {
-  margin: 0 0 8px;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-  font-weight: 600;
-}
-
-.wb-ops-kv-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-}
-
-.wb-ops-kv-list > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--wb-fs-caption);
-}
-
-.wb-ops-kv-list dt { color: var(--wb-quiet-text); }
-.wb-ops-kv-list dd { margin: 0; color: var(--wb-text); text-align: right; }
-
-.wb-ops-modal-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-
-.wb-ops-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.wb-ops-section-head h3 { margin: 0; }
-
-.wb-ops-table-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: 360px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  overflow: auto;
-}
-
-.wb-ops-table-scroll.is-compact { max-height: 150px; }
-.wb-ops-table-scroll.is-info-list { max-height: 210px; }
 
 .wb-ops-data-table {
   width: 100%;
@@ -1661,8 +1432,6 @@
   background: var(--wb-tree-surface);
   overflow: hidden;
 }
-
-.wb-ops-progress-track.is-thin { height: 6px; }
 .wb-ops-progress-track.is-mini { width: 80px; height: 5px; }
 
 .wb-ops-progress-fill {
@@ -1675,19 +1444,6 @@
 .wb-ops-progress-fill.is-success { background: var(--wb-success-text); }
 .wb-ops-progress-fill.is-error { background: var(--wb-danger); }
 .wb-ops-progress-fill.is-canceled { background: var(--wb-warning-text); }
-
-.wb-ops-memory-progress {
-  display: grid;
-  gap: 8px;
-  padding: 24px 12px;
-}
-
-.wb-ops-muted-caption {
-  margin: 0;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  text-align: center;
-}
 
 .wb-ops-empty-hint {
   margin: 24px auto;
@@ -1705,33 +1461,6 @@
   gap: 10px;
   color: var(--wb-empty-text);
   font-size: var(--wb-fs-body);
-}
-
-/* SSH Remote File Editor Modal */
-.wb-ssh-ext-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.wb-ssh-ext-label {
-  display: inline-flex;
-  flex: 1 1 220px;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--wb-fs-caption);
-  color: var(--wb-secondary-text);
-}
-
-.wb-ssh-ext-label select {
-  flex: 1 1 auto;
-  height: 27px;
-  padding: 0 8px;
-  border: 1px solid var(--wb-border);
-  border-radius: 6px;
-  background: var(--wb-field-surface);
-  color: var(--wb-text);
 }
 
 .wb-ssh-file-editor-shell {
@@ -1758,117 +1487,99 @@
   resize: none;
 }
 
-/* SSH Monitor Modal */
-.wb-ssh-monitor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: auto;
+/* ── Windows (see windows.css for their parts) ───────────────────────────── */
+.wb-ops-modal-md.is-stacked {
+  width: min(520px, calc(100vw - 32px));
 }
 
-.wb-ops-system-strip {
+.wb-ops-modal-lg.is-stacked {
+  width: min(820px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 40px));
+}
+
+.wb-ops-modal-xl.is-stacked {
+  width: min(980px, calc(100vw - 32px));
+  max-height: min(740px, calc(100vh - 40px));
+}
+
+.wb-ops-modal-xl.is-stacked > .wb-ssh-file-editor-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 460px;
+}
+
+.wb-dialog-field.wb-ssh-external {
+  flex: 1 1 220px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin-bottom: 0;
+}
+
+.wb-redis-keyspace.wb-dialog-list {
+  flex: 0 1 auto;
+  max-height: 122px;
+}
+
+.wb-redis-info-search {
+  flex: 0 1 240px;
+  margin-left: auto;
+}
+
+.wb-dialog-table .is-param {
+  width: 260px;
+}
+
+.wb-ssh-monitor {
+  display: grid;
+  align-content: start;
+  gap: 20px;
+}
+
+.wb-ssh-system {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-field-surface);
-}
-
-.wb-ops-system-strip > div {
-  display: grid;
-  gap: 2px;
-}
-
-.wb-ops-system-strip span {
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-micro);
-}
-
-.wb-ops-system-strip strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--wb-fs-caption);
-}
-
-.wb-ops-metric-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.wb-ops-metric-head h3 { margin: 0; }
-.wb-ops-metric-head strong { font-size: var(--wb-fs-heading); color: var(--wb-accent-strong); }
-
-.wb-ops-metric-meta {
-  margin: 6px 0 0;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-micro);
-}
-
-.wb-ssh-monitor-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.wb-ssh-trace-pre {
+  gap: 12px 28px;
   margin: 0;
-  padding: 10px 12px;
-  max-height: 120px;
-  overflow: auto;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-terminal-surface);
-  color: var(--wb-terminal-text);
-  font-family: var(--wb-font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
+}
+
+.wb-ssh-system dt {
+  color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
-  line-height: 1.45;
 }
 
-/* SSH Transfers Modal */
-.wb-ssh-transfer-list {
-  display: grid;
-  gap: 8px;
-  overflow: auto;
-}
-
-.wb-ssh-transfer-row {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-field-surface);
-}
-
-.wb-ssh-transfer-top,
-.wb-ssh-transfer-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.wb-ssh-transfer-path {
+.wb-ssh-system dd {
+  margin: 2px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--wb-font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
-  font-size: var(--wb-fs-caption);
-  font-weight: 600;
 }
 
-.wb-ssh-transfer-badges {
+.wb-ssh-transfer {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.wb-ssh-transfer:last-child {
+  border-bottom-color: transparent;
+}
+
+.wb-ssh-transfer-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.wb-ssh-transfer-meta {
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-micro);
+.wb-ssh-transfer-line > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-ssh-transfer-line.wb-dialog-hint {
+  justify-content: space-between;
 }

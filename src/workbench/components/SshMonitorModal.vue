@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { RefreshCw } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -56,123 +57,101 @@ function formatBytes(value) {
 
 <template>
   <div v-if="open" class="wb-dialog-overlay" @mousedown.self="emit('close')">
-    <section ref="dialogRef" class="wb-dialog wb-ops-modal-xl" role="dialog" aria-modal="true" :aria-label="t('ssh.monitorTitle', { name: connectionName })" tabindex="-1">
-      <header class="wb-dialog-header">
-        <div class="wb-ops-modal-title-group">
-          <strong>{{ t("ssh.monitorTitle", { name: connectionName }) }}</strong>
-          <span class="wb-ops-modal-subtitle">{{ t("ssh.monitorAutoRefresh") }}</span>
-        </div>
-        <div class="wb-ops-modal-head-actions">
-          <button type="button" class="wb-ops-btn-subtle" @click="emit('refresh')">
-            <RefreshCw :size="13" aria-hidden="true" />
-            <span>{{ t("ssh.monitorRefresh") }}</span>
-          </button>
-          <button type="button" class="wb-dialog-close" @click="emit('close')">×</button>
-        </div>
-      </header>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-ops-modal-xl" role="dialog" aria-modal="true" :aria-label="t('ssh.monitorTitle', { name: connectionName })" tabindex="-1">
+      <DialogHeader
+        :title="t('ssh.monitorTitle', { name: connectionName })"
+        :caption="t('ssh.monitorAutoRefresh')"
+        @close="emit('close')"
+      >
+        <button type="button" @click="emit('refresh')">
+          <RefreshCw :size="14" aria-hidden="true" />
+          {{ t("ssh.monitorRefresh") }}
+        </button>
+      </DialogHeader>
 
-      <div v-if="snapshot" class="wb-ssh-monitor-body">
-        <div class="wb-ops-system-strip">
-          <div><span>{{ t("ssh.monitorOs") }}</span><strong>{{ snapshot.system.os }}</strong></div>
-          <div><span>{{ t("ssh.monitorKernel") }}</span><strong class="is-mono-cell">{{ snapshot.system.kernel }}</strong></div>
-          <div><span>{{ t("ssh.monitorArch") }}</span><strong class="is-mono-cell">{{ snapshot.system.arch }}</strong></div>
-          <div><span>{{ t("ssh.monitorHostname") }}</span><strong class="is-mono-cell">{{ snapshot.system.hostname }}</strong></div>
-        </div>
+      <div v-if="snapshot" class="wb-dialog-body wb-ssh-monitor">
+        <dl class="wb-ssh-system">
+          <div><dt>{{ t("ssh.monitorOs") }}</dt><dd>{{ snapshot.system.os }}</dd></div>
+          <div><dt>{{ t("ssh.monitorKernel") }}</dt><dd class="is-mono-cell">{{ snapshot.system.kernel }}</dd></div>
+          <div><dt>{{ t("ssh.monitorArch") }}</dt><dd class="is-mono-cell">{{ snapshot.system.arch }}</dd></div>
+          <div><dt>{{ t("ssh.monitorHostname") }}</dt><dd class="is-mono-cell">{{ snapshot.system.hostname }}</dd></div>
+        </dl>
 
-        <div class="wb-ops-summary-grid is-cols-3">
-          <div class="wb-ops-summary-block">
-            <div class="wb-ops-metric-head">
-              <h3>{{ t("ssh.monitorCpu") }}</h3>
-              <strong class="is-tabular">{{ cpuPercent }}%</strong>
-            </div>
-            <div class="wb-ops-progress-track is-thin">
-              <div class="wb-ops-progress-fill" :style="{ width: `${cpuPercent}%` }"></div>
-            </div>
-            <p class="wb-ops-metric-meta is-tabular">
+        <div class="wb-dialog-groups">
+          <section>
+            <h3>{{ t("ssh.monitorCpu") }} <span>{{ cpuPercent }}%</span></h3>
+            <div class="wb-dialog-progress-line" :style="{ '--wb-dialog-progress': cpuPercent / 100 }"><span></span></div>
+            <p class="wb-dialog-hint">
               1m {{ cpuLoads[0] || "-" }} · 5m {{ cpuLoads[1] || "-" }} · 15m {{ cpuLoads[2] || "-" }} ({{ t("ssh.monitorCores", { count: snapshot.cpu.cores }) }})
             </p>
-          </div>
-
-          <div class="wb-ops-summary-block">
-            <div class="wb-ops-metric-head">
-              <h3>{{ t("ssh.monitorMemory") }}</h3>
-              <strong class="is-tabular">{{ snapshot.memory.usedPercent }}%</strong>
-            </div>
-            <div class="wb-ops-progress-track is-thin">
-              <div class="wb-ops-progress-fill" :style="{ width: `${snapshot.memory.usedPercent}%` }"></div>
-            </div>
-            <p class="wb-ops-metric-meta is-tabular">
+          </section>
+          <section>
+            <h3>{{ t("ssh.monitorMemory") }} <span>{{ snapshot.memory.usedPercent }}%</span></h3>
+            <div class="wb-dialog-progress-line" :style="{ '--wb-dialog-progress': snapshot.memory.usedPercent / 100 }"><span></span></div>
+            <p class="wb-dialog-hint">
               已用 {{ (snapshot.memory.usedMb / 1024).toFixed(1) }} GB / 总计 {{ (snapshot.memory.totalMb / 1024).toFixed(0) }} GB
             </p>
-          </div>
-
-          <div class="wb-ops-summary-block">
-            <div class="wb-ops-metric-head">
-              <h3>{{ t("ssh.monitorDisk") }}</h3>
-              <strong class="is-tabular">{{ diskSummary.percent }}%</strong>
-            </div>
-            <div class="wb-ops-progress-track is-thin">
-              <div class="wb-ops-progress-fill" :style="{ width: `${diskSummary.percent}%` }"></div>
-            </div>
-            <p class="wb-ops-metric-meta is-tabular">
+          </section>
+          <section>
+            <h3>{{ t("ssh.monitorDisk") }} <span>{{ diskSummary.percent }}%</span></h3>
+            <div class="wb-dialog-progress-line" :style="{ '--wb-dialog-progress': diskSummary.percent / 100 }"><span></span></div>
+            <p class="wb-dialog-hint">
               已用 {{ diskSummary.usedText }} / 总计 {{ diskSummary.totalText }}
             </p>
-          </div>
+          </section>
         </div>
 
-        <div class="wb-ssh-monitor-columns">
-          <section class="wb-ops-modal-section">
-            <div class="wb-ops-section-head"><h3>{{ t("ssh.monitorNet") }}</h3></div>
-            <table class="wb-ops-data-table">
-              <thead><tr><th>网卡</th><th class="is-right">接收</th><th class="is-right">发送</th></tr></thead>
+        <div class="wb-dialog-groups is-pair">
+          <section>
+            <h3>{{ t("ssh.monitorNet") }}</h3>
+            <table class="wb-dialog-table">
+              <thead><tr><th>网卡</th><th class="is-number">接收</th><th class="is-number">发送</th></tr></thead>
               <tbody>
                 <tr v-for="net in snapshot.networks" :key="net.name">
                   <td class="is-mono-cell">{{ net.name }}</td>
-                  <td class="is-right is-tabular">{{ formatBytes(net.rxBytes) }}</td>
-                  <td class="is-right is-tabular">{{ formatBytes(net.txBytes) }}</td>
+                  <td class="is-number">{{ formatBytes(net.rxBytes) }}</td>
+                  <td class="is-number">{{ formatBytes(net.txBytes) }}</td>
                 </tr>
               </tbody>
             </table>
           </section>
-
-          <section class="wb-ops-modal-section">
-            <div class="wb-ops-section-head"><h3>{{ t("ssh.monitorDiskIo") }}</h3></div>
-            <table class="wb-ops-data-table">
-              <thead><tr><th>磁盘</th><th class="is-right">读扇区</th><th class="is-right">写扇区</th></tr></thead>
+          <section>
+            <h3>{{ t("ssh.monitorDiskIo") }}</h3>
+            <table class="wb-dialog-table">
+              <thead><tr><th>磁盘</th><th class="is-number">读扇区</th><th class="is-number">写扇区</th></tr></thead>
               <tbody>
                 <tr v-for="io in snapshot.diskIo" :key="io.name">
                   <td class="is-mono-cell">{{ io.name }}</td>
-                  <td class="is-right is-tabular">{{ io.readSectors.toLocaleString() }}</td>
-                  <td class="is-right is-tabular">{{ io.writeSectors.toLocaleString() }}</td>
+                  <td class="is-number">{{ io.readSectors.toLocaleString() }}</td>
+                  <td class="is-number">{{ io.writeSectors.toLocaleString() }}</td>
                 </tr>
               </tbody>
             </table>
           </section>
         </div>
 
-        <section class="wb-ops-modal-section">
-          <div class="wb-ops-section-head"><h3>{{ t("ssh.monitorDisks") }}</h3></div>
-          <table class="wb-ops-data-table">
-            <thead>
-              <tr><th>文件系统</th><th>挂载点</th><th class="is-right">总量</th><th class="is-right">已用</th><th class="is-right">空闲</th><th class="is-right">占用</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="disk in snapshot.disks" :key="disk.mount">
-                <td class="is-mono-cell">{{ disk.filesystem }}</td>
-                <td class="is-mono-cell">{{ disk.mount }}</td>
-                <td class="is-right is-tabular">{{ disk.total }}</td>
-                <td class="is-right is-tabular">{{ disk.used }}</td>
-                <td class="is-right is-tabular">{{ disk.free }}</td>
-                <td class="is-right is-tabular">{{ disk.usedPercent }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
-
-        <section class="wb-ops-modal-section">
-          <div class="wb-ops-section-head"><h3>{{ t("ssh.monitorTrace") }}</h3></div>
-          <pre class="wb-ssh-trace-pre">{{ snapshot.trace.raw }}</pre>
-        </section>
+        <div class="wb-dialog-groups is-single">
+          <section>
+            <h3>{{ t("ssh.monitorDisks") }}</h3>
+            <table class="wb-dialog-table">
+              <thead><tr><th>文件系统</th><th>挂载点</th><th class="is-number">总量</th><th class="is-number">已用</th><th class="is-number">空闲</th><th class="is-number">占用</th></tr></thead>
+              <tbody>
+                <tr v-for="disk in snapshot.disks" :key="disk.mount">
+                  <td class="is-mono-cell">{{ disk.filesystem }}</td>
+                  <td class="is-mono-cell">{{ disk.mount }}</td>
+                  <td class="is-number">{{ disk.total }}</td>
+                  <td class="is-number">{{ disk.used }}</td>
+                  <td class="is-number">{{ disk.free }}</td>
+                  <td class="is-number">{{ disk.usedPercent }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h3>{{ t("ssh.monitorTrace") }}</h3>
+            <pre class="wb-dialog-code">{{ snapshot.trace.raw }}</pre>
+          </section>
+        </div>
       </div>
     </section>
   </div>

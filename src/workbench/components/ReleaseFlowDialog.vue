@@ -5,7 +5,7 @@
 // keep their own progress on this device, so the workspace can be closed and
 // resumed, and several platforms can be updated side by side.
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
-import { CalendarCheck2, FolderGit2, History, LayoutDashboard, Minus, Package, Rocket, Server, X } from "lucide-vue-next";
+import { Minus, X } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { RELEASE_TASKS, TASK_STATUS } from "../releaseFlowState.js";
 import { useConfirm } from "../composables/useConfirm.js";
@@ -27,7 +27,6 @@ import ReleaseBuildPage from "./ReleaseBuildPage.vue";
 import ReleaseSvnToolPage from "./ReleaseSvnToolPage.vue";
 import ReleasePlatformsPage from "./ReleasePlatformsPage.vue";
 import "../releaseFlow.css";
-import "../releaseWorkspace.css";
 
 const props = defineProps({
   minimized: { type: Boolean, default: false },
@@ -103,14 +102,7 @@ async function requestClose() {
 
 useEscClose(() => !props.minimized, () => void requestClose(), () => busy.value, { dialogRef });
 
-const NAV = Object.freeze([
-  { id: "home", icon: LayoutDashboard },
-  { id: "history", icon: History },
-  { id: "plans", icon: CalendarCheck2 },
-  { id: "build", icon: Package },
-  { id: "svn", icon: FolderGit2 },
-  { id: "platforms", icon: Server },
-]);
+const NAV = Object.freeze(["home", "history", "plans", "build", "svn", "platforms"]);
 
 function openNav(id) {
   if (id === "home") workspace.openHome();
@@ -264,44 +256,40 @@ onMounted(() => void nextTick(focusHeading));
       tabindex="-1"
     >
       <header class="wb-rf-header">
-        <span class="wb-rf-brand" aria-hidden="true"><Rocket :size="16" /></span>
-        <h2 id="wb-rf-title" class="wb-rf-title">{{ t('releaseFlow.title') }}</h2>
-        <nav class="wb-rf-nav" :aria-label="t('releaseFlow.nav.label')">
+        <h2 id="wb-rf-title" class="wb-dialog-title">{{ t('releaseFlow.title') }}</h2>
+        <nav class="wb-segment wb-rf-nav" :aria-label="t('releaseFlow.nav.label')">
           <button
-            v-for="item in NAV"
-            :key="item.id"
+            v-for="id in NAV"
+            :key="id"
             type="button"
             class="wb-rf-nav-item"
-            :data-release-section="item.id"
-            :aria-current="view.section === item.id ? 'page' : undefined"
-            :title="t(`releaseFlow.nav.${item.id}`)"
-            @click="openNav(item.id)"
-          >
-            <component :is="item.icon" :size="15" aria-hidden="true" />
-            <span>{{ t(`releaseFlow.nav.${item.id}`) }}</span>
-          </button>
+            :class="{ 'is-active': view.section === id }"
+            :data-release-section="id"
+            :aria-current="view.section === id ? 'page' : undefined"
+            @click="openNav(id)"
+          >{{ t(`releaseFlow.nav.${id}`) }}</button>
         </nav>
         <div class="wb-rf-header-actions">
           <ReleaseDemoMenu v-if="!realMode || currentFlow?.state?.demo" :workspace="workspace" />
           <button
             type="button"
-            class="wb-rf-btn is-quiet wb-rf-minimize"
+            class="wb-dialog-close wb-rf-minimize"
             data-release-minimize
             :title="t('releaseFlow.minimize')"
             :aria-label="t('releaseFlow.minimize')"
             @click="emit('minimize')"
           >
-            <Minus :size="17" aria-hidden="true" />
+            <Minus :size="16" aria-hidden="true" />
           </button>
           <button
             type="button"
-            class="wb-rf-btn is-quiet wb-rf-close"
+            class="wb-dialog-close wb-rf-close"
             :disabled="busy"
             :title="busy ? t('releaseFlow.closeBusy') : t('releaseFlow.close')"
             :aria-label="t('releaseFlow.close')"
             @click="requestClose"
           >
-            <X :size="17" aria-hidden="true" />
+            <X :size="16" aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -338,11 +326,3 @@ onMounted(() => void nextTick(focusHeading));
     </section>
   </div>
 </template>
-
-<style scoped>
-.wb-rf-minimize,
-.wb-rf-close {
-  width: 34px;
-  padding: 0;
-}
-</style>

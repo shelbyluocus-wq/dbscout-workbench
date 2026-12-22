@@ -5,7 +5,7 @@
 // day. Supports multi-selection (with Shift-range) and one-click batch deletion,
 // plus quick status presets right inside each cell.
 import { computed, ref, watch } from "vue";
-import { Pencil, Plus, Search, Trash2 } from "lucide-vue-next";
+import { Pencil, Plus, Trash2 } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { localDateIso } from "../releaseFlowState.js";
@@ -13,6 +13,7 @@ import { PLAN_MEMO_CATEGORIES, planEntryKey } from "../utils/releaseFlowDemo.js"
 import { buildPlanNotePresets } from "../utils/releasePlanCandidates.js";
 import { evaluatePlanRule, parsePlanNote } from "../utils/releasePlanNotes.js";
 import { formatReleaseWeekday } from "../utils/releaseFlowFormat.js";
+import DialogSearch from "./DialogSearch.vue";
 import ReleasePlanEntryEditor from "./ReleasePlanEntryEditor.vue";
 import ReleaseSectionHead from "./ReleaseSectionHead.vue";
 
@@ -104,12 +105,12 @@ function clearSelection() {
 
 function verdict(item, platformId) {
   const result = evaluatePlanRule(parsePlanNote(item.notes?.[platformId], viewDate.value), viewDate.value);
-  if (result.reason === "upcoming") return { tone: "is-later", text: t("releaseFlow.plan.cell.upcoming", { days: result.days }) };
+  if (result.reason === "upcoming") return { tone: "", text: t("releaseFlow.plan.cell.upcoming", { days: result.days }) };
   if (result.state === "open") return { tone: "is-open", text: t("releaseFlow.plan.cell.open") };
-  if (result.state === "closed") return { tone: "is-closed", text: t(result.reason === "ended" ? "releaseFlow.plan.cell.ended" : "releaseFlow.plan.cell.closed") };
+  if (result.state === "closed") return { tone: "", text: t(result.reason === "ended" ? "releaseFlow.plan.cell.ended" : "releaseFlow.plan.cell.closed") };
   return result.reason === "unknown"
     ? { tone: "is-unknown", text: t("releaseFlow.plan.cell.unknown") }
-    : { tone: "is-empty", text: "—" };
+    : { tone: "", text: "—" };
 }
 
 function onDateChange(event) {
@@ -164,58 +165,53 @@ async function removeSelected() {
         <button type="button" class="wb-rf-btn is-quiet" data-plan-clear-select :disabled="busy" @click="clearSelection">
           {{ t('releaseFlow.plan.clearSelection', { count: selectedIds.length }) }}
         </button>
-        <button type="button" class="wb-rf-btn is-danger" data-plan-batch-delete :disabled="busy" @click="removeSelected">
+        <button type="button" class="wb-rf-btn" data-plan-batch-delete :disabled="busy" @click="removeSelected">
           <Trash2 :size="14" aria-hidden="true" />{{ t('releaseFlow.plan.batchDelete', { count: selectedIds.length }) }}
         </button>
       </template>
-      <button type="button" class="wb-rf-btn is-primary" data-plan-add :disabled="busy" @click="openEditor()">
+      <button type="button" class="wb-rf-btn wb-dialog-primary" data-plan-add :disabled="busy" @click="openEditor()">
         <Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.plan.add') }}
       </button>
     </template>
   </ReleaseSectionHead>
 
-  <div class="wb-rf-plan-toolbar">
-    <div class="wb-rf-segmented" role="tablist" :aria-label="t('releaseFlow.plan.categories')">
-      <button type="button" role="tab" :aria-selected="category === 'all'" data-plan-category="all" @click="category = 'all'">
-        {{ t('releaseFlow.plan.category.all') }}<span class="wb-rf-count">{{ items.length }}</span>
+  <div class="wb-dialog-toolbar wb-rf-plan-toolbar">
+    <div class="wb-segment" role="tablist" :aria-label="t('releaseFlow.plan.categories')">
+      <button type="button" role="tab" :class="{ 'is-active': category === 'all' }" :aria-selected="category === 'all'" data-plan-category="all" @click="category = 'all'">
+        {{ t('releaseFlow.plan.category.all') }}<span class="wb-segment-count">{{ items.length }}</span>
       </button>
       <button
         v-for="entry in PLAN_MEMO_CATEGORIES"
         :key="entry"
         type="button"
         role="tab"
+        :class="{ 'is-active': entry === category }"
         :aria-selected="entry === category"
         :data-plan-category="entry"
         @click="category = entry"
       >
         {{ t(`releaseFlow.plan.category.${entry}`) }}
-        <span class="wb-rf-count">{{ categoryCounts[entry] }}</span>
+        <span class="wb-segment-count">{{ categoryCounts[entry] }}</span>
       </button>
     </div>
-    <div class="wb-rf-plan-tools">
-      <label class="wb-rf-search">
-        <Search :size="14" aria-hidden="true" />
-        <input v-model="query" type="search" :placeholder="t('releaseFlow.plan.search')" :aria-label="t('releaseFlow.plan.search')" />
-      </label>
-      <label class="wb-rf-plan-date">
-        <span>{{ t('releaseFlow.plan.viewDate') }}</span>
-        <input type="date" class="wb-rf-input" :value="viewDate" @change="onDateChange" />
-        <button v-if="viewDate !== releaseDate" type="button" class="wb-rf-link" @click="viewDate = releaseDate">
-          {{ t(returnRun ? 'releaseFlow.plan.backToRelease' : 'releaseFlow.plan.backToToday') }}
-        </button>
-        <span v-else class="wb-rf-muted">{{ formatReleaseWeekday(viewDate) }}</span>
-      </label>
-    </div>
+    <DialogSearch v-model="query" :placeholder="t('releaseFlow.plan.search')" :aria-label="t('releaseFlow.plan.search')" />
+    <label class="wb-rf-plan-date">
+      <span>{{ t('releaseFlow.plan.viewDate') }}</span>
+      <input type="date" class="wb-rf-input" :value="viewDate" @change="onDateChange" />
+      <button v-if="viewDate !== releaseDate" type="button" class="wb-dialog-link" @click="viewDate = releaseDate">
+        {{ t(returnRun ? 'releaseFlow.plan.backToRelease' : 'releaseFlow.plan.backToToday') }}
+      </button>
+      <span v-else>{{ formatReleaseWeekday(viewDate) }}</span>
+    </label>
   </div>
 
-  <div v-if="rows.length" class="wb-rf-plan-matrix" role="tabpanel">
-    <table class="wb-rf-table" :style="{ minWidth: `${Math.max(780, 310 + platforms.length * 168)}px` }">
+  <div v-if="rows.length" class="wb-dialog-list wb-rf-plan-matrix" role="tabpanel">
+    <table class="wb-dialog-table" :style="{ minWidth: `${Math.max(780, 310 + platforms.length * 168)}px` }">
       <thead>
         <tr>
           <th scope="col" class="wb-rf-plan-select-col">
             <input
               type="checkbox"
-              class="wb-rf-plan-checkbox"
               :checked="allVisibleSelected"
               :indeterminate.prop="someVisibleSelected"
               :disabled="busy"
@@ -237,7 +233,6 @@ async function removeSelected() {
           <td class="wb-rf-plan-select-cell">
             <input
               type="checkbox"
-              class="wb-rf-plan-checkbox"
               :checked="selectedSet.has(item.id)"
               :disabled="busy"
               :aria-label="t('releaseFlow.plan.selectRow', { name: item.name })"
@@ -249,8 +244,8 @@ async function removeSelected() {
             <strong>{{ item.name }}</strong>
             <span class="wb-rf-plan-item-meta">
               <span v-if="category === 'all'">{{ t(`releaseFlow.plan.category.${item.category}`) }}</span>
-              <span v-if="item.ref" class="wb-rf-code">{{ item.ref }}</span>
-              <span v-if="planEntryKey(item) === null" class="wb-rf-plan-manual" :title="t('releaseFlow.plan.manualHint')">{{ t('releaseFlow.plan.manual') }}</span>
+              <span v-if="item.ref">{{ item.ref }}</span>
+              <span v-if="planEntryKey(item) === null" :title="t('releaseFlow.plan.manualHint')">{{ t('releaseFlow.plan.manual') }}</span>
             </span>
           </th>
           <td v-for="platform in platforms" :key="platform.id" :class="{ 'is-release': platform.id === releasePlatform }">
@@ -271,7 +266,7 @@ async function removeSelected() {
                 :title="t('releaseFlow.plan.editor.presetPlaceholder')"
                 @change="applyQuickPreset(item.id, platform.id, $event)"
               >
-                <option value="">▾</option>
+                <option value="" />
                 <option v-for="preset in notePresets" :key="preset.id" :value="preset.value">{{ preset.label }}</option>
                 <option value="__clear__">{{ t('releaseFlow.plan.editor.clearNote') }}</option>
               </select>
@@ -279,10 +274,10 @@ async function removeSelected() {
             </div>
           </td>
           <td class="wb-rf-plan-row-actions">
-            <button type="button" class="wb-rf-icon-btn" :disabled="busy" :aria-label="t('releaseFlow.plan.edit', { name: item.name })" :title="t('releaseFlow.plan.edit', { name: item.name })" @click="openEditor(item)">
+            <button type="button" class="wb-dialog-icon-button" :disabled="busy" :aria-label="t('releaseFlow.plan.edit', { name: item.name })" :title="t('releaseFlow.plan.edit', { name: item.name })" @click="openEditor(item)">
               <Pencil :size="14" aria-hidden="true" />
             </button>
-            <button type="button" class="wb-rf-icon-btn is-danger" :disabled="busy" :aria-label="t('releaseFlow.plan.delete', { name: item.name })" :title="t('releaseFlow.plan.delete', { name: item.name })" @click="remove(item)">
+            <button type="button" class="wb-dialog-icon-button" :disabled="busy" :aria-label="t('releaseFlow.plan.delete', { name: item.name })" :title="t('releaseFlow.plan.delete', { name: item.name })" @click="remove(item)">
               <Trash2 :size="14" aria-hidden="true" />
             </button>
           </td>
@@ -290,16 +285,12 @@ async function removeSelected() {
       </tbody>
     </table>
   </div>
-  <div v-else class="wb-rf-empty wb-rf-plan-empty">
-    <p>{{ t(items.length ? 'releaseFlow.plan.noMatch' : 'releaseFlow.plan.empty') }}</p>
-  </div>
+  <p v-else class="wb-dialog-empty">{{ t(items.length ? 'releaseFlow.plan.noMatch' : 'releaseFlow.plan.empty') }}</p>
 
-  <details class="wb-rf-fold wb-rf-plan-foot">
+  <details class="wb-rf-fold">
     <summary>{{ t('releaseFlow.plan.help') }}</summary>
-    <div class="wb-rf-fold-body wb-rf-hint">
-      <span>{{ t('releaseFlow.plan.syntax') }}</span>
-      <span>{{ t('releaseFlow.plan.writes') }}</span>
-    </div>
+    <p class="wb-dialog-hint">{{ t('releaseFlow.plan.syntax') }}</p>
+    <p class="wb-dialog-hint">{{ t('releaseFlow.plan.writes') }}</p>
   </details>
 
   <ReleasePlanEntryEditor
@@ -314,34 +305,27 @@ async function removeSelected() {
 
 <style scoped>
 .wb-rf-plan-toolbar {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
 }
 
-.wb-rf-plan-toolbar .wb-rf-count {
-  margin-left: 2px;
+.wb-rf-plan-toolbar > .wb-dialog-search {
+  flex-basis: 180px;
 }
 
 .wb-rf-plan-date {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-body);
 }
 
-.wb-rf-plan-date input {
-  width: 160px;
+.wb-rf-plan-date > .wb-rf-input {
+  width: 140px;
 }
 
 .wb-rf-plan-matrix {
   overflow-x: auto;
-  border: 1px solid var(--wb-border);
-  border-radius: 12px;
-  background: var(--wb-table-surface);
 }
 
 /* Fixed columns share the width evenly, so the release platform's column
@@ -351,58 +335,62 @@ async function removeSelected() {
   table-layout: fixed;
 }
 
-.wb-rf-plan-select-col,
-.wb-rf-plan-select-cell {
-  width: 40px;
-  padding-left: 14px;
-  padding-right: 4px;
-  text-align: center;
-}
-
-.wb-rf-plan-checkbox {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  vertical-align: middle;
-  accent-color: var(--wb-accent);
-  cursor: pointer;
-}
-
-.wb-rf-plan-matrix tbody tr.is-selected {
-  background: color-mix(in srgb, var(--wb-accent) 6%, transparent);
-}
-
-.wb-rf-plan-item-col {
-  width: 196px;
+.wb-rf-plan-matrix tbody > tr > :is(th, td) {
+  height: 40px;
 }
 
 .wb-rf-plan-matrix tbody th {
+  position: static;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
 }
 
-.wb-rf-plan-matrix tbody th strong {
+.wb-rf-plan-matrix tbody th > strong {
   display: block;
   overflow: hidden;
-  margin-right: 8px;
-  font-size: var(--wb-fs-body);
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   text-overflow: ellipsis;
 }
 
+.wb-rf-plan-matrix input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.wb-rf-plan-select-col {
+  width: 34px;
+}
+
+.wb-rf-plan-matrix tbody tr.is-selected {
+  background: var(--wb-list-selected);
+}
+
+.wb-rf-plan-item-col {
+  width: 176px;
+}
+
+/* The platform of the update this page was opened from. */
 .wb-rf-plan-matrix .is-release {
-  background: color-mix(in srgb, var(--wb-accent) 5%, transparent);
+  background-image: linear-gradient(var(--wb-list-hover), var(--wb-list-hover));
 }
 
 .wb-rf-plan-release {
   margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--wb-accent-control);
-  color: var(--wb-accent-control-text);
+  color: var(--wb-accent-strong);
+}
+
+.wb-rf-plan-item-meta {
+  display: flex;
+  gap: 8px;
+  color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
-  font-weight: 650;
+  font-weight: 400;
+  line-height: 16px;
 }
 
 .wb-rf-plan-cell {
@@ -411,121 +399,77 @@ async function removeSelected() {
   gap: 4px;
 }
 
+/* A note looks like text until the pointer or the caret is in it. */
 .wb-rf-plan-note {
   flex: 1 1 auto;
   width: 0;
   min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  height: 28px;
+  margin-left: -7px;
+  padding: 0 6px;
+  text-overflow: ellipsis;
+}
+
+.wb-rf-plan-cell:is(:hover, :focus-within) > .wb-rf-plan-note {
+  padding-right: 24px;
+}
+
+.wb-rf-plan-note:not(:hover, :focus) {
+  border-color: transparent;
   background: transparent;
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
   box-shadow: none;
 }
 
-.wb-rf-plan-note:hover:not(:disabled) {
-  border-color: var(--wb-border);
-}
-
-.wb-rf-plan-note:focus {
-  border-color: var(--wb-accent);
-  background: var(--wb-cell-editor);
-}
-
+/* The usual notes, at the end of the field. */
 .wb-rf-plan-quick-select {
   flex: none;
-  width: 22px;
-  height: 24px;
-  min-height: 0;
+  width: 20px;
+  height: 22px;
+  margin-left: -27px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  text-align: center;
-  appearance: none;
-  cursor: pointer;
+  border-color: transparent;
+  background-color: transparent;
+  background-position: center;
+  box-shadow: none;
+  margin-right: 3px;
 }
 
 .wb-rf-plan-quick-select:hover:not(:disabled) {
-  border-color: var(--wb-border);
-  background: var(--wb-control-hover);
-  color: var(--wb-text);
+  background-color: var(--wb-control-hover);
+}
+
+/* What one can do with a row shows in the row one is at. */
+.wb-rf-plan-cell:not(:hover, :focus-within) > .wb-rf-plan-quick-select {
+  background-image: none;
+}
+
+.wb-rf-plan-matrix tr:not(:hover, :focus-within) > .wb-rf-plan-row-actions > button {
+  color: transparent;
 }
 
 .wb-rf-plan-verdict {
   flex: none;
-  min-width: 52px;
-  padding: 2px 8px;
-  border-radius: 999px;
+  min-width: 44px;
+  color: var(--wb-quiet-text);
   font-size: var(--wb-fs-caption);
-  font-weight: 600;
-  text-align: center;
+  text-align: right;
   white-space: nowrap;
 }
 
 .wb-rf-plan-verdict.is-open {
-  background: var(--wb-success-surface);
-  color: var(--wb-success-text);
-}
-
-.wb-rf-plan-verdict.is-closed,
-.wb-rf-plan-verdict.is-empty {
-  color: var(--wb-quiet-text);
-}
-
-.wb-rf-plan-verdict.is-later {
-  background: var(--wb-accent-soft);
   color: var(--wb-text);
+  font-weight: 500;
 }
 
 .wb-rf-plan-verdict.is-unknown {
-  background: var(--wb-danger-surface);
-  color: var(--wb-danger-text);
-}
-
-.wb-rf-plan-foot {
-  display: grid;
-  gap: 2px;
-}
-
-.wb-rf-plan-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-}
-
-.wb-rf-plan-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  font-weight: 450;
-}
-
-.wb-rf-plan-manual {
-  padding: 0 6px;
-  border: 1px dashed var(--wb-border-strong);
-  border-radius: 999px;
+  color: var(--wb-danger);
 }
 
 .wb-rf-plan-actions-col {
-  width: 76px;
+  width: 68px;
 }
 
-.wb-rf-plan-row-actions {
-  white-space: nowrap;
-}
-
-.wb-rf-plan-empty {
-  display: grid;
-  justify-items: start;
-  gap: 10px;
+.wb-rf-plan-row-actions > button {
+  display: inline-grid;
 }
 </style>

@@ -63,19 +63,19 @@ function browsePath(field) {
 </script>
 
 <template>
-  <div class="wb-rf-card wb-rf-platform-editor" role="group" :aria-label="t('releaseFlow.platformEditor.label', { name: platform.name })">
+  <div class="wb-rf-platform-editor" role="group" :aria-label="t('releaseFlow.platformEditor.label', { name: platform.name })">
     <div class="wb-rf-platform-editor-top">
-      <label class="wb-rf-field">
-        {{ t('releaseFlow.platformEditor.name') }}
+      <label class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.platformEditor.name') }}</span>
         <input :value="platform.name" :disabled="busy" data-platform-name @change="update('name', $event)" />
       </label>
       <slot name="actions" :busy="busy" />
     </div>
-    <section v-for="group in GROUPS" :key="group.id" class="wb-rf-editor-group">
-      <h4>{{ t(`releaseFlow.platformEditor.group.${group.id}`) }}</h4>
-      <div class="wb-rf-editor-fields">
-        <label v-if="group.id === 'database' && (desktop || mysqlConnections.length)" class="wb-rf-field is-wide">
-          {{ t('releaseFlow.platformEditor.connectionId') }}
+    <section v-for="group in GROUPS" :key="group.id" class="wb-rf-group">
+      <div class="wb-dialog-section-head"><h4>{{ t(`releaseFlow.platformEditor.group.${group.id}`) }}</h4></div>
+      <div class="wb-rf-fields">
+        <label v-if="group.id === 'database' && (desktop || mysqlConnections.length)" class="wb-dialog-field is-above is-wide">
+          <span>{{ t('releaseFlow.platformEditor.connectionId') }}</span>
           <select :value="platform.connectionId || ''" :disabled="busy" data-platform-connection @change="update('connectionId', $event)">
             <option value="">
               {{ autoMatched
@@ -85,12 +85,11 @@ function browsePath(field) {
             <option v-for="conn in mysqlConnections" :key="conn.id" :value="conn.id">{{ formatPlatformConnectionLabel(conn) }}</option>
           </select>
         </label>
-        <div v-for="field in group.fields" :key="field.key" class="wb-rf-field" :class="{ 'is-wide': field.wide }">
+        <div v-for="field in group.fields" :key="field.key" class="wb-dialog-field is-above" :class="{ 'is-wide': field.wide }">
           <span>{{ t(`releaseFlow.platformEditor.${field.key}`) }}</span>
           <span v-if="field.browse" class="wb-rf-path-field">
             <input
               :value="platform[field.key]"
-              class="wb-rf-code"
               :disabled="busy"
               spellcheck="false"
               :aria-label="t(`releaseFlow.platformEditor.${field.key}`)"
@@ -113,15 +112,14 @@ function browsePath(field) {
           <input
             v-else
             :value="platform[field.key]"
-            class="wb-rf-code"
             :disabled="busy"
             spellcheck="false"
             :aria-label="t(`releaseFlow.platformEditor.${field.key}`)"
             @change="update(field.key, $event)"
           />
         </div>
-        <label v-if="group.id === 'client'" class="wb-rf-field is-wide">
-          {{ t('releaseFlow.platformEditor.transferTemplateId') }}
+        <label v-if="group.id === 'client'" class="wb-dialog-field is-above is-wide">
+          <span>{{ t('releaseFlow.platformEditor.transferTemplateId') }}</span>
           <select :value="platform.transferTemplateId" :disabled="busy" @change="update('transferTemplateId', $event)">
             <option value="">{{ t('releaseFlow.platformEditor.noTemplate') }}</option>
             <option v-for="template in templates" :key="template.id" :value="template.id">{{ template.name }}</option>
@@ -134,41 +132,18 @@ function browsePath(field) {
 
 <style scoped>
 .wb-rf-platform-editor {
-  gap: 22px;
+  display: grid;
+  gap: 20px;
 }
 
 .wb-rf-platform-editor-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 12px 16px;
+  gap: 16px;
 }
 
-.wb-rf-platform-editor-top > .wb-rf-field {
-  flex: 1 1 220px;
-  max-width: 280px;
-}
-
-.wb-rf-editor-group {
-  display: grid;
-  gap: 10px;
-}
-
-.wb-rf-editor-group h4 {
-  margin: 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
-  font-weight: 650;
-}
-
-.wb-rf-editor-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.is-wide {
-  grid-column: 1 / -1;
+.wb-rf-platform-editor-top > .wb-dialog-field {
+  flex: 0 1 280px;
 }
 </style>

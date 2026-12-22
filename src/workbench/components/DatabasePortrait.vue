@@ -1,10 +1,9 @@
 <script setup>
-// What the inspector shows while a database's home is in front and no table is
-// chosen: the database's own eye, and in a few words how to read it. The table
-// being pointed at, in the eye or in the list, takes over the words.
-import { computed } from "vue";
+// With cat eyes switched on, the inspector shows the database's own eye while its
+// home is in front and no table is chosen, and in a few words how to read it. The
+// table being pointed at in the eye takes over the words.
+import { computed, ref } from "vue";
 import { t } from "../i18n/index.js";
-import { useDatabaseGaze } from "../composables/databaseGaze.js";
 import { useWallpaper } from "../composables/useWallpaper.js";
 import { formatDataSize, formatModifiedAt } from "../homeColumnLayout.js";
 import DatabaseIris from "./DatabaseIris.vue";
@@ -13,42 +12,41 @@ const props = defineProps({
   portrait: { type: Object, required: true },
 });
 
-const { gaze, lookAt } = useDatabaseGaze();
 const { appearance } = useWallpaper();
-const pointed = computed(() => (gaze.table
-  ? props.portrait.tables.find((table) => table.tableName === gaze.table) || null
+const pointedName = ref("");
+const pointed = computed(() => (pointedName.value
+  ? props.portrait.tables.find((table) => table.tableName === pointedName.value) || null
   : null));
-const size = computed(() => (pointed.value?.dataSizeBytes == null ? "" : formatDataSize(pointed.value.dataSizeBytes)));
-const modified = computed(() => (pointed.value?.modifiedAt ? formatModifiedAt(pointed.value.modifiedAt) : ""));
+const facts = computed(() => [
+  pointed.value?.dataSizeBytes == null ? "" : formatDataSize(pointed.value.dataSizeBytes),
+  pointed.value?.modifiedAt ? formatModifiedAt(pointed.value.modifiedAt) : "",
+].filter(Boolean).join(" · "));
 </script>
 
 <template>
   <div class="wb-portrait">
     <DatabaseIris
+      :place="portrait.place"
       :name="portrait.name"
       :tables="portrait.tables"
       :color="portrait.color"
       :dark="appearance === 'dark'"
-      :size="232"
-      :highlight="gaze.table"
+      :size="208"
       interactive
-      @point="lookAt($event, 'eye')"
+      @point="pointedName = $event"
       @pick="portrait.select($event)"
     />
     <div class="wb-portrait-caption">
       <template v-if="pointed">
         <strong>{{ pointed.tableName }}</strong>
         <span v-if="pointed.tableComment">{{ pointed.tableComment }}</span>
-        <span v-if="size || modified" class="wb-portrait-facts">
-          {{ size }}<template v-if="size && modified"> · </template>
-          <time v-if="modified" :class="{ 'is-fresh': portrait.freshNames.has(pointed.tableName) }">{{ modified }}</time>
-        </span>
+        <span v-if="facts" class="wb-portrait-quiet">{{ facts }}</span>
       </template>
       <template v-else>
         <strong>{{ portrait.title }}</strong>
         <span>{{ t('iris.legendSize') }}</span>
         <span>{{ t('iris.legendFresh') }}</span>
-        <span class="wb-portrait-hint">{{ t('inspector.emptyHint') }}</span>
+        <span class="wb-portrait-quiet">{{ t('inspector.emptyHint') }}</span>
       </template>
     </div>
   </div>
@@ -61,7 +59,7 @@ const modified = computed(() => (pointed.value?.modifiedAt ? formatModifiedAt(po
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 28px;
+  gap: 24px;
   min-height: 0;
   padding: 24px 20px 72px;
   overflow: hidden;
@@ -72,40 +70,28 @@ const modified = computed(() => (pointed.value?.modifiedAt ? formatModifiedAt(po
   display: grid;
   align-content: start;
   justify-items: center;
-  gap: 2px;
+  gap: 4px;
   width: 100%;
-  min-height: 132px;
+  min-height: 112px;
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-body);
-  line-height: 1.6;
+  line-height: 1.5;
   text-align: center;
   text-wrap: balance;
 }
 
 .wb-portrait-caption strong {
   max-width: 100%;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   overflow: hidden;
   color: var(--wb-text);
-  font-size: var(--wb-fs-display);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  line-height: 1.35;
+  font-size: var(--wb-fs-title);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.wb-portrait-facts {
+.wb-portrait-quiet {
   color: var(--wb-quiet-text);
   font-variant-numeric: tabular-nums;
-}
-
-.wb-portrait-facts .is-fresh {
-  color: var(--wb-fresh-text);
-}
-
-.wb-portrait-hint {
-  margin-top: 14px;
-  color: var(--wb-quiet-text);
 }
 </style>

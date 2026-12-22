@@ -25,7 +25,7 @@ test("SQL history and result controls expose keyboard-safe interaction contracts
 
   assert.match(history, /useEscClose\(\(\) => props\.open/);
   assert.match(history, /class="wb-sql-history-open"/);
-  assert.match(history, />最近文件 <small>/);
+  assert.match(history, /value: "recent", label: ['"]最近文件['"], count: /);
   assert.match(history, /aria-label="重命名收藏"/);
   assert.match(history, /Array\.isArray\(renameInputRef\.value\)/);
   assert.match(history, /emit\('open-file', file\)/);
@@ -47,7 +47,7 @@ test("SQL workspace shows a write outcome instead of the idle placeholder", () =
   assert.match(workspace, /resultPane === 'summary'/);
   assert.match(workspace, /sqlResultStatusText\(query\.currentResult\.value\)/);
   assert.match(workspace, /wb-sql-result-summary/);
-  assert.match(workspace, /class="wb-sql-output-empty"><SleepingEye :size="120" \/>执行查询后，结果会显示在这里/);
+  assert.match(workspace, /class="wb-sql-output-empty"><SleepingEye v-if="catEyes" \/>执行查询后，结果会显示在这里/);
 });
 
 test("SQL toolbar responds to workspace width without squeezing controls", () => {

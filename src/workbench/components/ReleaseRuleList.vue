@@ -51,41 +51,77 @@ function remove(rule) {
 </script>
 
 <template>
-  <ul ref="listRef" class="wb-rf-list wb-rf-rules" :aria-label="label || undefined">
-    <li v-for="rule in locked" :key="`locked:${rule}`" class="wb-rf-rule is-locked" :title="t('releaseFlow.files.locked')">
-      <Lock :size="13" class="wb-rf-rule-icon" aria-hidden="true" />
-      <span class="wb-rf-code wb-rf-rule-text">{{ rule }}</span>
-      <span class="wb-rf-rule-kind">{{ t('releaseFlow.files.kind.always') }}</span>
+  <ul ref="listRef" class="wb-dialog-list wb-rf-rules" :aria-label="label || undefined">
+    <li v-for="rule in locked" :key="`locked:${rule}`" class="wb-dialog-row wb-rf-rule is-locked" :title="t('releaseFlow.files.locked')">
+      <Lock :size="13" aria-hidden="true" />
+      <span class="wb-dialog-row-name">{{ rule }}</span>
+      <span class="wb-dialog-row-note">{{ t('releaseFlow.files.kind.always') }}</span>
     </li>
-    <li v-for="rule in rules" :key="rule" class="wb-rf-rule" :data-rule="rule">
-      <component :is="ICONS[exclusionRuleKind(rule)]" :size="13" class="wb-rf-rule-icon" aria-hidden="true" />
+    <li v-for="rule in rules" :key="rule" class="wb-dialog-row wb-rf-rule" :data-rule="rule">
+      <component :is="ICONS[exclusionRuleKind(rule)]" :size="13" aria-hidden="true" />
       <input
         v-if="editing === rule"
         v-model="draft"
-        class="wb-rf-input wb-rf-code wb-rf-rule-input"
+        class="wb-rf-rule-input"
         spellcheck="false"
         :aria-label="t('releaseFlow.files.editRule', { rule })"
         @keydown="onKeydown"
         @blur="commit"
       />
-      <span v-else class="wb-rf-code wb-rf-rule-text" :title="rule">{{ rule }}</span>
-      <span class="wb-rf-rule-kind">{{ t(`releaseFlow.files.kind.${exclusionRuleKind(rule)}`) }}</span>
-      <button
-        v-if="editing === rule"
-        type="button"
-        class="wb-rf-icon-btn"
-        :aria-label="t('releaseFlow.files.saveRule')"
-        @mousedown.prevent
-        @click="commit"
-      >
-        <Check :size="13" aria-hidden="true" />
-      </button>
-      <button v-else type="button" class="wb-rf-icon-btn" :disabled="disabled" :aria-label="t('releaseFlow.files.editRule', { rule })" @click="startEdit(rule)">
-        <Pencil :size="13" aria-hidden="true" />
-      </button>
-      <button type="button" class="wb-rf-icon-btn" :disabled="disabled" :aria-label="t('releaseFlow.files.removeRule', { rule })" @click="remove(rule)">
-        <X :size="13" aria-hidden="true" />
-      </button>
+      <span v-else class="wb-dialog-row-name" :title="rule">{{ rule }}</span>
+      <span class="wb-dialog-row-note">{{ t(`releaseFlow.files.kind.${exclusionRuleKind(rule)}`) }}</span>
+      <span class="wb-rf-rule-tools">
+        <button
+          v-if="editing === rule"
+          type="button"
+          class="wb-dialog-icon-button"
+          :aria-label="t('releaseFlow.files.saveRule')"
+          @mousedown.prevent
+          @click="commit"
+        >
+          <Check :size="13" aria-hidden="true" />
+        </button>
+        <button v-else type="button" class="wb-dialog-icon-button" :disabled="disabled" :aria-label="t('releaseFlow.files.editRule', { rule })" @click="startEdit(rule)">
+          <Pencil :size="13" aria-hidden="true" />
+        </button>
+        <button type="button" class="wb-dialog-icon-button" :disabled="disabled" :aria-label="t('releaseFlow.files.removeRule', { rule })" @click="remove(rule)">
+          <X :size="13" aria-hidden="true" />
+        </button>
+      </span>
     </li>
   </ul>
 </template>
+
+<style scoped>
+.wb-rf-rules {
+  max-height: 300px;
+}
+
+.wb-rf-rule > svg {
+  flex: none;
+  color: var(--wb-secondary-text);
+}
+
+.wb-rf-rule > .wb-dialog-row-note {
+  flex: none;
+}
+
+.wb-rf-rule.is-locked > .wb-dialog-row-name {
+  color: var(--wb-secondary-text);
+}
+
+.wb-rf-rule-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  margin-left: -7px;
+  padding: 0 6px;
+}
+
+.wb-rf-rule-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-right: -4px;
+}
+</style>

@@ -52,45 +52,39 @@ function reveal() {
 </script>
 
 <template>
-  <article class="wb-rf-card wb-rf-history-detail" :aria-label="historyTitle(entry)">
-    <header class="wb-rf-history-detail-head">
-      <div>
+  <article class="wb-rf-group wb-rf-history-detail" :aria-label="historyTitle(entry)">
+    <header>
+      <div class="wb-dialog-section-head">
         <h4>{{ entry.platformName || t('releaseFlow.history.noPlatform') }} · {{ historyTitle(entry) }}</h4>
-        <p class="wb-rf-hint">
-          {{ formatDateTime(entry.startedAt) }} → {{ formatDateTime(entry.finishedAt) }}<template v-if="duration"> · {{ duration }}</template>
-        </p>
+        <span :title="entry.demo ? t('releaseFlow.history.demoHint') : undefined">{{ t(entry.demo ? 'releaseFlow.history.demo' : 'releaseFlow.real') }}</span>
       </div>
-      <span v-if="entry.demo" class="wb-rf-chip is-quiet" :title="t('releaseFlow.history.demoHint')">{{ t('releaseFlow.history.demo') }}</span>
-      <span v-else class="wb-rf-chip is-accent">{{ t('releaseFlow.real') }}</span>
+      <p class="wb-dialog-hint">
+        {{ formatDateTime(entry.startedAt) }} → {{ formatDateTime(entry.finishedAt) }}<template v-if="duration"> · {{ duration }}</template>
+      </p>
     </header>
 
     <template v-if="entry.kind === 'release'">
-      <div class="wb-rf-history-brief">
-        <span class="wb-rf-chip">{{ formatReleaseDate(entry.brief?.date) }}</span>
-        <span v-for="scope in scopes" :key="scope" class="wb-rf-chip">{{ t(`releaseFlow.scope.${scope}`) }}</span>
-      </div>
-      <p class="wb-rf-history-stats">
-        {{ t('releaseFlow.history.steps', { done: entry.stats.done, total: entry.stats.total }) }}
-        <span v-if="entry.stats.failed" class="is-danger"> · {{ t('releaseFlow.history.failedSteps', { count: entry.stats.failed }) }}</span>
-        <span v-if="entry.stats.warnings" class="is-warning"> · {{ t('releaseFlow.history.warnings', { count: entry.stats.warnings }) }}</span>
+      <p class="wb-dialog-counts">
+        <span>{{ [formatReleaseDate(entry.brief?.date), ...scopes.map((scope) => t(`releaseFlow.scope.${scope}`))].join(' · ') }}</span>
+        <span>{{ t('releaseFlow.history.steps', { done: entry.stats.done, total: entry.stats.total }) }}</span>
+        <span v-if="entry.stats.failed" class="wb-rf-danger-text">{{ t('releaseFlow.history.failedSteps', { count: entry.stats.failed }) }}</span>
+        <span v-if="entry.stats.warnings" class="wb-rf-warning-text">{{ t('releaseFlow.history.warnings', { count: entry.stats.warnings }) }}</span>
       </p>
-      <ol class="wb-rf-list wb-rf-history-steps">
-        <li v-for="step in entry.steps" :key="step.taskId" :class="`is-${stepStatus(step)}`">
+      <ol class="wb-dialog-list">
+        <li v-for="step in entry.steps" :key="step.taskId" class="wb-rf-history-step">
           <ReleaseStatusIcon :status="stepStatus(step)" :size="15" />
-          <div class="wb-rf-history-step">
+          <div class="wb-dialog-row-lines">
             <div class="wb-rf-history-step-line">
               <strong>{{ taskTitle(step.taskId) }}</strong>
-              <span v-if="step.finishedAt" class="wb-rf-muted">{{ formatDateTime(step.finishedAt) }}</span>
+              <span v-if="step.finishedAt" class="wb-rf-mark">{{ formatDateTime(step.finishedAt) }}</span>
             </div>
-            <span v-if="step.status === 'done' || step.status === 'skipped'" class="wb-rf-history-result">
+            <p v-if="step.status === 'done' || step.status === 'skipped'" class="wb-dialog-hint">
               {{ stepResultText(step.taskId, step, { cocosVersion: platform?.cocosVersion }) }}
-            </span>
-            <span v-else-if="step.status === 'failed'" class="wb-rf-history-result is-danger">{{ releaseErrorText(step.error) }}</span>
-            <span v-else class="wb-rf-history-result wb-rf-muted">{{ t(`releaseFlow.history.step.${step.status}`) }}</span>
-            <ul v-if="stepWarnings(step).length" class="wb-rf-list wb-rf-history-warnings">
-              <li v-for="warning in stepWarnings(step)" :key="warning.path">{{ t('releaseFlow.history.missingFile', { path: warning.path }) }}</li>
-            </ul>
-            <details v-if="step.logs?.length" class="wb-rf-history-log">
+            </p>
+            <p v-else-if="step.status === 'failed'" class="wb-dialog-hint is-problem">{{ releaseErrorText(step.error) }}</p>
+            <p v-else class="wb-dialog-hint">{{ t(`releaseFlow.history.step.${step.status}`) }}</p>
+            <p v-for="warning in stepWarnings(step)" :key="warning.path" class="wb-dialog-hint is-warning">{{ t('releaseFlow.history.missingFile', { path: warning.path }) }}</p>
+            <details v-if="step.logs?.length" class="wb-rf-fold">
               <summary>{{ t('releaseFlow.task.showLog') }}</summary>
               <ReleaseTaskLog :lines="step.logs" />
             </details>
@@ -100,33 +94,77 @@ function reveal() {
     </template>
 
     <template v-else-if="entry.kind === 'build'">
-      <dl class="wb-rf-facts">
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.build.project') }}</dt><dd class="wb-rf-code">{{ details.project }}</dd></div>
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.cocos.version') }}</dt><dd class="wb-rf-code">{{ details.engineVersion || '—' }} · {{ details.platform }}</dd></div>
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.cocos.output') }}</dt><dd class="wb-rf-code">{{ details.outputDir }}</dd></div>
+      <dl class="wb-dialog-facts">
+        <dt>{{ t('releaseFlow.build.project') }}</dt><dd>{{ details.project }}</dd>
+        <dt>{{ t('releaseFlow.cocos.version') }}</dt><dd>{{ details.engineVersion || '—' }} · {{ details.platform }}</dd>
+        <dt>{{ t('releaseFlow.cocos.output') }}</dt><dd>{{ details.outputDir }}</dd>
       </dl>
-      <p class="wb-rf-history-result" :class="{ 'is-danger': entry.outcome === 'failed' }">
+      <p class="wb-rf-notice" :class="{ 'is-danger': entry.outcome === 'failed' }">
         {{ entry.outcome === 'done' ? t('releaseFlow.build.done', { code: details.exitCode }) : buildOutcome() }}
         <template v-if="details.qa?.status === 'passed'"> · {{ t('releaseFlow.cocos.qaPassed', { count: details.qa.checked }) }}</template>
         <template v-else-if="details.qa?.status"> · {{ t(`releaseFlow.build.qa.${details.qa.status}`, { count: details.qa.findings?.length || 0 }) }}</template>
       </p>
-      <button v-if="canReveal" type="button" class="wb-rf-btn is-small" @click="reveal">
-        <FolderOpen :size="13" aria-hidden="true" />{{ tPlatform('releaseFlow.build.openOutput') }}
+      <button v-if="canReveal" type="button" class="wb-rf-btn" @click="reveal">
+        <FolderOpen :size="14" aria-hidden="true" />{{ tPlatform('releaseFlow.build.openOutput') }}
       </button>
       <ReleaseTaskLog v-if="entry.logs?.length" :lines="entry.logs" />
     </template>
 
     <template v-else>
-      <dl class="wb-rf-facts">
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.svn.workingCopy') }}</dt><dd class="wb-rf-code">{{ details.root }}</dd></div>
-        <div v-if="details.revision" class="wb-rf-fact"><dt>{{ t('releaseFlow.svn.revision') }}</dt><dd class="wb-rf-code">r{{ details.revision }}</dd></div>
-        <div v-if="details.accept" class="wb-rf-fact"><dt>{{ t('releaseFlow.svn.resolveWith') }}</dt><dd>{{ t(`releaseFlow.svn.accept.${details.accept}`) }}</dd></div>
+      <dl class="wb-dialog-facts">
+        <dt>{{ t('releaseFlow.svn.workingCopy') }}</dt><dd>{{ details.root }}</dd>
+        <template v-if="details.revision"><dt>{{ t('releaseFlow.svn.revision') }}</dt><dd>r{{ details.revision }}</dd></template>
+        <template v-if="details.accept"><dt>{{ t('releaseFlow.svn.resolveWith') }}</dt><dd>{{ t(`releaseFlow.svn.accept.${details.accept}`) }}</dd></template>
       </dl>
-      <p v-if="details.message" class="wb-rf-history-message">{{ details.message }}</p>
-      <p v-if="details.error" class="wb-rf-history-result is-danger">{{ details.error }}</p>
-      <ul class="wb-rf-list wb-rf-history-files">
-        <li v-for="path in details.paths || []" :key="path" class="wb-rf-code">{{ path }}</li>
+      <p v-if="details.message" class="wb-rf-message">{{ details.message }}</p>
+      <p v-if="details.error" class="wb-rf-notice is-danger">{{ details.error }}</p>
+      <ul v-if="details.paths?.length" class="wb-dialog-list">
+        <li v-for="path in details.paths" :key="path" class="wb-dialog-row"><span class="wb-dialog-row-name" :title="path">{{ path }}</span></li>
       </ul>
     </template>
   </article>
 </template>
+
+<style scoped>
+.wb-rf-history-detail {
+  position: sticky;
+  top: 0;
+}
+
+.wb-rf-history-detail > button {
+  justify-self: start;
+}
+
+.wb-rf-history-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+}
+
+.wb-rf-history-step:not(:last-child) {
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.wb-rf-history-step > .wb-rf-status {
+  margin-top: 2px;
+}
+
+.wb-rf-history-step-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-rf-history-step-line > strong {
+  font-size: var(--wb-fs-body);
+  font-weight: 500;
+}
+
+@media (max-width: 1000px) {
+  .wb-rf-history-detail {
+    position: static;
+  }
+}
+</style>

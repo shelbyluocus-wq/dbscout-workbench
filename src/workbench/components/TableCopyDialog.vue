@@ -1,17 +1,15 @@
 <script setup>
 import { t } from "../i18n/index.js";
-import { ArrowRight, TriangleAlert } from "lucide-vue-next";
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { ArrowRight } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
 import { useEscClose } from "../composables/useEscClose.js";
 import { useConfirm } from "../composables/useConfirm.js";
-import TableCopySelectionPanel from "./TableCopySelectionPanel.vue";
+import { useTableChoice } from "../composables/useTableChoice.js";
+import ChosenTableList from "./ChosenTableList.vue";
+import DialogHeader from "./DialogHeader.vue";
+import DialogSearch from "./DialogSearch.vue";
+import SegmentedControl from "./SegmentedControl.vue";
+import TablePickList from "./TablePickList.vue";
 import WorkbenchSelect from "./WorkbenchSelect.vue";
 
 const props = defineProps({
@@ -54,14 +52,6 @@ const resultWarnings = computed(() =>
     : [],
 );
 
-/* ── Search / Virtual scroll state ── */
-const searchQuery = ref("");
-const viewportRef = ref(null);
-const scrollTop = ref(0);
-const viewportHeight = ref(380);
-const ITEM_HEIGHT = 28;
-const BUFFER = 6;
-
 const sourceTables = computed(() => {
   const list = props.copy.sourceTableList.value || [];
   return list
@@ -71,33 +61,6 @@ const sourceTables = computed(() => {
     }))
     .filter((t) => t.name);
 });
-
-const filteredTables = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return sourceTables.value;
-  return sourceTables.value.filter(
-    (t) =>
-      t.name.toLowerCase().includes(q) ||
-      t.comment.toLowerCase().includes(q)
-  );
-});
-
-const totalHeight = computed(() => filteredTables.value.length * ITEM_HEIGHT);
-
-const virtualWindow = computed(() => {
-  const total = filteredTables.value.length;
-  const vh = viewportHeight.value || 380;
-  const st = scrollTop.value;
-  let start = Math.floor(st / ITEM_HEIGHT) - BUFFER;
-  let end = Math.ceil((st + vh) / ITEM_HEIGHT) + BUFFER;
-  start = Math.max(0, start);
-  end = Math.min(total, end);
-  return { start, end, total };
-});
-
-const visibleRows = computed(() =>
-  filteredTables.value.slice(virtualWindow.value.start, virtualWindow.value.end)
-);
 
 const selectedCount = computed(() => props.copy.selectedTableNames.size);
 const sourceTableCount = computed(() => (props.copy.sourceTableList.value || []).length);
@@ -112,9 +75,38 @@ const selectedTables = computed(() => {
   });
   return tables;
 });
-const selectionIsPartial = computed(
-  () => selectedCount.value > 0 && selectedCount.value < sourceTableCount.value
+
+const pickListRef = ref(null);
+const { query, foundTables, allChosen, partlyChosen, chooseAllLabel } = useTableChoice({
+  tables: sourceTables,
+  isChosen: isSelected,
+  choose: selectOnly,
+});
+watch(query, () => pickListRef.value?.scrollToTop());
+watch(
+  () => props.copy.sourceTableList.value,
+  () => {
+    query.value = "";
+    pickListRef.value?.scrollToTop();
+  },
 );
+
+const targetConnections = computed(() => props.copy.targetConnectionOptions.value.map((connection) => ({
+  value: String(connection.id),
+  label: connection.label || connection.host || String(connection.id),
+})));
+
+const isOverwriteMode = computed(() => props.copy.dialog.mode === "overwrite");
+const isStructureOnly = computed(() => Boolean(props.copy.dialog.structureOnly));
+const modeOptions = computed(() => [
+  { value: "copy", label: t("m_f6825f1e73a1") },
+  { value: "overwrite", label: t("m_6956048f974f") },
+]);
+// What the two choices together will do, in one line.
+const modeHint = computed(() => [
+  isOverwriteMode.value ? t("m_07a32b9c7861") : t("m_6a9cebbef50a"),
+  isStructureOnly.value ? t("tableCopy.structureOnlyHint") : "",
+].filter(Boolean).join(t("tableCopy.hintSeparator")));
 
 // 禁用原因说明：disabled 按钮自身不显示 tooltip，通过包裹层的 title 告诉用户为什么点不了。
 const sendDisabledReason = computed(() => {
@@ -128,44 +120,28 @@ const sendDisabledReason = computed(() => {
   return "";
 });
 
-// Local computed for the header "全选" checkbox. We cannot v-model bind
-// directly to props.copy.selectAllTables: props are shallowReactive and a
-// `v-model` write (`copy.selectAllTables = x`) assigns to the prop rather
-// than invoking the computed ref's setter, so the setter would never run.
-// Mirrors BatchExportDialog's allSelected pattern.
-const allSelected = computed({
-  get() {
-    return sourceTableCount.value > 0 && selectedCount.value === sourceTableCount.value;
-  },
-  set(checked) {
-    const names = props.copy.selectedTableNames;
-    if (checked) {
-      (props.copy.sourceTableList.value || []).forEach((t) => {
-        names.add(String(t.table_name ?? t ?? ""));
-      });
-    } else {
-      names.clear();
-    }
-  },
-});
-
 /* ── Event handlers ── */
 function handleTargetConnectionChange(value) {
   emit("target-connection-change", value);
 }
 
-function toggleTable(name) {
-  props.copy.toggleTable(name);
+function isSelected(name) {
+  return props.copy.selectedTableNames.has(name);
 }
 
-function clearSelection() {
+function selectOnly(names) {
   props.copy.selectedTableNames.clear();
+  for (const name of names) props.copy.selectedTableNames.add(name);
 }
 
 function removeSelectedTable(name) {
   props.copy.selectedTableNames.delete(name);
 }
 
+const removeSelectionLabel = (name) => `从已选表中移除 ${name}`;
+
+// From here on a copy to another server may take a while, which is worth saying.
+const LARGE_SELECTION = 50;
 const CONFIRM_TABLE_PREVIEW_LIMIT = 8;
 function confirmationTableNames() {
   const names = selectedTables.value.map((table) => table.name);
@@ -175,9 +151,6 @@ function confirmationTableNames() {
     `…另有 ${names.length - CONFIRM_TABLE_PREVIEW_LIMIT} 张表`,
   ];
 }
-
-const isOverwriteMode = computed(() => props.copy.dialog.mode === "overwrite");
-const isStructureOnly = computed(() => Boolean(props.copy.dialog.structureOnly));
 
 async function confirmAndExecute() {
   confirming.value = true;
@@ -207,310 +180,140 @@ async function confirmAndExecute() {
     confirming.value = false;
   }
 }
-
-/* ── Scroll / Resize ── */
-let rafId = 0;
-function onScroll() {
-  if (rafId) return;
-  rafId = requestAnimationFrame(() => {
-    rafId = 0;
-    if (viewportRef.value) scrollTop.value = viewportRef.value.scrollTop;
-  });
-}
-
-function resetViewportScroll() {
-  scrollTop.value = 0;
-  if (viewportRef.value) viewportRef.value.scrollTop = 0;
-}
-
-let ro = null;
-function observeViewport(element) {
-  if (ro) {
-    ro.disconnect();
-    ro = null;
-  }
-  if (!element) return;
-  viewportHeight.value = element.clientHeight || 380;
-  scrollTop.value = element.scrollTop || 0;
-  ro = new ResizeObserver(() => {
-    viewportHeight.value = element.clientHeight || 380;
-  });
-  ro.observe(element);
-}
-
-onMounted(() => nextTick(() => observeViewport(viewportRef.value)));
-
-onBeforeUnmount(() => {
-  if (ro) ro.disconnect();
-  if (rafId) cancelAnimationFrame(rafId);
-});
-
-watch(viewportRef, (element) => {
-  observeViewport(element);
-});
-
-/* ── Reset when table list changes ── */
-watch(
-  () => props.copy.sourceTableList.value,
-  () => {
-    searchQuery.value = "";
-    resetViewportScroll();
-  }
-);
-
-/* ── Search reset scroll ── */
-watch(searchQuery, () => {
-  resetViewportScroll();
-});
 </script>
 
 <template>
   <div class="wb-dialog-overlay">
     <section
       ref="dialogRef"
-      class="wb-dialog wb-table-copy-dialog"
+      class="wb-dialog is-stacked wb-table-copy-dialog"
       role="dialog"
       aria-modal="true"
       :aria-label="t('m_9ddb4fb54fcc')"
       tabindex="-1"
     >
-      <!-- Header -->
-      <header class="wb-dialog-header wb-table-copy-header">
-        <div>
-          <h2>{{ t('m_9ddb4fb54fcc') }}</h2>
-          <p>{{ t('m_a712f27f8ec8') }}</p>
-        </div>
-        <button
-          type="button"
-          class="wb-dialog-close"
-          :aria-label="t('m_2a8d4d081bda')"
-          :disabled="isBusy"
-          @click="emit('close')"
-        >
-          ×
-        </button>
-      </header>
+      <DialogHeader
+        :title="t('m_9ddb4fb54fcc')"
+        :caption="t('m_a712f27f8ec8')"
+        :close-label="t('m_2a8d4d081bda')"
+        :busy="isBusy"
+        @close="emit('close')"
+      />
 
-      <div class="wb-dialog-body wb-table-copy-body">
-        <!-- Route bar -->
-        <div class="wb-table-copy-route">
-          <div class="wb-table-copy-route-node">
-            <span class="wb-table-copy-route-label">{{ t('m_f4e2ebc162b2') }}</span>
-            <div class="wb-table-copy-route-info">
-              <strong :title="sourceConnectionLabel">{{ sourceConnectionLabel }}</strong>
-              <span :title="copy.dialog.sourceDatabase">{{ copy.dialog.sourceDatabase }}</span>
-            </div>
-          </div>
-          <span class="wb-table-copy-route-arrow" aria-hidden="true">
-            <ArrowRight :size="15" />
-          </span>
-          <div class="wb-table-copy-route-node is-target">
-            <span class="wb-table-copy-route-label">{{ t('m_57060c88a36b') }}</span>
-            <div class="wb-table-copy-target-selects">
-              <WorkbenchSelect
-                :model-value="copy.dialog.targetConnectionId"
-                :options="copy.targetConnectionOptions.value.map((conn) => ({ value: String(conn.id), label: conn.label || conn.host || String(conn.id) }))"
-                :aria-label="t('m_37b9835a7d78')"
-                :placeholder="t('m_4c90fc42fd94')"
-                :disabled="isBusy"
-                @change="handleTargetConnectionChange"
-              />
-              <WorkbenchSelect
-                v-model="copy.dialog.targetDatabase"
-                :options="targetDatabases"
-                :aria-label="t('m_6c7424a6b8a4')"
-                :placeholder="copy.dialog.targetDatabaseLoading ? t('m_ad78b6232786') : t('m_287e8652c4ad')"
-                :disabled="isBusy || !copy.dialog.targetConnectionId || copy.dialog.targetDatabaseLoading"
-                :monospace="true"
-              />
-            </div>
-            <p v-if="copy.dialog.targetDatabaseError" class="wb-table-copy-route-warning"> {{ t('m_84a1faa717d8') }}{{ copy.dialog.targetDatabaseError }}
-            </p>
-          </div>
+      <div class="wb-dialog-route wb-table-copy-route">
+        <div class="wb-dialog-route-end">
+          <span class="wb-dialog-label">{{ t('m_f4e2ebc162b2') }}</span>
+          <span class="wb-dialog-fixed-value" :title="`${sourceConnectionLabel} · ${copy.dialog.sourceDatabase}`">{{ sourceConnectionLabel }} · {{ copy.dialog.sourceDatabase }}</span>
         </div>
-
-        <!-- Send mode -->
-        <div class="wb-table-copy-mode" role="radiogroup" :aria-label="t('m_a4406e917060')">
-          <label
-            class="wb-table-copy-mode-option"
-            :class="{ 'is-active': copy.dialog.mode === 'copy' }"
-          >
-            <input
-              v-model="copy.dialog.mode"
-              type="radio"
-              value="copy"
+        <ArrowRight :size="16" aria-hidden="true" />
+        <div class="wb-dialog-route-end">
+          <span class="wb-dialog-label">{{ t('m_57060c88a36b') }}</span>
+          <div class="wb-dialog-route-fields">
+            <WorkbenchSelect
+              :model-value="copy.dialog.targetConnectionId"
+              :options="targetConnections"
+              :aria-label="t('m_37b9835a7d78')"
+              :placeholder="t('m_4c90fc42fd94')"
               :disabled="isBusy"
+              @change="handleTargetConnectionChange"
             />
-            <span class="wb-table-copy-mode-text">
-              <strong>{{ t('m_f6825f1e73a1') }}</strong>
-              <small>{{ t('m_6a9cebbef50a') }}</small>
-            </span>
-          </label>
-          <label
-            class="wb-table-copy-mode-option"
-            :class="{ 'is-active': copy.dialog.mode === 'overwrite' }"
-          >
-            <input
-              v-model="copy.dialog.mode"
-              type="radio"
-              value="overwrite"
-              :disabled="isBusy"
+            <WorkbenchSelect
+              v-model="copy.dialog.targetDatabase"
+              :options="targetDatabases"
+              :aria-label="t('m_6c7424a6b8a4')"
+              :placeholder="copy.dialog.targetDatabaseLoading ? t('m_ad78b6232786') : t('m_287e8652c4ad')"
+              :disabled="isBusy || !copy.dialog.targetConnectionId || copy.dialog.targetDatabaseLoading"
             />
-            <span class="wb-table-copy-mode-text">
-              <strong>{{ t('m_6956048f974f') }}</strong>
-              <small>{{ t('m_07a32b9c7861') }}</small>
-            </span>
-          </label>
-        </div>
-
-        <label class="wb-table-copy-structure-only">
-          <input
-            v-model="copy.dialog.structureOnly"
-            type="checkbox"
-            :disabled="isBusy"
-          />
-          <span>
-            <strong>{{ t('tableCopy.structureOnly') }}</strong>
-            <small>{{ t('tableCopy.structureOnlyHint') }}</small>
-          </span>
-        </label>
-
-        <div class="wb-table-copy-content">
-          <section class="wb-table-copy-catalog" aria-labelledby="wb-table-copy-catalog-title">
-            <!-- Toolbar -->
-            <div class="wb-table-copy-toolbar">
-              <div class="wb-table-copy-section-title">
-                <strong id="wb-table-copy-catalog-title">{{ t('m_f974e44668ed') }}</strong>
-                <span>{{ sourceTableCount }}</span>
-              </div>
-              <div class="wb-table-copy-search">
-                <input
-                  v-model="searchQuery"
-                  type="text"
-                  :placeholder="t('m_42cfb91efcb1')"
-                  :aria-label="t('m_7efe69240055')"
-                  autocomplete="off"
-                  :disabled="isBusy"
-                />
-              </div>
-            </div>
-
-            <!-- Danger hint -->
-            <div v-if="selectedCount > 50" class="wb-table-copy-danger-hint">
-              <TriangleAlert :size="13" aria-hidden="true" />
-              <span>{{ t('m_3f4ebc4aad97') }} {{ selectedCount }} {{ t('m_f44e6e9a942f') }}</span>
-            </div>
-
-            <!-- Column header -->
-            <div v-if="filteredTables.length" class="wb-table-copy-columns">
-              <label class="wb-table-copy-check" :title="t('m_3a5040b68abf')">
-                <input
-                  v-model="allSelected"
-                  type="checkbox"
-                  :indeterminate="selectionIsPartial"
-                  :disabled="isBusy || !sourceTableCount"
-                  :aria-label="t('m_3a5040b68abf')"
-                />
-              </label>
-              <span>{{ t('m_699c6d62a836') }}</span>
-              <span>{{ t('m_daede9881787') }}</span>
-            </div>
-
-            <!-- Virtual scroll viewport -->
-            <div
-              v-if="filteredTables.length"
-              ref="viewportRef"
-              class="wb-table-copy-viewport"
-              @scroll.passive="onScroll"
-            >
-              <div class="wb-table-copy-virtual" :style="{ height: totalHeight + 'px' }">
-                <!-- Top spacer -->
-                <div
-                  v-if="virtualWindow.start > 0"
-                  :style="{ height: virtualWindow.start * ITEM_HEIGHT + 'px', flexShrink: 0 }"
-                />
-
-                <!-- Visible rows -->
-                <template v-for="row in visibleRows" :key="row.name">
-                  <label class="wb-table-copy-row">
-                    <input
-                      type="checkbox"
-                      :value="row.name"
-                      :checked="copy.selectedTableNames.has(row.name)"
-                      :disabled="isBusy"
-                      @change="toggleTable(row.name)"
-                    />
-                    <span class="wb-table-copy-row-name" :title="row.name">{{ row.name }}</span>
-                    <span class="wb-table-copy-row-comment" :title="row.comment">{{ row.comment }}</span>
-                  </label>
-                </template>
-
-                <!-- Bottom spacer -->
-                <div
-                  v-if="virtualWindow.end < virtualWindow.total"
-                  :style="{ height: (virtualWindow.total - virtualWindow.end) * ITEM_HEIGHT + 'px', flexShrink: 0 }"
-                />
-              </div>
-            </div>
-
-            <!-- Empty state -->
-            <div v-else-if="copy.dialog.sourceTableLoading" class="wb-table-copy-empty">
-              <span>{{ t('m_86be2828b82d') }}</span>
-            </div>
-            <div v-else-if="!sourceTableCount" class="wb-table-copy-empty">
-              <span>{{ t('m_a9d739e0ab1f') }}</span>
-            </div>
-            <div v-else class="wb-table-copy-empty">
-              <span>{{ t('m_f16bdd20e5a1') }}</span>
-              <small>{{ t('m_da5e3101a989') }}</small>
-            </div>
-          </section>
-
-          <TableCopySelectionPanel
-            :tables="selectedTables"
-            :busy="isBusy"
-            @remove="removeSelectedTable"
-            @clear="clearSelection"
-          />
-        </div>
-
-        <!-- Status messages -->
-        <div
-          v-if="copy.dialog.status === 'succeeded' || copy.dialog.status === 'failed' || resultWarnings.length"
-          class="wb-table-copy-status"
-        >
-          <p v-if="copy.dialog.status === 'succeeded'" class="wb-database-sync-success">
-            {{ isStructureOnly ? t('tableCopy.structureCopied', { count: copy.result.value?.copied?.length || 0 }) : `${t('m_1243c70e0c7c')} ${copy.result.value?.copied?.length || 0} ${t('m_08c0d40c3ef3')}${copiedRowCount} ${t('m_a27a3956cf9c')}` }}
-          </p>
-          <p
-            v-for="warning in resultWarnings"
-            :key="warning"
-            class="wb-database-sync-warning wb-database-sync-warning-line"
-          >
-            {{ warning }}
-          </p>
-          <p v-if="copy.dialog.status === 'failed'" class="wb-dialog-error">
-            {{ copy.dialog.errorMessage }}
-          </p>
+          </div>
         </div>
       </div>
+      <p v-if="copy.dialog.targetDatabaseError" class="wb-dialog-error" role="alert"> {{ t('m_84a1faa717d8') }}{{ copy.dialog.targetDatabaseError }}</p>
 
-      <!-- Footer -->
-      <footer class="wb-dialog-actions wb-table-copy-footer">
-        <div class="wb-table-copy-footer-left">
-          <span>{{ t('m_54f6a4c3417f') }} <strong>{{ selectedCount }}</strong> {{ t('m_a2b22d3a5ca3') }}</span>
-        </div>
-        <div class="wb-table-copy-footer-right">
-          <button type="button" :disabled="isBusy" @click="emit('close')">{{ t('m_2cd0f3be8738') }}</button>
-          <span class="wb-table-copy-send-hint" :title="sendDisabledReason">
-            <button
-              type="button"
-              class="wb-dialog-primary"
-              :disabled="!copy.canExecute.value || isBusy"
-              @click="confirmAndExecute"
-            > {{ t('m_2c69c0bcb53b') }} </button>
-          </span>
-        </div>
+      <div class="wb-dialog-options">
+        <SegmentedControl
+          v-model="copy.dialog.mode"
+          :options="modeOptions"
+          :label="t('m_a4406e917060')"
+          :disabled="isBusy"
+        />
+        <label class="wb-dialog-check">
+          <input v-model="copy.dialog.structureOnly" type="checkbox" :disabled="isBusy" />
+          <span>{{ t('tableCopy.structureOnly') }}</span>
+        </label>
+        <p class="wb-dialog-hint">{{ modeHint }}</p>
+      </div>
+
+      <div class="wb-dialog-columns">
+        <section class="wb-dialog-column" :aria-label="t('m_f974e44668ed')">
+          <div class="wb-dialog-toolbar">
+            <label class="wb-dialog-check">
+              <input
+                v-model="allChosen"
+                type="checkbox"
+                :indeterminate="partlyChosen"
+                :disabled="isBusy || !foundTables.length"
+              />
+              <span>{{ chooseAllLabel }}</span>
+            </label>
+            <DialogSearch
+              v-model="query"
+              :placeholder="t('m_42cfb91efcb1')"
+              :aria-label="t('m_7efe69240055')"
+              :disabled="isBusy"
+            />
+          </div>
+          <TablePickList
+            ref="pickListRef"
+            :tables="foundTables"
+            :is-checked="isSelected"
+            :busy="isBusy"
+            @toggle="(name) => copy.toggleTable(name)"
+          >
+            <template #empty>
+              <span v-if="copy.dialog.sourceTableLoading">{{ t('m_86be2828b82d') }}</span>
+              <span v-else-if="!sourceTableCount">{{ t('m_a9d739e0ab1f') }}</span>
+              <template v-else>
+                <span>{{ t('m_f16bdd20e5a1') }}</span>
+                <small>{{ t('m_da5e3101a989') }}</small>
+              </template>
+            </template>
+          </TablePickList>
+        </section>
+
+        <ChosenTableList
+          :title="t('m_a498dec97547')"
+          :count="`${selectedCount} / ${sourceTableCount}`"
+          :list-label="t('m_a25e89ac41e1')"
+          :tables="selectedTables"
+          :remove-label="removeSelectionLabel"
+          :clearable="selectedCount > 0"
+          :empty-text="t('m_0510264f41f0')"
+          :empty-hint="t('m_8c7154e3b974')"
+          :busy="isBusy"
+          @remove="removeSelectedTable"
+          @clear="selectOnly([])"
+        />
+      </div>
+
+      <section v-if="copy.dialog.status === 'succeeded' || resultWarnings.length" class="wb-dialog-outcome" role="status">
+        <strong v-if="copy.dialog.status === 'succeeded'">{{ isStructureOnly ? t('tableCopy.structureCopied', { count: copy.result.value?.copied?.length || 0 }) : `${t('m_1243c70e0c7c')} ${copy.result.value?.copied?.length || 0} ${t('m_08c0d40c3ef3')}${copiedRowCount} ${t('m_a27a3956cf9c')}` }}</strong>
+        <p v-for="warning in resultWarnings" :key="warning">{{ warning }}</p>
+      </section>
+      <p v-if="copy.dialog.status === 'failed'" class="wb-dialog-error" role="alert">{{ copy.dialog.errorMessage }}</p>
+
+      <footer class="wb-dialog-actions">
+        <span class="wb-dialog-summary">
+          <template v-if="selectedCount > LARGE_SELECTION">{{ t('m_3f4ebc4aad97') }} {{ selectedCount }} {{ t('m_f44e6e9a942f') }}</template>
+        </span>
+        <button type="button" :disabled="isBusy" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
+        <span class="wb-dialog-action-reason" :title="sendDisabledReason">
+          <button
+            type="button"
+            class="wb-dialog-primary"
+            :disabled="!copy.canExecute.value || isBusy"
+            @click="confirmAndExecute"
+          >{{ selectedCount ? t('tableCopy.sendCount', { count: selectedCount }) : t('m_2c69c0bcb53b') }}</button>
+        </span>
       </footer>
     </section>
   </div>

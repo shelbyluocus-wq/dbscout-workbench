@@ -1,0 +1,1741 @@
+/* Windows -------------------------------------------------------------------
+   Every dialog of the workbench is put together from this one set of parts:
+
+     surface   .wb-dialog; .is-stacked when it holds several sections
+     head      DialogHeader.vue: a title, at most one quiet line, the close
+     choices   SegmentedControl.vue, .wb-dialog-check, .wb-dialog-field
+     tools     .wb-dialog-toolbar with DialogSearch.vue
+     lists     .wb-dialog-list: TablePickList.vue, ChosenTableList.vue
+     words     .wb-dialog-hint, .wb-dialog-error, .wb-dialog-empty
+     foot      .wb-dialog-actions: a quiet summary left, the actions right
+
+   What keeps them one family:
+   - One neutral surface. No tinted strip, panel or card lies on it; sections
+     stand apart by space, and only a list has an outline.
+   - Three text sizes: the title once, body for what one reads and edits,
+     caption for labels and explanations.
+   - One filled button, the action that finishes the window. Red is kept for
+     the click that destroys something, which is in the confirmation.
+   - Everything one clicks or types into is 28px high.
+
+   Loaded before workbench.css, so what a window adds for itself wins there. */
+
+.wb-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: var(--wb-overlay);
+  outline: none;
+}
+
+/* Confirmation dialogs may open above another modal, such as database sync. */
+.wb-confirm-dialog-overlay {
+  z-index: 210;
+}
+
+/* Windows opened from the frame are teleported to <body>, over its menus. */
+.wb-dialog-overlay.wb-floating-themed {
+  z-index: 1000;
+}
+
+.wb-dialog {
+  width: 360px;
+  padding: 16px;
+  border: none;
+  border-radius: var(--wb-radius-dialog);
+  outline: none;
+  background: var(--wb-dialog-surface);
+  color: var(--wb-text);
+  box-shadow:
+    0 0 0 1px var(--wb-floating-border),
+    var(--wb-floating-shadow);
+}
+
+/* Several sections, evenly spaced. The one that may grow (.wb-dialog-list,
+   .wb-dialog-columns, .wb-dialog-body) scrolls; the others keep their height. */
+.wb-dialog.is-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(880px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 48px));
+}
+
+.wb-dialog.is-stacked > * {
+  flex: 0 0 auto;
+  margin-block: 0;
+}
+
+.wb-dialog.is-stacked > :is(.wb-dialog-body, .wb-dialog-columns, .wb-dialog-list) {
+  flex: 1 1 auto;
+}
+
+.wb-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Room for the focus ring of the fields at its edges. */
+.wb-dialog.is-stacked > .wb-dialog-body {
+  margin: -4px;
+  padding: 4px;
+}
+
+/* ── Head ─────────────────────────────────────────────────────────────── */
+.wb-dialog-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.wb-dialog-heading {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wb-dialog-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-title);
+  font-weight: 650;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dialog-caption {
+  margin: 0;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 16px;
+}
+
+/* The cross itself ends where the buttons at the foot do. */
+.wb-dialog-close {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin-right: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--wb-muted);
+  cursor: pointer;
+}
+
+.wb-dialog-close:hover:not(:disabled),
+.wb-dialog-close:focus-visible {
+  background: var(--wb-accent-soft);
+  color: var(--wb-text);
+}
+
+.wb-dialog-close:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
+.wb-dialog-close:disabled {
+  color: var(--wb-disabled);
+  cursor: not-allowed;
+}
+
+/* ── Fields and choices ───────────────────────────────────────────────── */
+/* Where a file goes in: click it, or drop the file on it. Once there is one it
+   shrinks to a line that names it. */
+.wb-dialog-drop {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  height: auto;
+  min-height: 200px;
+  padding: 20px;
+  border: 1px dashed var(--wb-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--wb-text);
+  text-align: center;
+}
+
+.wb-dialog-drop > svg {
+  flex: none;
+  margin-bottom: 6px;
+  color: var(--wb-quiet-text);
+}
+
+.wb-dialog-drop > strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--wb-fs-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.wb-dialog-drop > small {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.5;
+}
+
+.wb-dialog-drop.has-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-style: solid;
+  border-color: var(--wb-line);
+  text-align: left;
+}
+
+.wb-dialog-drop.has-file > svg {
+  margin-bottom: 0;
+}
+
+.wb-dialog-drop.has-file > strong {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wb-dialog-drop.has-file > small {
+  flex: 1 0 auto;
+  text-align: right;
+}
+
+.wb-dialog-drop:hover:not(:disabled) {
+  border-color: var(--wb-accent);
+  background: transparent;
+}
+
+.wb-dialog-drop.is-dragging {
+  border-color: var(--wb-accent);
+  background: color-mix(in srgb, var(--wb-accent) 8%, var(--wb-dialog-surface));
+}
+
+.wb-dialog-drop:disabled :is(strong, small, svg) {
+  color: var(--wb-disabled);
+}
+
+/* While a file hovers over a window that takes it anywhere: the whole window
+   says so. The pointer stays with what is underneath. */
+.wb-dialog:has(> .wb-dialog-drop.is-cover) {
+  position: relative;
+}
+
+:is(.wb-dialog, .wb-wallpaper-panel) > .wb-dialog-drop.is-cover {
+  position: absolute;
+  inset: 10px;
+  z-index: 8;
+  width: auto;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.wb-dialog-field {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: var(--wb-fs-body);
+  color: var(--wb-secondary-text);
+}
+
+.wb-dialog-field > span:first-child {
+  justify-self: end;
+  text-align: right;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.wb-dialog-field input,
+.wb-dialog-field select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  line-height: 28px;
+}
+
+.wb-dialog-field select,
+.wb-redis-limit-box select,
+.wb-dialog-table select {
+  padding-right: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+/* The label above its field, for labels of any length. */
+.wb-dialog-field.is-above {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-bottom: 0;
+}
+
+.wb-dialog-field.is-above > span:first-child {
+  justify-self: start;
+  font-size: var(--wb-fs-caption);
+  line-height: 16px;
+  text-align: left;
+}
+
+/* Several fields whose labels may be long: their column is as wide as the
+   longest label in the current language, so none wraps and every field lines
+   up. Holds .wb-dialog-field, or a label and what belongs to it in turn. */
+.wb-dialog-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+}
+
+.wb-dialog-form > .wb-dialog-field {
+  display: contents;
+}
+
+.wb-dialog-form > :is(span, label:not(.wb-dialog-field, .wb-dialog-check)) {
+  justify-self: end;
+  color: var(--wb-secondary-text);
+  white-space: nowrap;
+}
+
+.wb-dialog-form > .wb-dialog-options {
+  grid-column: 2;
+}
+
+.wb-dialog-label {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 16px;
+}
+
+/* A row of choices about the whole job. */
+.wb-dialog-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 28px;
+}
+
+.wb-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  white-space: nowrap;
+}
+
+.wb-dialog-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  font-family: var(--wb-font-mono);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.wb-dialog-check input,
+.wb-dialog-row > input[type="checkbox"]:not(.wb-switch) {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+/* On or off, taking effect at once. */
+.wb-switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-text) 18%, transparent);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.wb-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+.wb-switch:checked {
+  background: var(--wb-accent-control);
+}
+
+.wb-switch:checked::before {
+  transform: translateX(12px);
+}
+
+.wb-switch:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+
+.wb-switch:disabled {
+  cursor: default;
+}
+
+.wb-segment {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-text) 7%, transparent);
+}
+
+.wb-segment.is-full {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  width: 100%;
+}
+
+.wb-segment button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Only its words light up: with a plate under it, it would look chosen. */
+.wb-segment button:hover:not(:disabled, .is-active) {
+  background: transparent;
+  color: var(--wb-text);
+}
+
+.wb-segment button.is-active,
+.wb-segment button.is-active:hover:not(:disabled) {
+  background: var(--wb-segment-plate);
+  color: var(--wb-text);
+  box-shadow: var(--wb-segment-plate-shadow);
+}
+
+/* How many there are behind it. */
+.wb-segment-count {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-segment button:disabled {
+  color: var(--wb-disabled);
+}
+
+.wb-segment button:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 0;
+}
+
+/* From one database to another. */
+.wb-dialog-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+  align-items: end;
+  gap: 10px;
+}
+
+.wb-dialog-route > svg {
+  margin-bottom: 6px;
+  color: var(--wb-quiet-text);
+}
+
+.wb-dialog-route-end {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wb-dialog-route-fields {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+}
+
+/* A value one can read but not change here, as high as the fields beside it. */
+.wb-dialog-fixed-value {
+  overflow: hidden;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-line);
+  border-radius: 6px;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Tools above a list ───────────────────────────────────────────────── */
+:is(.wb-dialog-header, .wb-dialog-toolbar, .wb-dialog-actions) > button:has(> svg):not(.wb-dialog-close) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-dialog-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+
+/* From here on the tools stand at the far end. */
+.wb-dialog-toolbar-end {
+  margin-left: auto;
+}
+
+.wb-dialog-count {
+  flex: 0 0 auto;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wb-dialog-search {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.wb-dialog-column > .wb-dialog-search {
+  flex: none;
+}
+
+.wb-dialog-search > svg {
+  position: absolute;
+  left: 9px;
+  color: var(--wb-quiet-text);
+  pointer-events: none;
+}
+
+.wb-dialog-search > input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px 0 29px;
+}
+
+/* ── Lists ────────────────────────────────────────────────────────────── */
+.wb-dialog-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 16px;
+  min-height: 0;
+}
+
+.wb-dialog-column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-dialog-section-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.wb-dialog-section-head > :is(strong, h3, h4) {
+  margin: 0;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  font-weight: 600;
+}
+
+.wb-dialog-section-head > span {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-dialog-section-head > span.is-problem {
+  color: var(--wb-danger);
+}
+
+.wb-dialog-section-head > button {
+  margin-left: auto;
+}
+
+.wb-dialog-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-table-surface) 76%, transparent);
+  list-style: none;
+}
+
+/* 30px, like the tables of a database home. WINDOW_ROW_HEIGHT in constants.js
+   says the same to the lists that draw only the rows in view. */
+.wb-dialog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--wb-line);
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+}
+
+/* The last one ends at the outline of its list. */
+:not(li) > .wb-dialog-row:last-child,
+li:last-child > .wb-dialog-row {
+  border-bottom-color: transparent;
+}
+
+.wb-dialog-row:hover {
+  background: var(--wb-list-hover);
+}
+
+.wb-dialog-row.is-chosen {
+  background: var(--wb-list-selected);
+}
+
+/* A row that is itself the choice: a click takes it, a tick says which. */
+button.wb-dialog-row {
+  width: 100%;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+button.wb-dialog-row:hover:not(:disabled) {
+  border-color: var(--wb-line);
+  background: var(--wb-list-hover);
+}
+
+button.wb-dialog-row:last-child:hover:not(:disabled) {
+  border-color: transparent;
+}
+
+button.wb-dialog-row.is-chosen:not(:disabled) {
+  background: var(--wb-list-selected);
+}
+
+button.wb-dialog-row:focus-visible {
+  outline-offset: -2px;
+}
+
+button.wb-dialog-row[role="radio"] > svg:first-child {
+  flex: none;
+}
+
+button.wb-dialog-row[aria-checked="false"] > svg:first-child {
+  visibility: hidden;
+}
+
+.wb-dialog-row.is-table {
+  display: grid;
+  grid-template-columns: 14px minmax(120px, 1fr) minmax(0, 1.4fr);
+}
+
+/* A name, and under it where it comes from. */
+.wb-dialog-row.is-two-line {
+  height: auto;
+  min-height: 46px;
+  padding-block: 5px;
+}
+
+.wb-dialog-row-lines {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wb-dialog-row-name,
+.wb-dialog-row-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-dialog-row-name {
+  flex: 1 1 auto;
+  font-weight: 500;
+}
+
+.wb-dialog-row-note {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+}
+
+.wb-dialog-row-note .is-warning {
+  color: var(--wb-warning-text);
+}
+
+.wb-dialog-row-note.is-problem {
+  color: var(--wb-danger);
+}
+
+/* Rows with several columns, inside a list or on the window itself. */
+.wb-dialog-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--wb-fs-body);
+}
+
+.wb-dialog-table :is(th, td) {
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--wb-line);
+  text-align: left;
+}
+
+.wb-dialog-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  background: var(--wb-dialog-surface);
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wb-dialog-table tbody > tr:last-child > :is(th, td) {
+  border-bottom-color: transparent;
+}
+
+.wb-dialog-table tbody > tr:hover > :is(th, td) {
+  background: var(--wb-list-hover);
+}
+
+.wb-dialog-table .is-number {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wb-dialog-table .is-rank {
+  width: 44px;
+  color: var(--wb-quiet-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quiet buttons: words beside a heading, an icon at the end of a row. */
+.wb-dialog-text-button,
+.wb-dialog-icon-button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--wb-secondary-text);
+}
+
+.wb-dialog-text-button {
+  height: 24px;
+  min-height: 24px;
+  margin-right: -7px;
+  padding: 0 7px;
+  font-size: var(--wb-fs-caption);
+}
+
+.wb-dialog-icon-button {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.wb-dialog-text-button:hover:not(:disabled),
+.wb-dialog-icon-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--wb-control-hover);
+  color: var(--wb-text);
+}
+
+.wb-dialog-text-button:disabled,
+.wb-dialog-icon-button:disabled {
+  color: var(--wb-disabled);
+}
+
+/* Words that lead somewhere, inside a sentence or beside the buttons. */
+.wb-dialog-link {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--wb-accent-strong);
+  font: inherit;
+}
+
+.wb-dialog-link:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-dialog-link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wb-dialog-link:disabled {
+  color: var(--wb-disabled);
+}
+
+/* ── Words ────────────────────────────────────────────────────────────── */
+.wb-dialog-hint {
+  margin: 0;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.wb-dialog-hint.is-problem {
+  color: var(--wb-danger);
+}
+
+.wb-dialog-hint.is-warning {
+  color: var(--wb-warning-text);
+}
+
+/* What is known about a thing: a name and a value to a line. */
+.wb-dialog-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: var(--wb-fs-body);
+}
+
+.wb-dialog-facts > dt {
+  color: var(--wb-secondary-text);
+}
+
+.wb-dialog-facts > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Groups of facts side by side, each under its name. */
+.wb-dialog-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 28px;
+}
+
+.wb-dialog-groups.is-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.wb-dialog-groups.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.wb-dialog-groups > section {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-dialog-groups h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  font-weight: 600;
+}
+
+.wb-dialog-groups h3 > span {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Text as a program wrote it. */
+.wb-dialog-code {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-table-surface) 76%, transparent);
+  color: var(--wb-text);
+  font-family: var(--wb-font-mono);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.5;
+}
+
+/* Several numbers in one line: what they count, then how many. */
+.wb-dialog-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+}
+
+.wb-dialog-counts b {
+  color: var(--wb-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.wb-dialog-note {
+  margin: 4px 0 8px;
+  padding-left: calc(56px + 8px);
+  color: var(--wb-muted);
+  font-size: var(--wb-fs-body);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.wb-dialog-error {
+  margin: 4px 0 8px;
+  padding-left: calc(56px + 8px);
+  color: var(--wb-danger);
+  font-size: var(--wb-fs-body);
+  overflow-wrap: anywhere;
+}
+
+/* Beside the fields of a small window they start under the fields; between
+   the sections of a larger one, at the edge. */
+.wb-dialog.is-stacked :is(.wb-dialog-note, .wb-dialog-error) {
+  margin: 0;
+  padding-left: 0;
+}
+
+.wb-dialog-empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  height: 100%;
+  min-height: 96px;
+  padding: 16px;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+  text-align: center;
+}
+
+.wb-dialog-empty.is-problem {
+  color: var(--wb-danger);
+}
+
+.wb-dialog-empty small {
+  max-width: 34ch;
+  color: var(--wb-quiet-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.45;
+}
+
+/* ── Progress ─────────────────────────────────────────────────────────── */
+.wb-dialog-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.wb-dialog-progress > p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A small window of its own, over the window that started the work. */
+.wb-progress-overlay {
+  z-index: 220;
+}
+
+.wb-progress-window {
+  display: grid;
+  gap: 12px;
+}
+
+.wb-progress-detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wb-dialog-progress > p strong {
+  color: var(--wb-text);
+  font-weight: 600;
+}
+
+.wb-dialog-progress-line {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-text) 10%, transparent);
+}
+
+.wb-dialog-progress-line > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--wb-accent-control);
+  transform: scaleX(var(--wb-dialog-progress, 0));
+  transform-origin: left center;
+  transition: transform 0.16s ease;
+}
+
+.wb-dialog-progress-line.is-indeterminate > span {
+  width: 34%;
+  transform: none;
+  animation: wb-dialog-progress-run 1.25s ease-in-out infinite;
+}
+
+@keyframes wb-dialog-progress-run {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(300%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-dialog-progress-line.is-indeterminate > span {
+    animation: none;
+  }
+
+  .wb-switch::before {
+    transition: none;
+  }
+}
+
+/* How it ended: a sentence, what goes with it, at most one thing to do. */
+.wb-dialog-outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.wb-dialog-outcome > :is(strong, p) {
+  grid-column: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.wb-dialog-outcome > strong {
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  font-weight: 600;
+}
+
+.wb-dialog-outcome > p {
+  overflow: hidden;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.wb-dialog-outcome > button {
+  display: inline-flex;
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-dialog-outcome.is-problem > strong {
+  color: var(--wb-danger);
+}
+
+/* ── Foot ─────────────────────────────────────────────────────────────── */
+.wb-dialog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.wb-dialog-actions button {
+  white-space: nowrap;
+}
+
+/* Something besides finishing, such as going back to the defaults. */
+.wb-dialog-aside-action {
+  margin-right: auto;
+}
+
+/* What the action will do, in a few quiet words. */
+.wb-dialog-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A disabled button shows no tooltip of its own; this one says why. */
+.wb-dialog-action-reason {
+  display: inline-flex;
+}
+
+.wb-dialog-primary {
+  border-color: transparent;
+  background: var(--wb-accent-control);
+  color: var(--wb-accent-control-text);
+}
+
+.wb-dialog-primary:hover:not(:disabled),
+.wb-dialog-primary:focus-visible {
+  background: var(--wb-accent-control-hover);
+}
+
+/* The click that destroys something. Under the pointer it darkens, it never greys. */
+.wb-dialog-primary.danger {
+  background: var(--wb-danger-control);
+  color: var(--wb-danger-control-text);
+}
+
+.wb-dialog-primary.danger:hover:not(:disabled),
+.wb-dialog-primary.danger:focus-visible {
+  background: var(--wb-danger-control-hover);
+}
+
+/* Not to be pressed now: grey, so that it does not pass for a second kind of button. */
+.wb-dialog-primary:disabled {
+  border-color: transparent;
+  background: var(--wb-accent-soft);
+  color: var(--wb-accent-strong);
+  cursor: not-allowed;
+  filter: saturate(0);
+}
+
+.wb-dialog-primary.danger:disabled {
+  background: var(--wb-danger-surface);
+  color: var(--wb-danger-text);
+}
+
+@media (max-width: 760px) {
+  .wb-dialog-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+}
+
+/* ── What single windows add ──────────────────────────────────────────── */
+/* Two long lists side by side: always as high as they may be, so nothing
+   jumps while one of them fills. */
+.wb-database-sync-dialog,
+.wb-table-copy-dialog {
+  height: min(640px, calc(100vh - 48px));
+}
+
+.wb-batch-export-dialog > .wb-dialog-list {
+  min-height: 240px;
+  max-height: 392px;
+}
+
+/* A ticked table stays out of the sync, so it steps back. */
+.wb-database-sync-dialog .wb-dialog-row:is(.is-checked, .is-locked) .wb-dialog-row-name {
+  color: var(--wb-secondary-text);
+}
+
+.wb-table-copy-route {
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 2fr);
+}
+
+/* Import: a segment keeps its own width; the comparison takes the window. */
+.wb-dialog.is-stacked > :is(.wb-batch-import-mode, .wb-batch-import-view) {
+  align-self: flex-start;
+}
+
+.wb-import-wizard.is-stacked {
+  width: min(720px, calc(100vw - 32px));
+}
+
+/* As large as the release workspace, and as high whatever it has to show. */
+:is(.wb-batch-import-dialog, .wb-import-wizard).is-comparison-mode {
+  width: min(1440px, calc(100vw - 32px));
+  height: min(920px, calc(100vh - 32px));
+  max-height: none;
+}
+
+:is(.wb-batch-import-dialog, .wb-import-wizard).is-comparison-mode > .wb-batch-comparison {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* While the comparison fills the app, no edge of its window looks out above it.
+   Gone once the comparison has come in (wb-table-stage-in). */
+:is(.wb-batch-import-dialog, .wb-import-wizard).is-covered {
+  visibility: hidden;
+  transition: visibility 0s 180ms;
+}
+
+.wb-batch-import-dialog > .wb-dialog-list {
+  min-height: 200px;
+}
+
+/* A message may need a second line. */
+.wb-batch-import-row {
+  display: grid;
+  grid-template-columns: 14px minmax(140px, 1fr) minmax(170px, 1fr) 64px minmax(180px, 1.25fr);
+  height: auto;
+  min-height: 34px;
+  padding-block: 3px;
+}
+
+.wb-batch-import-row > .wb-batch-import-state {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.wb-batch-import-state.is-problem {
+  color: var(--wb-danger);
+}
+
+:is(.wb-batch-import-row, .wb-import-mapping-row) > select {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 26px 0 7px;
+  font-size: var(--wb-fs-body);
+}
+
+.wb-import-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 96px 40px;
+  height: 34px;
+}
+
+.wb-import-mapping-row > input {
+  justify-self: center;
+}
+
+.wb-import-mapping-row.is-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  background: var(--wb-dialog-surface);
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+}
+
+/* A question before something happens. */
+.wb-confirm-dialog.is-stacked {
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 32px));
+}
+
+.wb-confirm-message {
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.wb-confirm-message.is-note {
+  color: var(--wb-secondary-text);
+}
+
+.wb-confirm-item-list {
+  max-height: min(216px, 36vh);
+}
+
+.wb-confirm-item-list > li {
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--wb-line);
+  color: var(--wb-text);
+  font-family: var(--wb-font-mono);
+  font-size: var(--wb-fs-body);
+  line-height: 25px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-confirm-item-list > li:last-child {
+  border-bottom-color: transparent;
+}
+
+.wb-update-dialog.is-stacked {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.wb-update-versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+}
+
+.wb-update-versions > strong {
+  color: var(--wb-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.wb-update-versions > svg {
+  align-self: center;
+  margin-inline: 2px;
+  color: var(--wb-quiet-text);
+}
+
+.wb-update-versions > small {
+  margin-left: auto;
+  font-size: var(--wb-fs-caption);
+}
+
+.wb-dialog.is-stacked > .wb-update-notes {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.wb-update-notes > h3 {
+  flex: none;
+  margin: 0;
+  font-weight: 400;
+}
+
+.wb-update-notes-list {
+  --wb-update-note-leading: 1.6;
+  gap: 8px;
+  min-height: 72px;
+  max-height: 320px;
+  padding-right: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+}
+
+.wb-update-notes-list.is-single {
+  min-height: 0;
+}
+
+.wb-update-notes-list:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+
+.wb-update-meta {
+  margin: 0;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+  line-height: 1.55;
+}
+
+.wb-update-error {
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+/* How a database is called and marked here, and the databases themselves. */
+.wb-database-display-dialog.is-stacked {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+}
+
+.wb-database-display-body {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.wb-database-display-body > section,
+.wb-db-manage-preview {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-db-manage-dialog.is-stacked {
+  width: min(460px, 92vw);
+}
+
+.wb-db-manage-preview > .wb-dialog-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Comment of a table or a column, and what a column's values mean. */
+.wb-comment-edit-dialog.is-stacked {
+  width: min(540px, calc(100vw - 28px));
+}
+
+.wb-comment-edit-dialog.is-column-mode {
+  width: min(620px, calc(100vw - 28px));
+}
+
+.wb-comment-body {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.wb-comment-meaning-box,
+.wb-comment-prose {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-comment-enum-rows {
+  display: grid;
+  gap: 6px;
+  max-height: 172px;
+  overflow-y: auto;
+}
+
+.wb-comment-enum-row {
+  display: grid;
+  grid-template-columns: 110px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--wb-secondary-text);
+}
+
+.wb-comment-enum-row.is-slot {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+
+.wb-comment-enum-row > input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.wb-comment-enum-key {
+  font-family: var(--wb-font-mono);
+}
+
+.wb-comment-slot-index {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.wb-comment-enum-tools,
+.wb-comment-sample {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.wb-comment-sample {
+  gap: 6px;
+}
+
+.wb-comment-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wb-comment-fields.is-triple {
+  grid-template-columns: minmax(0, 1fr) 132px minmax(0, 1fr);
+}
+
+.wb-comment-prose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wb-comment-prose-head > .wb-dialog-hint {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-comment-prose > textarea {
+  width: 100%;
+  min-height: 128px;
+  max-height: 420px;
+  padding: 8px 10px;
+  font-size: var(--wb-fs-body);
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.is-column-mode .wb-comment-prose > textarea {
+  min-height: 76px;
+  max-height: 180px;
+}
+
+.wb-comment-directive > code {
+  color: var(--wb-text);
+  font-family: var(--wb-font-mono);
+}
+
+.wb-table-ddl-dialog.is-stacked {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.wb-table-ddl-dialog > .wb-dialog-code {
+  flex: 1 1 auto;
+  min-height: 200px;
+  max-height: none;
+}
+
+.wb-navicat-import-dialog.is-stacked {
+  width: min(660px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 36px));
+}
+
+.wb-navicat-import-dialog > .wb-dialog-empty {
+  min-height: 200px;
+}
+
+.wb-navicat-import-dialog > .wb-dialog-empty > .wb-dialog-progress-line {
+  width: 180px;
+  margin-top: 8px;
+}
+
+.wb-navicat-import-dialog .wb-dialog-row-name > small {
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+.wb-navicat-notes {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.wb-connection-import {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-bottom: 12px;
+}
+
+.wb-dialog-test-btn.is-success:not(:disabled) {
+  color: var(--wb-success-text);
+}
+
+/* Query history: a panel along the right side, as high as the window. */
+.wb-sql-history-overlay {
+  justify-items: end;
+  align-items: stretch;
+}
+
+.wb-sql-history.is-stacked {
+  width: min(540px, 92vw);
+  max-height: none;
+  border-radius: var(--wb-radius-dialog) 0 0 var(--wb-radius-dialog);
+}
+
+.wb-sql-history-item {
+  position: relative;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.wb-sql-history-item:last-child {
+  border-bottom-color: transparent;
+}
+
+.wb-sql-history-item:hover {
+  background: var(--wb-list-hover);
+}
+
+.wb-sql-history-open,
+.wb-sql-history-open:hover:not(:disabled) {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+
+.wb-sql-history-open:focus-visible {
+  outline-offset: -2px;
+}
+
+.wb-sql-history-open > strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-sql-history-open > code {
+  display: -webkit-box;
+  overflow: hidden;
+  font-family: var(--wb-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.wb-sql-history-open b {
+  color: var(--wb-danger);
+  font-weight: 600;
+}
+
+/* What else one can do with an entry shows while one is on it, over the end
+   of its last line. */
+.wb-sql-history-actions {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  display: flex;
+  gap: 2px;
+  border-radius: 6px;
+  background: var(--wb-dialog-surface);
+  opacity: 0;
+}
+
+.wb-sql-history-item:is(:hover, :focus-within) > .wb-sql-history-actions {
+  opacity: 1;
+}
+
+.wb-sql-favorite-editor {
+  display: block;
+  width: calc(100% - 24px);
+  height: 28px;
+  margin: 8px 12px 0;
+  padding: 0 8px;
+}
+
+.wb-account-login-dialog.is-stacked {
+  width: min(400px, calc(100vw - 32px));
+}
+
+.wb-sync-templates {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.wb-sync-templates > .wb-dialog-list {
+  max-height: 122px;
+}
+
+.wb-sync-template-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-sync-template-toggle > input {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.wb-sync-template-actions {
+  display: none;
+  flex: 0 0 auto;
+}
+
+.wb-dialog-row:is(:hover, :focus-within) > .wb-sync-template-actions {
+  display: flex;
+}
+
+.wb-dialog-row:is(:hover, :focus-within) > .wb-sync-template-toggle > .wb-dialog-row-note {
+  display: none;
+}
+
+.wb-sync-template-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+}
+
+.wb-sync-template-save {
+  display: flex;
+  gap: 8px;
+}
+
+.wb-sync-template-save > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+}

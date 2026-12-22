@@ -114,12 +114,10 @@
   .wb-dbhome-table-header
 ) { background: transparent; }
 /* The home list's sticky header is part of the sheet at rest; once rows scroll
-   beneath it, it turns near-solid sheet colour (frosting the rest) so labels
-   never sit on row text. */
+   beneath it, it takes the solid sheet colour so labels never sit on row text.
+   Frosting it instead would blur the rows again on every frame of a scroll. */
 .mysql-workbench.has-wallpaper .wb-dbhome-table-surface.is-scrolled .wb-dbhome-table-header {
-  background: color-mix(in srgb, var(--wb-workspace-mist) 94%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--wb-workspace-mist);
 }
 /* The SQL library's section headings and the days of the change history follow
    the same rule. */
@@ -127,9 +125,7 @@
 .mysql-workbench.has-wallpaper .wb-thv-timeline:not(.is-scrolled) .wb-thv-day-head { background: transparent; }
 .mysql-workbench.has-wallpaper .wb-sql-library-scroll.is-scrolled .wb-sql-library-section-heading,
 .mysql-workbench.has-wallpaper .wb-thv-timeline.is-scrolled .wb-thv-day-head {
-  background: color-mix(in srgb, var(--wb-workspace-mist) 94%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--wb-workspace-mist);
 }
 /* The cell detail panel is a strip of the same sheet below the grid, divided
    by its hairline: the picture is the ambience, so its own glass card and

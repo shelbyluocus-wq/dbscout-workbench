@@ -1,13 +1,9 @@
 <script setup>
-// What an empty pane shows: the cat dozing, one eye all but closed. Between the
-// lids stand the fibres and the narrow slit of daylight. It opens as soon as
-// there is something to look at, because the content then takes this place.
-import { computed } from "vue";
+// What an empty pane shows with cat eyes switched on: the cat dozing, one eye all
+// but closed. A still picture between two lids.
 import DatabaseIris from "./DatabaseIris.vue";
 import { useWallpaper } from "../composables/useWallpaper.js";
 
-// Width of the eye from corner to corner.
-const props = defineProps({ size: { type: Number, default: 136 } });
 const { appearance } = useWallpaper();
 
 // Drawn in a box of 100 × 40: the inner corner low on the left, the outer one
@@ -22,14 +18,12 @@ const between = (points, t) => [0, 1].map((axis) => (
 const OPENING = `polygon(${[UPPER, LOWER].flatMap((edge) => (
   Array.from({ length: 20 }, (_, step) => between(edge, step / 20))
 )).map(([x, y]) => `${x.toFixed(2)}% ${((y / HEIGHT) * 100).toFixed(2)}%`).join(", ")})`;
-
-const box = computed(() => ({ width: `${props.size}px`, height: `${(props.size * HEIGHT) / 100}px` }));
 </script>
 
 <template>
-  <span class="wb-sleeping-eye" :style="box" aria-hidden="true">
+  <span class="wb-sleeping-eye" aria-hidden="true">
     <span class="wb-sleeping-eye-opening" :style="{ clipPath: OPENING }">
-      <DatabaseIris name="blackcat" color="#14a090" :dark="appearance === 'dark'" :pupil="0" :size="Math.round(size * 0.7)" />
+      <DatabaseIris place="blackcat" name="blackcat" color="#14a090" :dark="appearance === 'dark'" :pupil="0" :size="84" />
     </span>
     <svg class="wb-sleeping-eye-lids" :viewBox="`0 0 100 ${HEIGHT}`">
       <!-- The upper lid, heavier than the lower and drawn out past the corner. -->
@@ -45,8 +39,9 @@ const box = computed(() => ({ width: `${props.size}px`, height: `${(props.size *
   position: relative;
   display: block;
   flex: 0 0 auto;
+  width: 120px;
+  height: 48px;
   color: var(--wb-secondary-text);
-  animation: wb-eye-doze 0.7s var(--wb-ease-out) both;
 }
 
 .wb-sleeping-eye-opening,
@@ -69,6 +64,7 @@ const box = computed(() => ({ width: `${props.size}px`, height: `${(props.size *
   background: linear-gradient(rgba(2, 8, 8, 0.72) 24%, rgba(2, 8, 8, 0) 58%);
 }
 
+/* Two classes: a page that sizes or strokes its icons must not reach in here. */
 .wb-sleeping-eye .wb-sleeping-eye-lids {
   width: 100%;
   height: 100%;
@@ -79,19 +75,5 @@ const box = computed(() => ({ width: `${props.size}px`, height: `${(props.size *
 
 .wb-sleeping-eye-lids .is-crease {
   fill-opacity: 0.55;
-}
-
-/* It settles into its doze once. */
-@keyframes wb-eye-doze {
-  from {
-    opacity: 0;
-    transform: scaleY(1.35);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wb-sleeping-eye {
-    animation: none;
-  }
 }
 </style>

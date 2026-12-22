@@ -1,26 +1,14 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { tPlatform } from "../utils/platformLabels.js";
-import {
-  Cloud,
-  FileText,
-  FolderOpen,
-  FolderSearch,
-  HardDrive,
-  LoaderCircle,
-  Pencil,
-  Plus,
-  Trash2,
-  TriangleAlert,
-  User,
-  X,
-} from "lucide-vue-next";
+import { Cloud, FolderSearch, HardDrive, Pencil, Plus, Trash2, User } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useConfirm } from "../composables/useConfirm.js";
 import { useEscClose } from "../composables/useEscClose.js";
 import { TABLE_TRANSFER_TEMPLATE_NAME_MAX_LENGTH } from "../composables/useTableTransfer.js";
 
 import { isMacOSPlatform } from "../utils/desktopPlatform.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   transfer: { type: Object, required: true },
@@ -49,6 +37,11 @@ const STATUS_TITLES = {
 };
 
 const statusTitle = computed(() => STATUS_TITLES[dialog.status] || "");
+const STRATEGIES = [
+  { value: "theirs", label: "m_d59a850d6c4c", icon: Cloud },
+  { value: "mine", label: "m_71983c02ba0c", icon: HardDrive },
+  { value: "manual", label: "m_8350ce67f10f", icon: User },
+];
 const showLog = computed(() => dialog.status !== "idle" && dialog.logLines.length > 0);
 const logText = computed(() => dialog.logLines.join("\n"));
 
@@ -250,243 +243,186 @@ async function deleteActiveTemplate() {
   <div class="wb-dialog-overlay">
     <section
       ref="dialogRef"
-      class="wb-dialog wb-table-transfer-dialog"
+      class="wb-dialog is-stacked wb-table-transfer-dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wb-table-transfer-title"
       tabindex="-1"
     >
-      <!-- Header -->
-      <header class="wb-dialog-header wb-table-transfer-header">
-        <div>
-          <h2 id="wb-table-transfer-title">{{ t('m_510ce8f45357') }}</h2>
-          <p>{{ t('m_200516ae1204') }}</p>
+      <DialogHeader
+        title-id="wb-table-transfer-title"
+        :title="t('m_510ce8f45357')"
+        :caption="t('m_200516ae1204')"
+        :close-label="t('m_3da29c4a3338')"
+        :busy="isRunning"
+        @close="emit('close')"
+      />
+
+      <div class="wb-dialog-toolbar wb-table-transfer-templates">
+        <div class="wb-segment wb-table-transfer-tabs" role="tablist" :aria-label="t('m_fc621ca9bf0b')">
+          <template v-for="item in tabItems" :key="item.id">
+            <input
+              v-if="item.id === editingTabId"
+              v-model="nameEdit.draft"
+              v-select-on-mount
+              type="text"
+              class="wb-table-transfer-name-input"
+              :maxlength="TABLE_TRANSFER_TEMPLATE_NAME_MAX_LENGTH"
+              :placeholder="t('tableTransfer.templateName')"
+              :aria-label="t('tableTransfer.templateName')"
+              :aria-invalid="nameProblem ? 'true' : 'false'"
+              :aria-describedby="nameError ? 'wb-table-transfer-name-error' : undefined"
+              @keydown="onNameKeydown"
+              @blur="onNameBlur"
+            />
+            <button
+              v-else
+              type="button"
+              role="tab"
+              :aria-selected="item.id === activeTemplate.id"
+              class="wb-table-transfer-tab"
+              :class="{ 'is-active': item.id === activeTemplate.id }"
+              :title="templateTitle(item)"
+              :disabled="isRunning"
+              @click="transfer.setActiveTemplate(item.id)"
+              @dblclick="startRenameTemplate(item)"
+              @keydown.f2.prevent="startRenameTemplate(item)"
+            >
+              <span>{{ item.name }}</span>
+            </button>
+          </template>
         </div>
         <button
+          v-if="!nameEdit.mode"
           type="button"
-          class="wb-dialog-close"
-          :aria-label="t('m_3da29c4a3338')"
+          class="wb-dialog-text-button wb-table-transfer-add"
+          :title="t('tableTransfer.addTemplateHint')"
           :disabled="isRunning"
-          @click="emit('close')"
+          @click="startAddTemplate"
         >
-          ×
+          <Plus :size="14" aria-hidden="true" />
+          {{ t('tableTransfer.addTemplate') }}
         </button>
-      </header>
-
-      <div class="wb-table-transfer-body">
-        <!-- 模板页签 -->
-        <div class="wb-table-transfer-templates">
-          <div class="wb-table-transfer-tabs" role="tablist" :aria-label="t('m_fc621ca9bf0b')">
-            <template v-for="item in tabItems" :key="item.id">
-              <input
-                v-if="item.id === editingTabId"
-                v-model="nameEdit.draft"
-                v-select-on-mount
-                type="text"
-                class="wb-table-transfer-name-input"
-                :maxlength="TABLE_TRANSFER_TEMPLATE_NAME_MAX_LENGTH"
-                :placeholder="t('tableTransfer.templateName')"
-                :aria-label="t('tableTransfer.templateName')"
-                :aria-invalid="nameProblem ? 'true' : 'false'"
-                :aria-describedby="nameError ? 'wb-table-transfer-name-error' : undefined"
-                @keydown="onNameKeydown"
-                @blur="onNameBlur"
-              />
-              <button
-                v-else
-                type="button"
-                role="tab"
-                :aria-selected="item.id === activeTemplate.id"
-                class="wb-table-transfer-tab"
-                :class="{ 'is-active': item.id === activeTemplate.id }"
-                :title="templateTitle(item)"
-                :disabled="isRunning"
-                @click="transfer.setActiveTemplate(item.id)"
-                @dblclick="startRenameTemplate(item)"
-                @keydown.f2.prevent="startRenameTemplate(item)"
-              >
-                {{ item.name }}
-              </button>
-            </template>
-          </div>
+        <div v-if="!nameEdit.mode" class="wb-dialog-toolbar-end wb-table-transfer-template-actions">
           <button
-            v-if="!nameEdit.mode"
             type="button"
-            class="wb-table-transfer-add"
-            :title="t('tableTransfer.addTemplateHint')"
+            class="wb-dialog-icon-button"
+            :title="t('m_1bf7e836eb4c')"
+            :aria-label="t('m_1bf7e836eb4c')"
             :disabled="isRunning"
-            @click="startAddTemplate"
-          >
-            <Plus :size="14" aria-hidden="true" /> {{ t('tableTransfer.addTemplate') }}
-          </button>
-          <div v-if="!nameEdit.mode" class="wb-table-transfer-template-actions">
-            <button
-              type="button"
-              :title="t('m_1bf7e836eb4c')"
-              :disabled="isRunning"
-              @click="startRenameTemplate(activeTemplate)"
-            >
-              <Pencil :size="14" aria-hidden="true" /> {{ t('m_0d0cbac2eee5') }}
-            </button>
-            <button
-              v-if="!activeTemplate.builtIn"
-              type="button"
-              class="is-danger"
-              :title="t('m_f5a3ec56b46f')"
-              :disabled="isRunning"
-              @click="deleteActiveTemplate"
-            >
-              <Trash2 :size="14" aria-hidden="true" /> {{ t('m_2f9daa828907') }}
-            </button>
-          </div>
-        </div>
-        <p
-          v-if="nameError"
-          id="wb-table-transfer-name-error"
-          class="wb-table-transfer-name-error"
-          aria-live="polite"
-        >
-          {{ nameError }}
-        </p>
-
-        <!-- 配置项 -->
-        <div class="wb-table-transfer-form">
-          <div class="wb-table-transfer-field">
-            <span class="wb-table-transfer-label">{{ t('m_df3b0c3feaf7') }}</span>
-            <div class="wb-table-transfer-path">
-              <input
-                type="text"
-                :value="activeTemplate.scriptPath"
-                readonly
-                :placeholder="t(isMacOSPlatform() ? 'tableTransfer.macScriptHint' : 'm_c6aadb8f03ed')"
-                :aria-label="t('m_56675578a75d')"
-              />
-              <button type="button" class="wb-table-transfer-pick" :disabled="isRunning" @click="pickScript">
-                <FileText :size="15" aria-hidden="true" /> {{ t('m_b902d80b8b41') }} </button>
-              <button
-                type="button"
-                class="wb-table-transfer-browse"
-                :title="tPlatform('m_d10ec81b9024')"
-                :aria-label="t('m_d9b35c1d0873')"
-                :disabled="isRunning || !activeTemplate.scriptPath"
-                @click="browseScript"
-              >
-                <FolderSearch :size="15" aria-hidden="true" /> {{ t('m_a8c81f93f2e0') }} </button>
-            </div>
-          </div>
-          <div class="wb-table-transfer-field">
-            <span class="wb-table-transfer-label">{{ t('m_e82d96ad7002') }}</span>
-            <div class="wb-table-transfer-path">
-              <input
-                type="text"
-                :value="activeTemplate.projectRoot"
-                readonly
-                :placeholder="t('m_6ff1b0c2db35')"
-                :aria-label="t('m_6fff77983833')"
-              />
-              <button type="button" class="wb-table-transfer-pick" :disabled="isRunning" @click="pickProjectDir">
-                <FolderOpen :size="15" aria-hidden="true" /> {{ t('m_93e76151bbeb') }} </button>
-              <button
-                type="button"
-                class="wb-table-transfer-browse"
-                :title="tPlatform('m_d10ec81b9024')"
-                :aria-label="t('m_c2af1dee9520')"
-                :disabled="isRunning || !activeTemplate.projectRoot"
-                @click="browseProject"
-              >
-                <FolderSearch :size="15" aria-hidden="true" /> {{ t('m_a8c81f93f2e0') }} </button>
-            </div>
-          </div>
-          <div class="wb-table-transfer-field">
-            <label class="wb-table-transfer-label" for="wb-transfer-retention">{{ t('tableTransfer.retention') }}</label>
-            <div>
-              <div class="wb-table-transfer-retention-row">
-                <input
-                  id="wb-transfer-retention"
-                  type="number"
-                  min="0"
-                  max="3650"
-                  step="1"
-                  :value="activeTemplate.retentionDays"
-                  :disabled="isRunning"
-                  @change="transfer.updateTemplate(activeTemplate.id, { retentionDays: $event.target.value }); $event.target.value = activeTemplate.retentionDays"
-                />
-                <span class="wb-table-transfer-unit">{{ t('tableTransfer.daysUnit') }}</span>
-                <span class="wb-table-transfer-field-hint">{{ t('tableTransfer.retentionShortHint') }}</span>
-              </div>
-              <p v-if="transfer.cleanupMessage.value" role="status" class="wb-table-transfer-cleanup-error">{{ t('tableTransfer.cleanupFailed') }} {{ transfer.cleanupMessage.value }}</p>
-            </div>
-          </div>
-          <div class="wb-table-transfer-field">
-            <span class="wb-table-transfer-label">{{ t('m_60a33016fc13') }}</span>
-            <div class="wb-table-transfer-strategy" role="radiogroup" :aria-label="t('m_930b09549775')">
-              <label>
-                <input
-                  type="radio"
-                  name="wb-table-transfer-strategy"
-                  :checked="activeTemplate.conflictStrategy === 'theirs'"
-                  :disabled="isRunning"
-                  @change="setConflictStrategy('theirs')"
-                />
-                <Cloud :size="13" aria-hidden="true" /> {{ t('m_d59a850d6c4c') }} </label>
-              <label>
-                <input
-                  type="radio"
-                  name="wb-table-transfer-strategy"
-                  :checked="activeTemplate.conflictStrategy === 'mine'"
-                  :disabled="isRunning"
-                  @change="setConflictStrategy('mine')"
-                />
-                <HardDrive :size="13" aria-hidden="true" /> {{ t('m_71983c02ba0c') }} </label>
-              <label>
-                <input
-                  type="radio"
-                  name="wb-table-transfer-strategy"
-                  :checked="activeTemplate.conflictStrategy === 'manual'"
-                  :disabled="isRunning"
-                  @change="setConflictStrategy('manual')"
-                />
-                <User :size="13" aria-hidden="true" /> {{ t('m_8350ce67f10f') }} </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- 状态区 -->
-        <div v-if="dialog.status !== 'idle' || dialog.errorMessage" class="wb-table-transfer-status" :data-status="dialog.status">
-          <div class="wb-table-transfer-status-line">
-            <LoaderCircle v-if="isRunning" :size="14" class="wb-table-transfer-spin" aria-hidden="true" />
-            <TriangleAlert v-else-if="dialog.status === 'failed'" :size="14" aria-hidden="true" />
-            <strong>{{ statusTitle }}</strong>
-            <span v-if="isRunning" class="wb-table-transfer-stage">
-              {{ stageLabel }}<template v-if="dialog.stageMessage"> · {{ dialog.stageMessage }}</template>
-              <template v-if="elapsedText"> · {{ elapsedText }}</template>
-            </span>
-          </div>
-          <p v-if="dialog.errorMessage" class="wb-table-transfer-error">
-            {{ dialog.errorMessage }}
-          </p>
-          <div v-if="dialog.status === 'succeeded' && result" class="wb-table-transfer-result">
-            <span>{{ t('m_08bd6fa642d3') }}{{ result.outputDir }}</span>
-            <span>{{ t('m_37ca6a80dc6f') }}{{ result.copiedFiles }} {{ t('m_3a116815bc9d') }}</span>
-          </div>
-          <pre v-if="showLog" ref="logRef" class="wb-table-transfer-log" :aria-label="t('m_b3d188484e57')">{{ logText }}</pre>
+            @click="startRenameTemplate(activeTemplate)"
+          ><Pencil :size="14" aria-hidden="true" /></button>
+          <button
+            v-if="!activeTemplate.builtIn"
+            type="button"
+            class="wb-dialog-icon-button"
+            :title="t('m_f5a3ec56b46f')"
+            :aria-label="t('m_f5a3ec56b46f')"
+            :disabled="isRunning"
+            @click="deleteActiveTemplate"
+          ><Trash2 :size="14" aria-hidden="true" /></button>
         </div>
       </div>
+      <p v-if="nameError" id="wb-table-transfer-name-error" class="wb-dialog-hint is-problem" aria-live="polite">{{ nameError }}</p>
 
-      <!-- Footer -->
-      <footer class="wb-dialog-actions wb-table-transfer-footer">
-        <p v-if="missingRequirementHint" class="wb-table-transfer-footer-hint">
-          {{ missingRequirementHint }}
-        </p>
-        <button v-if="isRunning" type="button" @click="cancelRun">{{ t('m_15a3277ed96d') }}</button>
-        <button v-else type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
-        <span :title="runDisabledReason">
+      <div class="wb-dialog-form">
+        <span>{{ t('m_df3b0c3feaf7') }}</span>
+        <div class="wb-table-transfer-path">
+          <input
+            type="text"
+            :value="activeTemplate.scriptPath"
+            readonly
+            :title="activeTemplate.scriptPath"
+            :placeholder="t(isMacOSPlatform() ? 'tableTransfer.macScriptHint' : 'm_c6aadb8f03ed')"
+            :aria-label="t('m_56675578a75d')"
+          />
+          <button type="button" :disabled="isRunning" @click="pickScript">{{ t('m_b902d80b8b41') }}</button>
           <button
             type="button"
-            class="wb-dialog-primary"
-            :disabled="!canRun"
-            @click="start"
-          >
+            class="wb-dialog-icon-button wb-table-transfer-browse"
+            :title="tPlatform('m_d10ec81b9024')"
+            :aria-label="t('m_d9b35c1d0873')"
+            :disabled="isRunning || !activeTemplate.scriptPath"
+            @click="browseScript"
+          ><FolderSearch :size="15" aria-hidden="true" /></button>
+        </div>
+
+        <span>{{ t('m_e82d96ad7002') }}</span>
+        <div class="wb-table-transfer-path">
+          <input
+            type="text"
+            :value="activeTemplate.projectRoot"
+            readonly
+            :title="activeTemplate.projectRoot"
+            :placeholder="t('m_6ff1b0c2db35')"
+            :aria-label="t('m_6fff77983833')"
+          />
+          <button type="button" :disabled="isRunning" @click="pickProjectDir">{{ t('m_93e76151bbeb') }}</button>
+          <button
+            type="button"
+            class="wb-dialog-icon-button wb-table-transfer-browse"
+            :title="tPlatform('m_d10ec81b9024')"
+            :aria-label="t('m_c2af1dee9520')"
+            :disabled="isRunning || !activeTemplate.projectRoot"
+            @click="browseProject"
+          ><FolderSearch :size="15" aria-hidden="true" /></button>
+        </div>
+
+        <span>{{ t('m_60a33016fc13') }}</span>
+        <div class="wb-dialog-options wb-table-transfer-strategy" role="radiogroup" :aria-label="t('m_930b09549775')">
+          <label v-for="{ value, label, icon } in STRATEGIES" :key="value" class="wb-dialog-check">
+            <input
+              type="radio"
+              name="wb-table-transfer-strategy"
+              :checked="activeTemplate.conflictStrategy === value"
+              :disabled="isRunning"
+              @change="setConflictStrategy(value)"
+            />
+            <component :is="icon" :size="14" aria-hidden="true" />
+            {{ t(label) }}
+          </label>
+        </div>
+
+        <label for="wb-transfer-retention">{{ t('tableTransfer.retention') }}</label>
+        <div class="wb-table-transfer-retention">
+          <input
+            id="wb-transfer-retention"
+            type="number"
+            min="0"
+            max="3650"
+            step="1"
+            :value="activeTemplate.retentionDays"
+            :disabled="isRunning"
+            @change="transfer.updateTemplate(activeTemplate.id, { retentionDays: $event.target.value }); $event.target.value = activeTemplate.retentionDays"
+          />
+          {{ t('tableTransfer.daysUnit') }}
+          <span class="wb-dialog-hint">{{ t('tableTransfer.retentionShortHint') }}</span>
+        </div>
+      </div>
+      <p v-if="transfer.cleanupMessage.value" role="status" class="wb-dialog-hint is-problem">{{ t('tableTransfer.cleanupFailed') }} {{ transfer.cleanupMessage.value }}</p>
+
+      <template v-if="dialog.status !== 'idle' || dialog.errorMessage">
+        <div class="wb-dialog-progress" role="status">
+          <div v-if="isRunning" class="wb-dialog-progress-line is-indeterminate"><span></span></div>
+          <p class="wb-table-transfer-status-line">
+            <strong>{{ statusTitle }}</strong>
+            <template v-if="isRunning"> {{ [stageLabel, dialog.stageMessage, elapsedText].filter(Boolean).join(' · ') }}</template>
+          </p>
+        </div>
+        <p v-if="dialog.errorMessage" class="wb-dialog-hint is-problem wb-table-transfer-error">{{ dialog.errorMessage }}</p>
+        <p v-if="dialog.status === 'succeeded' && result" class="wb-dialog-hint">
+          {{ t('m_08bd6fa642d3') }}{{ result.outputDir }}<br />
+          {{ t('m_37ca6a80dc6f') }}{{ result.copiedFiles }} {{ t('m_3a116815bc9d') }}
+        </p>
+        <pre v-if="showLog" ref="logRef" class="wb-dialog-code wb-table-transfer-log" :aria-label="t('m_b3d188484e57')">{{ logText }}</pre>
+      </template>
+
+      <footer class="wb-dialog-actions">
+        <span class="wb-dialog-summary">{{ missingRequirementHint }}</span>
+        <button v-if="isRunning" type="button" @click="cancelRun">{{ t('m_15a3277ed96d') }}</button>
+        <button v-else type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
+        <span class="wb-dialog-action-reason" :title="runDisabledReason">
+          <button type="button" class="wb-dialog-primary" :disabled="!canRun" @click="start">
             {{ isRunning ? t('m_38a2d609f30b') : t('m_1e95990832d3') }}
           </button>
         </span>
@@ -496,411 +432,97 @@ async function deleteActiveTemplate() {
 </template>
 
 <style scoped>
-#wb-transfer-retention {
-  width: 78px;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--wb-border-strong);
-  border-radius: 6px;
-  background: var(--wb-cell-editor);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-  font-variant-numeric: tabular-nums;
-}
-
-.wb-table-transfer-retention-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.wb-table-transfer-unit {
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-  white-space: nowrap;
-}
-
-.wb-table-transfer-field-hint {
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  line-height: 1.4;
-}
-
-#wb-transfer-retention:disabled {
-  color: var(--wb-disabled);
-}
-
-label[for="wb-transfer-retention"] {
-  align-self: start;
-  padding-top: 7px;
-}
-
-.wb-table-transfer-cleanup-error {
-  margin: 6px 0 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-}
-
-.wb-table-transfer-cleanup-error {
-  color: var(--wb-danger-text);
-  overflow-wrap: anywhere;
-}
-
-.wb-table-transfer-dialog {
-  display: flex;
-  flex-direction: column;
-  width: 740px;
-  max-width: calc(100vw - 48px);
+.wb-table-transfer-dialog.is-stacked {
+  width: min(740px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
-  overflow: hidden;
-  /* 顶部留白收紧（全局 .wb-dialog 是 padding: 16px 18px） */
-  padding-top: 10px;
 }
 
-/* Two-line header: keep the close button level with the title, not centred
-   against the title plus description. */
-.wb-table-transfer-header {
-  align-items: flex-start;
-  margin-bottom: 8px;
-}
-
-/* 关闭按钮加大（全局是 28px / 16px 字） */
-.wb-table-transfer-header .wb-dialog-close {
-  width: 36px;
-  height: 36px;
-  margin-top: -6px;
-  font-size: 22px;
-}
-
-.wb-table-transfer-header h2 {
-  font-size: var(--wb-fs-heading);
-}
-
-.wb-table-transfer-header p {
-  font-size: var(--wb-fs-body);
-}
-
-.wb-table-transfer-body {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 0;
-  padding: 4px 16px 12px;
-  overflow: auto;
-}
-
-.wb-table-transfer-templates {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
+/* Any number of templates, on as many lines as they need. */
 .wb-table-transfer-tabs {
-  display: flex;
+  flex: 0 1 auto;
   flex-wrap: wrap;
-  gap: 6px;
   min-width: 0;
 }
 
 .wb-table-transfer-tab {
   max-width: 220px;
-  height: 30px;
-  padding: 0 14px;
+}
+
+.wb-table-transfer-tab > span {
   overflow: hidden;
-  border: 1px solid var(--wb-border-strong);
-  border-radius: 6px;
-  background: var(--wb-pane-header);
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
   text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-.wb-table-transfer-tab:hover:not(:disabled, .is-active) {
-  border-color: color-mix(in srgb, var(--wb-accent) 45%, var(--wb-border-strong));
-  color: var(--wb-text);
-}
-
-.wb-table-transfer-tab.is-active {
-  border-color: color-mix(in srgb, var(--wb-accent) 55%, var(--wb-border-strong));
-  background: var(--wb-accent-soft);
-  color: var(--wb-accent-strong);
-  font-weight: 600;
-}
-
-.wb-table-transfer-tab:disabled {
-  color: var(--wb-disabled);
-  cursor: default;
 }
 
 .wb-table-transfer-name-input {
   width: 180px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--wb-accent);
-  border-radius: 4px;
-  background: var(--wb-cell-editor);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
+  height: 24px;
+  padding: 0 8px;
 }
 
 .wb-table-transfer-name-input[aria-invalid="true"] {
   border-color: var(--wb-danger);
-  outline-color: var(--wb-danger);
-}
-
-.wb-table-transfer-add,
-.wb-table-transfer-template-actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 4px;
-  font-size: var(--wb-fs-body);
-  white-space: nowrap;
 }
 
 .wb-table-transfer-add {
-  border: 1px dashed var(--wb-border-strong);
-  background: transparent;
-  color: var(--wb-text);
-}
-
-.wb-table-transfer-add:hover:not(:disabled) {
-  border-color: var(--wb-accent);
-  background: var(--wb-accent-soft);
+  flex: none;
+  margin-right: 0;
 }
 
 .wb-table-transfer-template-actions {
   display: flex;
-  gap: 4px;
-  margin-left: auto;
+  gap: 2px;
 }
 
-.wb-table-transfer-template-actions button {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--wb-secondary-text);
-}
-
-.wb-table-transfer-template-actions button:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--wb-accent-soft);
-  color: var(--wb-text);
-}
-
-.wb-table-transfer-template-actions button.is-danger:hover:not(:disabled) {
-  color: var(--wb-danger);
-}
-
-/* Sits right under the template row; the body's 12px gap would detach it. */
-.wb-table-transfer-name-error {
-  margin: -6px 0 0;
-  color: var(--wb-danger);
-  font-size: var(--wb-fs-body);
-}
-
-/* Two-column form: the label column is as wide as the longest label in the
-   current language, so labels never wrap and every input lines up. */
-.wb-table-transfer-form {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  column-gap: 12px;
-  row-gap: 8px;
-}
-
-.wb-table-transfer-field {
-  display: contents;
-}
-
-.wb-table-transfer-label {
-  min-width: 56px;
-  font-size: var(--wb-fs-body);
-  color: var(--wb-text);
-  white-space: nowrap;
-}
-
-.wb-table-transfer-path {
-  flex: 1;
+.wb-table-transfer-path,
+.wb-table-transfer-retention {
   display: flex;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wb-table-transfer-path input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--wb-border-strong);
-  border-radius: 6px;
-  background: var(--wb-cell-editor);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-table-transfer-path button {
-  flex: none;
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid var(--wb-border-strong);
-  border-radius: 6px;
-  background: var(--wb-pane-header);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  gap: 8px;
+  min-width: 0;
 }
 
-.wb-table-transfer-pick {
-  min-width: 112px;
+.wb-table-transfer-path > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  text-overflow: ellipsis;
+}
+
+.wb-table-transfer-path > button {
+  flex: none;
 }
 
 .wb-table-transfer-browse {
-  min-width: 96px;
-  padding: 0 10px;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
 }
 
-.wb-table-transfer-path button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--wb-accent) 55%, var(--wb-border-strong));
-  background: var(--wb-control-hover);
+.wb-table-transfer-retention > input {
+  width: 64px;
+  height: 28px;
+  padding: 0 8px;
 }
 
-.wb-table-transfer-path button:disabled {
-  color: var(--wb-disabled);
-  cursor: default;
-}
-
-.wb-table-transfer-strategy {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  font-size: var(--wb-fs-body);
-  color: var(--wb-text);
-}
-
-.wb-table-transfer-strategy label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-}
-
-.wb-table-transfer-strategy input[type="radio"] {
-  margin: 0;
-  accent-color: var(--wb-accent);
-}
-
-.wb-table-transfer-strategy input[type="radio"]:focus,
-.wb-table-transfer-strategy input[type="radio"]:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
-.wb-table-transfer-status {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding: 10px;
-  overflow: hidden;
-  border: 1px solid var(--wb-border);
-  border-radius: 4px;
-  background: var(--wb-field-surface);
+.wb-table-transfer-strategy svg {
+  color: var(--wb-quiet-text);
 }
 
 .wb-table-transfer-error {
-  margin: 0;
   max-height: 7.5em;
   overflow: auto;
-  color: var(--wb-danger);
-  font-size: var(--wb-fs-body);
-  line-height: 1.5;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
-.wb-table-transfer-status[data-status="failed"] {
-  border-color: var(--wb-danger);
-}
-
-.wb-table-transfer-status-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--wb-fs-body);
-  color: var(--wb-text);
-}
-
-.wb-table-transfer-stage {
-  color: var(--wb-field-placeholder);
-}
-
-.wb-table-transfer-spin {
-  animation: wb-table-transfer-rotate 1s linear infinite;
-}
-
-@keyframes wb-table-transfer-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.wb-table-transfer-result {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--wb-fs-body);
-  color: var(--wb-text);
-  word-break: break-all;
-}
-
-.wb-table-transfer-log {
+.wb-dialog > .wb-table-transfer-log {
   flex: 1 1 auto;
   min-height: 80px;
   max-height: 220px;
-  overflow: auto;
-  padding: 2px 0 0;
-  margin: 0;
-  border: none;
-  background: transparent;
-  font-family: var(--wb-font-ui);
-  font-weight: var(--wb-font-weight-ui);
-  font-size: var(--wb-fs-body);
-  line-height: 1.6;
-  color: var(--wb-text);
+  font-family: inherit;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   user-select: text;
   contain: content;
-}
-
-.wb-table-transfer-footer {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.wb-table-transfer-footer-hint {
-  margin: 0 auto 0 0;
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  line-height: 1.4;
 }
 </style>

@@ -1,13 +1,9 @@
 <script setup>
 import { t } from "../i18n/index.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import {
-  CirclePlus,
-  Equal,
-  PencilLine,
-  Trash2,
-  TriangleAlert,
-} from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { TriangleAlert, X } from "lucide-vue-next";
+import BatchImportDiffRow from "./BatchImportDiffRow.vue";
+import { useVirtualRows } from "../composables/useVirtualRows.js";
 import { firstRealChange, isFormatOnlyChange } from "../utils/changeSemantics.js";
 import {
   claimComparisonGridIfIdle,
@@ -19,8 +15,10 @@ import {
   setActiveComparisonGrid,
   shouldHandleComparisonCellNavigation,
 } from "../utils/comparisonCellNavigation.js";
+import { describeRow, rowIdentityText, rowStateLabel } from "../utils/comparisonLabels.js";
 import { highlightSearchText, matchSearchText } from "../utils/searchMatch.js";
 import { normalizeTableFilterMode } from "../utils/tableFilterMode.js";
+import { buildPlaceholderLabelIndices } from "../utils/tableHistoryLayout.js";
 import { comparisonCellSearchText } from "../composables/useBatchComparisonSearch.js";
 import {
   COMPARISON_DETAIL_HEIGHT_STORAGE_KEY,
@@ -38,18 +36,27 @@ const props = defineProps({
   columnWidthKey: { type: String, default: "" },
   columns: { type: Array, default: () => [] },
   rows: { type: Array, default: () => [] },
+  // One of several tables under each other: as high as its first rows, and the
+  // detail of a cell only once one is picked.
+  stacked: { type: Boolean, default: false },
+  fullscreen: { type: Boolean, default: false },
   showPrimaryKeys: { type: Boolean, default: true },
   widthResetToken: { type: Number, default: 0 },
   searchQuery: { type: String, default: "" },
   searchMode: { type: String, default: "continuous" },
   activeSearchMatch: { type: Object, default: null },
 });
+// Tables under each other share one split, so that their sides stand in line.
+const paneRatio = defineModel("paneRatio", { type: Number, default: DEFAULT_COMPARISON_PANE_RATIO });
 
+const SIDES = ["after", "before"];
 const PAGE_SIZE = 200;
 const DEFAULT_COL_WIDTH = 130;
 const MIN_COL_WIDTH = 80;
 const MAX_COL_WIDTH = 600;
+// A row, and the column names above the rows; `.wb-batch-diff-row` in workbench.css.
 const ROW_HEIGHT = 29;
+const STATE_WIDTH = 29;
 const DISPLAY_LIMIT = 1000;
 const visibleCount = ref(PAGE_SIZE);
 const columnWidths = ref({});
@@ -76,13 +83,29 @@ function widthFor(column) {
   return clampWidth(columnWidths.value[column] || DEFAULT_COL_WIDTH);
 }
 
-function gridStyle(columns) {
-  const tracks = columns.map((column) => `${widthFor(column.name)}px`).join(" ");
-  return { gridTemplateColumns: tracks || "minmax(180px, 1fr)" };
-}
+const tracks = (columns) => columns.map((column) => `${widthFor(column.name)}px`).join(" ");
 
-const frozenGridStyle = computed(() => gridStyle(frozenColumns.value));
-const scrollGridStyle = computed(() => gridStyle(scrollColumns.value));
+const hasColumns = computed(() => frozenColumns.value.length + scrollColumns.value.length > 0);
+const columnGroups = computed(() => {
+  const cells = { name: "cells", columns: scrollColumns.value };
+  const pinned = { name: "pinned", columns: frozenColumns.value };
+  return {
+    after: [{ ...pinned, hasState: true }, cells],
+    before: frozenColumns.value.length ? [pinned, cells] : [cells],
+  };
+});
+const paneTracks = computed(() => {
+  const keys = tracks(frozenColumns.value);
+  const cells = tracks(scrollColumns.value);
+  return {
+    after: { "--wb-diff-pinned": `${STATE_WIDTH}px ${keys}`, "--wb-diff-cells": cells },
+    before: { "--wb-diff-pinned": keys, "--wb-diff-cells": cells },
+  };
+});
+
+function sideLabel(side) {
+  return side === "after" ? t('m_1118de4dafc8') : t('m_a9b6c69f91f2');
+}
 
 function widthStorageKey() {
   const identity = props.columnWidthKey || props.tableName;
@@ -180,7 +203,6 @@ const rootRef = ref(null);
 const splitHostRef = ref(null);
 const detailRef = ref(null);
 const detailHeight = ref(null);
-const paneRatio = ref(DEFAULT_COMPARISON_PANE_RATIO);
 const isPaneResizing = ref(false);
 
 const splitGridStyle = computed(() => comparisonSplitGridStyle(paneRatio.value));
@@ -367,9 +389,20 @@ function onDetailResizerKeydown(event) {
   saveDetailHeight();
 }
 
-const visibleRows = computed(() => props.rows.slice(0, visibleCount.value));
+const labelledRows = computed(() => new Set(
+  [...buildPlaceholderLabelIndices(props.rows, 8)].map((index) => props.rows[index]),
+));
+// Rows without columns to show them in are messages, listed as they are.
+const plainRows = computed(() => props.rows.slice(0, visibleCount.value));
 const hiddenCount = computed(() => Math.max(0, props.rows.length - visibleCount.value));
-const hoveredRowId = ref("");
+const {
+  viewportRef: afterMainRef,
+  visibleRows,
+  roomStyle,
+  onScroll: followRows,
+  readScroll: readRows,
+} = useVirtualRows(toRef(props, "rows"), { rowHeight: ROW_HEIGHT, spare: 8 });
+const beforeMainRef = ref(null);
 const selectedCell = ref(null);
 const hasSearchQuery = computed(() => Boolean(props.searchQuery.trim()));
 let searchOrigin = null;
@@ -389,62 +422,71 @@ function selectCell(row, column, side) {
   selectedCell.value = { row, column };
 }
 
-const afterStatusRef = ref(null);
-const afterFrozenRef = ref(null);
-const afterMainRef = ref(null);
-const afterHeadRef = ref(null);
-const beforeStatusRef = ref(null);
-const beforeFrozenRef = ref(null);
-const beforeMainRef = ref(null);
-const beforeHeadRef = ref(null);
-const paneRegionRefs = {
-  after: {
-    status: afterStatusRef,
-    frozen: afterFrozenRef,
-    main: afterMainRef,
-    head: afterHeadRef,
-  },
-  before: {
-    status: beforeStatusRef,
-    frozen: beforeFrozenRef,
-    main: beforeMainRef,
-    head: beforeHeadRef,
-  },
-};
-let syncingScroll = false;
-
-function setPaneRef(side, region, element) {
-  const target = paneRegionRefs[side]?.[region];
-  if (target) target.value = element;
+function setPaneRef(side, element) {
+  (side === "after" ? afterMainRef : beforeMainRef).value = element;
 }
 
-function verticalRegions() {
-  return [
-    afterStatusRef.value,
-    afterFrozenRef.value,
-    afterMainRef.value,
-    beforeStatusRef.value,
-    beforeFrozenRef.value,
-    beforeMainRef.value,
-  ].filter(Boolean);
+// The sides scroll as one, so one scrollbar at the far right is enough. That of
+// the left side, which would stand in the middle, is pushed out of its pane.
+const scrollbarWidth = ref(0);
+const leftPaneStyle = computed(() => (
+  scrollbarWidth.value ? { marginRight: `${-scrollbarWidth.value}px` } : undefined
+));
+watch(beforeMainRef, (element) => {
+  if (element) scrollbarWidth.value = element.offsetWidth - element.clientWidth;
+}, { flush: "post" });
+
+// Where the other side was last put. Its own scroll event for that comes a frame
+// later and must not pull back the side that has been scrolled on since.
+const placed = new WeakMap();
+const placeOf = (element) => `${element.scrollTop},${element.scrollLeft}`;
+
+function place(element, { top, left }) {
+  if (!element) return;
+  const before = placeOf(element);
+  if (top !== undefined) element.scrollTop = top;
+  if (left !== undefined) element.scrollLeft = left;
+  if (placeOf(element) !== before) placed.set(element, placeOf(element));
 }
 
 function handlePaneScroll(event) {
-  if (syncingScroll) return;
-  syncingScroll = true;
-  const source = event.target;
-  for (const element of verticalRegions()) {
-    if (element !== source) element.scrollTop = source.scrollTop;
-  }
-  if (source === afterMainRef.value || source === beforeMainRef.value) {
-    const otherMain = source === afterMainRef.value ? beforeMainRef.value : afterMainRef.value;
-    if (otherMain) otherMain.scrollLeft = source.scrollLeft;
-  }
-  if (afterHeadRef.value) afterHeadRef.value.scrollLeft = afterMainRef.value?.scrollLeft ?? 0;
-  if (beforeHeadRef.value) beforeHeadRef.value.scrollLeft = beforeMainRef.value?.scrollLeft ?? 0;
-  requestAnimationFrame(() => {
-    syncingScroll = false;
+  const source = event.currentTarget;
+  if (placed.get(source) === placeOf(source)) return;
+  placed.delete(source);
+  place(source === afterMainRef.value ? beforeMainRef.value : afterMainRef.value, {
+    top: source.scrollTop,
+    left: source.scrollLeft,
   });
+  followRows();
+  markPointedRow();
+}
+
+function putPanes(top, left) {
+  // The first side says how far it goes; the other one follows it.
+  place(afterMainRef.value, { top, left });
+  place(beforeMainRef.value, { top: afterMainRef.value?.scrollTop ?? top, left });
+  readRows();
+}
+
+// The row under the pointer is marked on both sides by a bar that moves. Telling
+// the rows about it would draw them anew with every move of the pointer.
+const pointedRow = ref(-1);
+const pointedRowStyle = computed(() => (
+  pointedRow.value >= 0 && pointedRow.value < props.rows.length
+    ? { transform: `translateY(${pointedRow.value * ROW_HEIGHT}px)` }
+    : { opacity: 0 }
+));
+let pointer = null;
+
+function pointAtRow(event) {
+  pointer = event ? { strip: event.currentTarget, y: event.clientY } : null;
+  markPointedRow();
+}
+
+function markPointedRow() {
+  pointedRow.value = pointer
+    ? Math.floor((pointer.y - pointer.strip.getBoundingClientRect().top) / ROW_HEIGHT)
+    : -1;
 }
 
 function horizontalOffset(columnName) {
@@ -456,35 +498,38 @@ function horizontalOffset(columnName) {
   return offset;
 }
 
-function scrollToCell(row, rowIndex, columnName, { align = "start" } = {}) {
+function scrollToCell(row, rowIndex, columnName, { align = "start", select = true } = {}) {
   if (!row || rowIndex < 0 || !columnName) return false;
-  activateGrid();
-  if (rowIndex + 1 > visibleCount.value) {
-    visibleCount.value = Math.min(props.rows.length, rowIndex + 21);
+  if (select) {
+    activateGrid();
+    selectedCell.value = { row, column: columnName };
   }
-  selectedCell.value = { row, column: columnName };
   nextTick(() => {
-    const top = rowIndex * ROW_HEIGHT;
-    for (const element of verticalRegions()) {
-      element.scrollTop = align === "nearest"
-        ? nearestScrollStart(element.scrollTop, element.clientHeight, top, ROW_HEIGHT)
-        : top;
-    }
+    const main = afterMainRef.value;
+    if (!main) return;
+    const rowTop = rowIndex * ROW_HEIGHT;
+    const top = align === "nearest"
+      ? nearestScrollStart(main.scrollTop, main.clientHeight - ROW_HEIGHT, rowTop, ROW_HEIGHT)
+      : rowTop;
+    let left;
     if (scrollColumns.value.some((column) => column.name === columnName)) {
-      const left = horizontalOffset(columnName);
-      const width = widthFor(columnName);
-      for (const element of [afterMainRef.value, beforeMainRef.value]) {
-        if (!element) continue;
-        element.scrollLeft = align === "nearest"
-          ? nearestScrollStart(element.scrollLeft, element.clientWidth, left, width)
-          : left;
+      left = horizontalOffset(columnName);
+      if (align === "nearest") {
+        left = nearestScrollStart(main.scrollLeft, columnRoom(), left, widthFor(columnName));
       }
-      const syncedLeft = afterMainRef.value?.scrollLeft ?? beforeMainRef.value?.scrollLeft ?? left;
-      if (afterHeadRef.value) afterHeadRef.value.scrollLeft = syncedLeft;
-      if (beforeHeadRef.value) beforeHeadRef.value.scrollLeft = syncedLeft;
     }
+    putPanes(top, left);
   });
   return true;
+}
+
+// What the narrower side has left for the columns that scroll.
+function columnRoom() {
+  const keys = frozenColumns.value.reduce((sum, column) => sum + widthFor(column.name), 0);
+  return Math.min(
+    (afterMainRef.value?.clientWidth || 0) - keys - STATE_WIDTH,
+    (beforeMainRef.value?.clientWidth || 0) - keys,
+  );
 }
 
 function scrollToFirstChange() {
@@ -492,10 +537,11 @@ function scrollToFirstChange() {
   const target = firstRealChange(rows);
   if (!target) {
     selectedCell.value = null;
+    nextTick(() => putPanes(0, 0));
     return;
   }
   const { row, rowIndex, columnName } = target;
-  scrollToCell(row, rowIndex, columnName);
+  scrollToCell(row, rowIndex, columnName, { select: !props.stacked });
 }
 
 function searchMatchRowIndex(match) {
@@ -516,8 +562,8 @@ function captureSearchOrigin() {
   searchOrigin = {
     selectedRowId: selectedCell.value?.row?.id,
     selectedColumn: selectedCell.value?.column || "",
-    scrollTop: afterMainRef.value?.scrollTop ?? beforeMainRef.value?.scrollTop ?? 0,
-    scrollLeft: afterMainRef.value?.scrollLeft ?? beforeMainRef.value?.scrollLeft ?? 0,
+    scrollTop: afterMainRef.value?.scrollTop ?? 0,
+    scrollLeft: afterMainRef.value?.scrollLeft ?? 0,
   };
 }
 
@@ -544,22 +590,10 @@ function restoreSearchOrigin() {
   searchOrigin = null;
   if (!origin) return;
   const rowIndex = props.rows.findIndex((row) => row.id === origin.selectedRowId);
-  if (rowIndex >= 0 && origin.selectedColumn) {
-    if (rowIndex + 1 > visibleCount.value) {
-      visibleCount.value = Math.min(props.rows.length, rowIndex + 21);
-    }
-    selectedCell.value = { row: props.rows[rowIndex], column: origin.selectedColumn };
-  } else {
-    selectedCell.value = null;
-  }
-  nextTick(() => {
-    for (const element of verticalRegions()) element.scrollTop = origin.scrollTop;
-    for (const element of [afterMainRef.value, beforeMainRef.value]) {
-      if (element) element.scrollLeft = origin.scrollLeft;
-    }
-    if (afterHeadRef.value) afterHeadRef.value.scrollLeft = origin.scrollLeft;
-    if (beforeHeadRef.value) beforeHeadRef.value.scrollLeft = origin.scrollLeft;
-  });
+  selectedCell.value = rowIndex >= 0 && origin.selectedColumn
+    ? { row: props.rows[rowIndex], column: origin.selectedColumn }
+    : null;
+  nextTick(() => putPanes(origin.scrollTop, origin.scrollLeft));
 }
 
 onMounted(() => {
@@ -576,9 +610,39 @@ onMounted(() => {
   });
 });
 
+function isRowInView(rowIndex) {
+  const { scrollTop = 0, clientHeight = 0 } = afterMainRef.value || {};
+  const top = rowIndex * ROW_HEIGHT - scrollTop;
+  return rowIndex >= 0 && top > -ROW_HEIGHT && top < clientHeight - ROW_HEIGHT;
+}
+
+// More rows of the table were read, or it got more or less room, maybe in
+// another place of the page, which would forget how far it was scrolled. The
+// picked cell, else the first change, stays in view if it was.
+function keepPlace(stacked, wasStacked) {
+  const { scrollTop, scrollLeft } = afterMainRef.value || {};
+  const first = firstRealChange(props.rows);
+  const target = selectedCell.value || (first && { row: first.row, column: first.columnName });
+  const rowIndex = target ? props.rows.findIndex((row) => row.id === target.row.id) : -1;
+  const inView = isRowInView(rowIndex);
+  if (stacked && !wasStacked) selectedCell.value = null;
+  // On its own, a table shows the detail of that cell at once.
+  if (!stacked && wasStacked && inView) selectedCell.value = target;
+  nextTick(() => {
+    putPanes(scrollTop, scrollLeft);
+    if (inView) scrollToCell(target.row, rowIndex, target.column, { align: "nearest", select: false });
+  });
+}
+
 watch(
-  () => props.rows,
-  () => {
+  [() => props.rows, () => props.stacked, () => props.fullscreen],
+  ([rows, stacked], [previousRows, wasStacked]) => {
+    const goesOn = rows === previousRows
+      || (previousRows.length > 0 && rows.length > previousRows.length && rows[0] === previousRows[0]);
+    if (goesOn) {
+      keepPlace(stacked, wasStacked);
+      return;
+    }
     visibleCount.value = PAGE_SIZE;
     if (hasSearchQuery.value) {
       const selectedRowId = selectedCell.value?.row?.id;
@@ -617,29 +681,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onComparisonKeydown);
   clearActiveComparisonGrid(rootRef.value);
 });
-
-function statusLabel(status) {
-  if (status === "inserted") return "新增";
-  if (status === "updated") return "修改";
-  if (status === "deleted") return "删除";
-  if (status === "unchanged") return "未变化";
-  return "异常";
-}
-
-function identityText(row) {
-  const entries = Object.entries(row.identity || {});
-  if (!entries.length) return row.row ? `Excel 第 ${row.row} 行` : "—";
-  return entries.map(([key, value]) => `${key}=${value}`).join(" · ");
-}
-
-function locationText(row) {
-  if (row.status === "deleted") return "数据库现有行";
-  return row.row ? `Excel 第 ${row.row} 行` : "";
-}
-
-function rowTitle(row) {
-  return [statusLabel(row.status), identityText(row), locationText(row)].filter(Boolean).join(" · ");
-}
 
 const changedColumnCache = new WeakMap();
 function changedColumns(row) {
@@ -705,193 +746,94 @@ function cellSearchResult(row, column, side) {
   return result;
 }
 
-function isActiveSearchCell(row, column) {
+function describeCell(row, column, side) {
+  const { html, matched } = cellSearchResult(row, column, side);
+  const { changed, text } = cell(row, column, side);
+  return { html, matched, changed, title: text };
+}
+
+function currentMatchColumn(row) {
   const match = props.activeSearchMatch;
-  if (!match || match.columnName !== column) return false;
-  return match.row === row || match.rowId === row.id;
+  return match && (match.row === row || match.rowId === row.id) ? match.columnName : "";
 }
 
 function hasSide(row, side) {
   if (side === "after") return row.status !== "deleted";
   return row.status !== "inserted";
 }
-
-function placeholderText(side) {
-  return side === "after" ? "Excel 中不存在该行（同步后删除）" : "数据库中不存在该行（同步后新增）";
-}
 </script>
 
 <template>
-  <div ref="rootRef" class="wb-batch-diff" @pointerdown="activateGrid">
-    <template v-if="normalizedColumns.length">
-      <div
-        ref="splitHostRef"
-        class="wb-batch-diff-split-host"
-        :class="{ 'is-pane-resizing': isPaneResizing }"
-      >
-      <div class="wb-batch-diff-heads" :style="splitGridStyle">
-        <div v-for="side in ['after', 'before']" :key="side" class="wb-batch-diff-pane-head" :class="{ 'is-before': side === 'before' }">
-          <div class="wb-batch-diff-caption" :class="`is-${side}`">
-            {{ side === "after" ? t('m_1118de4dafc8') : t('m_a9b6c69f91f2') }}
-          </div>
-          <div class="wb-batch-diff-headrow">
-            <span class="wb-batch-diff-status-head" aria-hidden="true"></span>
-            <div v-if="frozenColumns.length" class="wb-batch-diff-frozen-cols" :style="frozenGridStyle">
-              <span v-for="column in frozenColumns" :key="`${side}:${column.name}`" class="wb-batch-diff-col" :title="column.name">
-                {{ column.name }}
-                <i
-                  role="separator"
-                  tabindex="0"
-                  aria-orientation="vertical"
-                  :aria-label="`调整 ${column.name} 列宽`"
-                  :aria-valuemin="MIN_COL_WIDTH"
-                  :aria-valuemax="MAX_COL_WIDTH"
-                  :aria-valuenow="widthFor(column.name)"
-                  :title="t('m_3d2777fc846a')"
-                  @pointerdown.stop.prevent="beginColumnResize(column.name, $event)"
-                  @dblclick.stop.prevent="autoFitColumn(column.name)"
-                  @keydown="resizeColumnWithKeyboard(column.name, $event)"
-                ></i>
-              </span>
-            </div>
-            <div :ref="(element) => setPaneRef(side, 'head', element)" class="wb-batch-diff-cols">
-              <div class="wb-batch-diff-col-row" :style="scrollGridStyle">
-                <span v-for="column in scrollColumns" :key="`${side}:${column.name}`" class="wb-batch-diff-col" :title="column.name">
-                  {{ column.name }}
-                  <i
-                    role="separator"
-                    tabindex="0"
-                    aria-orientation="vertical"
-                    :aria-label="`调整 ${column.name} 列宽`"
-                    :aria-valuemin="MIN_COL_WIDTH"
-                    :aria-valuemax="MAX_COL_WIDTH"
-                    :aria-valuenow="widthFor(column.name)"
-                    :title="t('m_3d2777fc846a')"
-                    @pointerdown.stop.prevent="beginColumnResize(column.name, $event)"
-                    @dblclick.stop.prevent="autoFitColumn(column.name)"
-                    @keydown="resizeColumnWithKeyboard(column.name, $event)"
-                  ></i>
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
+  <div ref="rootRef" class="wb-batch-diff" :class="{ 'is-stacked': stacked }" @pointerdown="activateGrid">
+    <div
+      v-if="hasColumns"
+      ref="splitHostRef"
+      class="wb-batch-diff-split-host"
+      :class="{ 'is-pane-resizing': isPaneResizing }"
+    >
       <div class="wb-batch-diff-body" :style="splitGridStyle">
-        <div v-for="side in ['after', 'before']" :key="side" class="wb-batch-diff-pane" :class="`is-${side}`">
+        <div
+          v-for="side in SIDES"
+          :key="side"
+          class="wb-batch-diff-pane"
+          :class="`is-${side}`"
+          :style="paneTracks[side]"
+        >
+          <div class="wb-batch-diff-caption">{{ sideLabel(side) }}</div>
           <div
-            :ref="(element) => setPaneRef(side, 'status', element)"
-            class="wb-batch-diff-status"
-            @scroll="handlePaneScroll"
-            @mouseleave="hoveredRowId = ''"
-          >
-            <div class="wb-batch-diff-strip is-status-strip">
-              <div
-                v-for="row in visibleRows"
-                :key="row.id"
-                class="wb-batch-diff-row"
-                :class="[`is-${row.status}`, { 'is-hover': hoveredRowId === row.id }]"
-                :title="rowTitle(row)"
-                @mouseenter="hoveredRowId = row.id"
-              >
-                <span class="wb-batch-diff-status-cell">
-                  <CirclePlus v-if="row.status === 'inserted'" :size="13" aria-hidden="true" />
-                  <PencilLine v-else-if="row.status === 'updated'" :size="13" aria-hidden="true" />
-                  <Trash2 v-else-if="row.status === 'deleted'" :size="13" aria-hidden="true" />
-                  <Equal v-else-if="row.status === 'unchanged'" :size="13" aria-hidden="true" />
-                  <TriangleAlert v-else :size="13" aria-hidden="true" />
-                  <span class="wb-visually-hidden">{{ statusLabel(row.status) }}</span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div
-            v-if="frozenColumns.length"
-            :ref="(element) => setPaneRef(side, 'frozen', element)"
-            class="wb-batch-diff-frozen"
-            @scroll="handlePaneScroll"
-            @mouseleave="hoveredRowId = ''"
-          >
-            <div class="wb-batch-diff-strip is-frozen-strip">
-              <div
-                v-for="row in visibleRows"
-                :key="row.id"
-                class="wb-batch-diff-row"
-                :class="[`is-${row.status}`, { 'is-hover': hoveredRowId === row.id }]"
-                :style="frozenGridStyle"
-                @mouseenter="hoveredRowId = row.id"
-              >
-                <span v-if="row.status === 'error'" class="wb-batch-diff-cell is-error-frozen"></span>
-                <span v-else-if="!hasSide(row, side)" class="wb-batch-diff-cell is-placeholder-frozen">—</span>
-                <span
-                  v-for="column in frozenColumns"
-                  v-else
-                  :key="`${side}:${column.name}`"
-                  class="wb-batch-diff-cell"
-                  :class="[
-                    `is-${side}`,
-                    {
-                      'is-changed': cell(row, column.name, side).changed,
-                      'is-selected': selectedCell?.row.id === row.id && selectedCell?.column === column.name,
-                      'is-search-match': cellSearchResult(row, column.name, side).matched,
-                      'is-search-current': isActiveSearchCell(row, column.name)
-                        && cellSearchResult(row, column.name, side).matched,
-                    },
-                  ]"
-                  :title="cell(row, column.name, side).text"
-                  @click="selectCell(row, column.name, side)"
-                  v-html="cellSearchResult(row, column.name, side).html"
-                ></span>
-              </div>
-            </div>
-          </div>
-
-          <div
-            :ref="(element) => setPaneRef(side, 'main', element)"
+            :ref="(element) => setPaneRef(side, element)"
             class="wb-batch-diff-main"
-            @scroll="handlePaneScroll"
-            @mouseleave="hoveredRowId = ''"
+            :style="side === 'after' ? leftPaneStyle : undefined"
+            @scroll.passive="handlePaneScroll"
           >
-            <div class="wb-batch-diff-strip">
+            <div class="wb-batch-diff-sheet">
+              <div class="wb-batch-diff-headrow">
+                <div v-for="group in columnGroups[side]" :key="group.name" :class="`wb-batch-diff-${group.name}`">
+                  <span v-if="group.hasState" aria-hidden="true"></span>
+                  <span v-for="column in group.columns" :key="column.name" class="wb-batch-diff-col" :title="column.name">
+                    {{ column.name }}
+                    <i
+                      role="separator"
+                      tabindex="0"
+                      aria-orientation="vertical"
+                      :aria-label="t('comparison.resizeColumn', { column: column.name })"
+                      :aria-valuemin="MIN_COL_WIDTH"
+                      :aria-valuemax="MAX_COL_WIDTH"
+                      :aria-valuenow="widthFor(column.name)"
+                      :title="t('m_3d2777fc846a')"
+                      @pointerdown.stop.prevent="beginColumnResize(column.name, $event)"
+                      @dblclick.stop.prevent="autoFitColumn(column.name)"
+                      @keydown="resizeColumnWithKeyboard(column.name, $event)"
+                    ></i>
+                  </span>
+                </div>
+              </div>
               <div
-                v-for="row in visibleRows"
-                :key="row.id"
-                class="wb-batch-diff-row"
-                :class="[`is-${row.status}`, { 'is-hover': hoveredRowId === row.id }]"
-                :style="scrollGridStyle"
-                @mouseenter="hoveredRowId = row.id"
+                class="wb-batch-diff-strip"
+                :style="roomStyle"
+                @pointermove="pointAtRow"
+                @pointerleave="pointAtRow(null)"
               >
-                <span v-if="row.status === 'error'" class="wb-batch-diff-cell is-error-text">{{ side === "after" ? row.error : "" }}</span>
-                <span v-else-if="!hasSide(row, side)" class="wb-batch-diff-cell is-placeholder-row">— {{ placeholderText(side) }} —</span>
-                <span v-else-if="!scrollColumns.length" class="wb-batch-diff-cell is-placeholder-row">{{ t('m_3b9cfdf1328e') }}</span>
-                <span
-                  v-for="column in scrollColumns"
-                  v-else
-                  :key="`${side}:${column.name}`"
-                  class="wb-batch-diff-cell"
-                  :class="[
-                    `is-${side}`,
-                    {
-                      'is-changed': cell(row, column.name, side).changed,
-                      'is-selected': selectedCell?.row.id === row.id && selectedCell?.column === column.name,
-                      'is-search-match': cellSearchResult(row, column.name, side).matched,
-                      'is-search-current': isActiveSearchCell(row, column.name)
-                        && cellSearchResult(row, column.name, side).matched,
-                    },
-                  ]"
-                  :title="cell(row, column.name, side).text"
-                  @click="selectCell(row, column.name, side)"
-                  v-html="cellSearchResult(row, column.name, side).html"
-                ></span>
+                <BatchImportDiffRow
+                  v-for="row in visibleRows"
+                  :key="row.id"
+                  :row="row"
+                  :side="side"
+                  :groups="columnGroups[side]"
+                  :labelled="row.status === 'error' || labelledRows.has(row)"
+                  :selected-column="selectedCell?.row.id === row.id ? selectedCell.column : ''"
+                  :current-column="currentMatchColumn(row)"
+                  :describe-cell="describeCell"
+                  @select="selectCell(row, $event, side)"
+                />
+                <i class="wb-batch-diff-pointed" :style="pointedRowStyle" aria-hidden="true"></i>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <div ref="detailRef" class="wb-batch-diff-detail" :style="detailPanelStyle">
+      <div v-if="!stacked || selectedCell" ref="detailRef" class="wb-batch-diff-detail" :style="detailPanelStyle">
         <div
           class="wb-batch-diff-detail-resizer"
           role="separator"
@@ -903,27 +845,28 @@ function placeholderText(side) {
           @dblclick="resetDetailHeight"
           @keydown="onDetailResizerKeydown"
         ></div>
-        <header class="wb-batch-diff-detail-header">
-          <template v-if="selectedCell">
+        <template v-if="selectedCell">
+          <header class="wb-dialog-section-head wb-batch-diff-detail-header">
             <strong>{{ selectedCell.column }}</strong>
-            <span>{{ identityText(selectedCell.row) }} · {{ locationText(selectedCell.row) }}</span>
-            <button type="button" :aria-label="t('m_4c881b28045b')" @click="selectedCell = null">×</button>
-          </template>
-          <span v-else class="wb-batch-diff-detail-hint">{{ t('m_dd1843e49dd2') }}</span>
-        </header>
-        <div v-if="selectedCell" class="wb-batch-diff-detail-panes" :style="splitGridStyle">
-          <section v-if="hasSide(selectedCell.row, 'after')">
-            <label>{{ t('m_1118de4dafc8') }}</label>
-            <pre v-html="cellSearchResult(selectedCell.row, selectedCell.column, 'after').fullHtml"></pre>
-          </section>
-          <section v-if="hasSide(selectedCell.row, 'before')">
-            <label>{{ t('m_a9b6c69f91f2') }}</label>
-            <pre v-html="cellSearchResult(selectedCell.row, selectedCell.column, 'before').fullHtml"></pre>
-          </section>
-        </div>
-        <div v-else class="wb-batch-diff-detail-panes is-empty">
-          <p>{{ t('m_3085ccddc0f2') }}</p>
-        </div>
+            <span>{{ describeRow(selectedCell.row, { state: false }) }}</span>
+            <button
+              type="button"
+              class="wb-dialog-icon-button"
+              :aria-label="t('m_4c881b28045b')"
+              :title="t('m_4c881b28045b')"
+              @click="selectedCell = null"
+            >
+              <X :size="14" aria-hidden="true" />
+            </button>
+          </header>
+          <div class="wb-batch-diff-detail-panes" :style="splitGridStyle">
+            <section v-for="side in SIDES.filter((name) => hasSide(selectedCell.row, name))" :key="side">
+              <label>{{ sideLabel(side) }}</label>
+              <pre v-html="cellSearchResult(selectedCell.row, selectedCell.column, side).fullHtml"></pre>
+            </section>
+          </div>
+        </template>
+        <p v-else class="wb-dialog-empty wb-batch-diff-detail-hint">{{ t('m_dd1843e49dd2') }}</p>
       </div>
       <div
         class="wb-batch-diff-pane-resizer"
@@ -940,17 +883,21 @@ function placeholderText(side) {
         @dblclick.stop.prevent="resetPaneRatio"
         @keydown="onPaneResizerKeydown"
       ></div>
-      </div>
-    </template>
-
-    <div v-else class="wb-batch-diff-plain">
-      <p v-for="row in visibleRows" :key="row.id" :class="`is-${row.status}`">
-        <TriangleAlert v-if="row.status === 'error'" :size="13" aria-hidden="true" />
-        <strong>{{ statusLabel(row.status) }}</strong>
-        <span>{{ row.status === "error" ? row.error : identityText(row) }}</span>
-      </p>
     </div>
 
-    <button v-if="hiddenCount" type="button" class="wb-batch-diff-more" @click="visibleCount += PAGE_SIZE"> {{ t('m_51a5f415b032') }} {{ hiddenCount }} {{ t('m_34265e57698b') }} </button>
+    <p v-else-if="normalizedColumns.length" class="wb-dialog-empty">{{ t('m_3b9cfdf1328e') }}</p>
+
+    <template v-else>
+      <ul class="wb-batch-diff-messages">
+        <li v-for="row in plainRows" :key="row.id">
+          <TriangleAlert v-if="row.status === 'error'" :size="13" aria-hidden="true" />
+          <strong>{{ rowStateLabel(row.status) }}</strong>
+          <span>{{ row.status === "error" ? row.error : rowIdentityText(row) }}</span>
+        </li>
+      </ul>
+      <button v-if="hiddenCount" type="button" class="wb-dialog-link wb-batch-diff-more" @click="visibleCount += PAGE_SIZE">
+        {{ t("comparison.showMore", { count: hiddenCount }) }}
+      </button>
+    </template>
   </div>
 </template>

@@ -11,7 +11,6 @@ const props = defineProps({
   platform: { type: Object, required: true },
   fieldKey: { type: String, required: true },
   label: { type: String, required: true },
-  target: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   browseKind: { type: String, default: "folder" },
   hint: { type: String, default: "" },
@@ -31,15 +30,12 @@ function browse() {
 </script>
 
 <template>
-  <div class="wb-rf-route-node" :class="{ 'is-target': target, 'is-editable': Boolean(workspace) }">
-    <span>
-      <slot name="icon" />
-      {{ label }}
-    </span>
+  <div class="wb-dialog-route-end">
+    <span class="wb-dialog-label">{{ label }}</span>
     <div v-if="workspace" class="wb-rf-path-field">
       <input
         :value="platform[fieldKey]"
-        class="wb-rf-input wb-rf-code"
+        class="wb-rf-input"
         :disabled="disabled"
         spellcheck="false"
         :aria-label="label"
@@ -48,15 +44,15 @@ function browse() {
       />
       <button
         type="button"
-        class="wb-rf-btn is-small"
+        class="wb-rf-btn"
         :disabled="disabled"
         :data-release-browse="fieldKey"
         @click="browse"
       >
-        <FolderOpen :size="13" aria-hidden="true" />{{ t('releaseFlow.platformEditor.browse') }}
+        <FolderOpen :size="14" aria-hidden="true" />{{ t('releaseFlow.platformEditor.browse') }}
       </button>
     </div>
-    <strong v-else class="wb-rf-code">{{ platform[fieldKey] }}</strong>
-    <p v-if="hint" class="wb-rf-route-hint wb-rf-code">{{ hint }}</p>
+    <span v-else class="wb-dialog-fixed-value">{{ platform[fieldKey] }}</span>
+    <p v-if="hint" class="wb-dialog-hint">{{ hint }}</p>
   </div>
 </template>

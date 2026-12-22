@@ -58,8 +58,9 @@ const DIRECTION_ICONS = Object.freeze({ outgoing: ArrowUpRight, incoming: ArrowD
 
 const rejected = computed(() => props.relation.status === "rejected");
 const actionable = computed(() => relationIsActionable(props.relation));
-// Confirmed relations are the norm; only the exceptions carry a pill.
-const showStatus = computed(() => !rejected.value && props.relation.status !== "confirmed");
+// Confirmed relations are the norm; only the exceptions carry a pill. The
+// review dialog lists them by status and says it above them.
+const showStatus = computed(() => !props.detailed && !rejected.value && props.relation.status !== "confirmed");
 // The title reads source → target; each end's field carries its comment.
 function titleEnd(text, table, column) {
   return {
@@ -184,7 +185,8 @@ function onRowClick(event) {
       </button>
     </div>
     <div v-else-if="actionable" class="wb-relation-card-actions">
-      <button type="button" class="wb-relation-card-action is-confirm" :disabled="busy" @click="emit('review', 'confirmed')">
+      <!-- The one filled button of the review dialog is at its foot. -->
+      <button type="button" class="wb-relation-card-action" :class="{ 'is-confirm': !detailed }" :disabled="busy" @click="emit('review', 'confirmed')">
         <Check :size="12" aria-hidden="true" />{{ t('relations.action.confirm') }}
       </button>
       <button type="button" class="wb-relation-card-action" :disabled="busy" @click="emit('review', 'rejected')">
@@ -227,24 +229,18 @@ function onRowClick(event) {
 }
 
 .wb-relation-card.is-detailed {
-  gap: 8px;
-  padding: 10px 12px 10px 12px;
-  border: 1px solid var(--wb-border);
-  border-radius: 8px;
-  background: var(--wb-field-surface);
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--wb-line);
+  border-radius: 0;
+}
+
+.wb-relation-card.is-detailed:last-child {
+  border-bottom-color: transparent;
 }
 
 .wb-relation-card.is-detailed:hover {
-  background: var(--wb-field-surface);
-}
-
-/* A card has an outline to say it with. */
-.wb-relation-card.is-detailed.needs-review {
-  border-color: color-mix(in srgb, var(--wb-warning-text) 38%, var(--wb-border));
-}
-
-.wb-relation-card.is-detailed.needs-review.is-conflict {
-  border-color: color-mix(in srgb, var(--wb-danger) 42%, var(--wb-border));
+  background: transparent;
 }
 
 .wb-relation-card.is-detailed.needs-review::before {
@@ -421,11 +417,6 @@ function onRowClick(event) {
   flex-wrap: wrap;
   gap: 6px;
   margin-left: 22px;
-}
-
-.wb-relation-card.is-detailed .wb-relation-card-actions {
-  justify-content: flex-end;
-  margin-left: 0;
 }
 
 .wb-relation-card-action {

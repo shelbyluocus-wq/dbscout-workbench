@@ -31,10 +31,6 @@ const props = defineProps({
   typeaheadQuery: { type: String, default: "" },
   selectedNames: { type: Array, default: () => [] },
   favoriteNames: { type: Array, default: () => [] },
-  // Tables that changed last: amber here as in the database's eye.
-  freshNames: { type: Set, default: () => new Set() },
-  // The table pointed at in the database's eye; its row answers.
-  pointedName: { type: String, default: "" },
   databaseDecoration: { type: Object, default: null },
   renamingName: { type: String, default: "" },
   renameDraft: { type: String, default: "" },
@@ -786,7 +782,6 @@ defineExpose({ focusList, pageRowCount, resetView, rowElement, scrollTableIntoVi
             'is-selected': renderedSelectedSet.has(tableName(table)),
             'is-box-selected': boxSelectedSet.has(tableName(table)),
             'is-renaming': renamingName === tableName(table),
-            'is-pointed': pointedName && pointedName === tableName(table),
             'is-locale-variant': rowLocaleMeta(table)?.kind === 'variant',
           }"
           :style="{ gridTemplateColumns }"
@@ -881,7 +876,7 @@ defineExpose({ focusList, pageRowCount, resetView, rowElement, scrollTableIntoVi
             <template v-else-if="column.key === 'modified'">
               <span class="wb-dbhome-modified-cell">
                 <span class="wb-dbhome-modified-main">
-                  <span class="wb-dbhome-modified-time" :class="{ 'is-fresh': freshNames.has(tableName(table)) }">{{ modifiedCellParts(table).time }}</span>
+                  <span class="wb-dbhome-modified-time">{{ modifiedCellParts(table).time }}</span>
                   <span v-if="modifiedCellParts(table).actor" class="wb-dbhome-modified-sep" aria-hidden="true">·</span>
                   <span v-if="modifiedCellParts(table).actor" class="wb-dbhome-modified-actor">{{ modifiedCellParts(table).actor }}</span>
                 </span>

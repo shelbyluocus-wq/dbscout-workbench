@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, KeyRound, Plus, Trash2 } from "lucide-vue-next";
 
 import { useTableDesign } from "../composables/useTableDesign.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 import WorkbenchSelect from "./WorkbenchSelect.vue";
 import {
   DEFAULT_CHARSET_OPTIONS,
@@ -1062,78 +1063,69 @@ const colDefs = [
       </div>
     </div>
 
-    <!-- 修改预览 Dialog -->
-    <div v-if="previewOpen" class="wb-design-preview">
-      <section ref="previewDialogRef" class="wb-design-preview-card" role="dialog" aria-modal="true" :aria-label="t('m_e95dd315e43a')" tabindex="-1">
-        <header class="wb-design-preview-header">
-          <strong>{{ t('m_e95dd315e43a') }}</strong>
-          <button type="button" :disabled="saving" @click="closePreviewDialog">{{ t('m_484533ab89b8') }}</button>
-        </header>
+    <!-- What would change, and the click that changes it. Windows lie over the
+         whole workbench, not over this pane alone. -->
+    <Teleport v-if="previewOpen" to=".mysql-workbench">
+      <div class="wb-dialog-overlay">
+        <section ref="previewDialogRef" class="wb-dialog is-stacked wb-design-preview" role="dialog" aria-modal="true" aria-labelledby="wb-design-preview-title" tabindex="-1">
+          <DialogHeader title-id="wb-design-preview-title" :title="t('m_e95dd315e43a')" :caption="sourceTitle" :busy="saving" @close="closePreviewDialog" />
 
-        <!-- 冲突提示（阻止保存） -->
-        <div v-if="preview.conflicts?.length" class="wb-design-conflicts wb-design-conflicts-critical" role="alert">
-          <div class="wb-design-conflicts-title">{{ t('m_10493d06b90f') }} {{ preview.conflicts.length }} {{ t('m_1b9ce5b85eb9') }}</div>
-          <div class="wb-design-conflicts-subtitle">{{ t('m_ae9f3f2f2301') }}</div>
-          <ul>
-            <li v-for="(conflict, idx) in preview.conflicts" :key="'conflict-' + idx">{{ idx + 1 }}. {{ conflict }}</li>
-          </ul>
-        </div>
+          <div class="wb-dialog-body">
+            <section v-if="preview.conflicts?.length" class="wb-design-conflicts" role="alert">
+              <strong>{{ t('m_10493d06b90f') }} {{ preview.conflicts.length }} {{ t('m_1b9ce5b85eb9') }}</strong>
+              <p class="wb-dialog-hint">{{ t('m_ae9f3f2f2301') }}</p>
+              <ol>
+                <li v-for="(conflict, idx) in preview.conflicts" :key="'conflict-' + idx">{{ conflict }}</li>
+              </ol>
+            </section>
 
-        <!-- 警告 -->
-        <ul v-if="preview.warnings?.length" class="wb-design-warnings">
-          <li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li>
-        </ul>
+            <ul v-if="preview.warnings?.length" class="wb-design-warnings">
+              <li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li>
+            </ul>
 
-        <!-- 中文修改说明 -->
-        <div v-if="preview.humanDescriptions?.length" class="wb-design-human-list">
-          <div class="wb-design-human-title">{{ t('m_f8c752ebfdcd') }}</div>
-          <ul>
-            <li v-for="(desc, idx) in preview.humanDescriptions" :key="'desc-' + idx">{{ desc }}</li>
-          </ul>
-        </div>
-        <div v-else-if="!preview.conflicts?.length" class="wb-design-no-changes"> {{ t('m_170b2e1477c3') }} </div>
+            <section v-if="preview.humanDescriptions?.length" class="wb-design-changes">
+              <strong>{{ t('m_f8c752ebfdcd') }}</strong>
+              <ul>
+                <li v-for="(desc, idx) in preview.humanDescriptions" :key="'desc-' + idx">{{ desc }}</li>
+              </ul>
+            </section>
+            <p v-else-if="!preview.conflicts?.length && !preview.statements?.length" class="wb-dialog-empty">{{ t('m_170b2e1477c3') }}</p>
 
-        <!-- 原始 SQL（可折叠，供高级用户参考） -->
-        <details class="wb-design-sql-details">
-          <summary>{{ t('m_605bf486a7ae') }}</summary>
-          <pre class="wb-design-sql"><code>{{ (preview.statements || []).join(";\n") }}</code></pre>
-        </details>
-
-        <footer class="wb-design-preview-actions">
-          <button type="button" @click="exportErrors">{{ t('m_15730403e341') }}</button>
-          <button type="button" :disabled="saving" @click="closePreviewDialog">{{ t('m_2cd0f3be8738') }}</button>
-          <button v-if="preview.conflicts?.length" type="button" class="wb-design-danger" :disabled="saving || Boolean(preview.conflicts?.length)" @click="handleConfirmApply">{{ t('m_0656d19dd4a5') }}</button>
-          <button v-else-if="creating" type="button" class="wb-design-primary" :disabled="saving" @click="handleConfirmApply">{{ t('createTable.confirm') }}</button>
-          <button v-else type="button" class="wb-design-danger" :disabled="saving" @click="handleConfirmApply">{{ t('m_881f5971987d') }}</button>
-        </footer>
-      </section>
-    </div>
-
-    <!-- Comment Dialog -->
-    <div v-if="commentDialog.open" class="wb-design-comment-dialog-overlay">
-      <div ref="commentDialogRef" class="wb-design-comment-dialog" role="dialog" aria-modal="true" :aria-label="t('m_2d22af42a79f')" tabindex="-1">
-        <header class="wb-design-comment-dialog-header">
-          <span>{{ t('m_df99e81b3dea') }}</span>
-          <button type="button" class="wb-dialog-close" @click="closeCommentDialog(false)">&times;</button>
-        </header>
-        <div class="wb-design-comment-dialog-body">
-          <div class="wb-design-comment-dialog-edit">
-            <label class="wb-design-comment-dialog-label">{{ t('m_ea9008f9e495') }}</label>
-            <textarea v-model="commentDialog.value" :placeholder="t('m_5d8a2f9fc808')"></textarea>
+            <details v-if="preview.statements?.length" class="wb-design-sql-details" :open="!preview.humanDescriptions?.length">
+              <summary>{{ t('m_605bf486a7ae') }}</summary>
+              <pre class="wb-design-sql"><code>{{ preview.statements.join(";\n") }}</code></pre>
+            </details>
           </div>
-          <div class="wb-design-comment-dialog-preview">
-            <label class="wb-design-comment-dialog-label">{{ t('m_a76fdaad7519') }}</label>
-            <div
-              class="wb-design-comment-dialog-preview-content"
-              v-html="commentPreviewHtml"
-            />
-          </div>
-        </div>
-        <footer class="wb-design-comment-dialog-actions">
-          <button type="button" @click="closeCommentDialog(false)">{{ t('m_2cd0f3be8738') }}</button>
-          <button type="button" class="wb-design-primary" @click="closeCommentDialog(true)">{{ t('m_4f8b0ab088ec') }}</button>
-        </footer>
+
+          <footer class="wb-dialog-actions">
+            <button v-if="preview.conflicts?.length || preview.warnings?.length" type="button" class="wb-dialog-aside-action" @click="exportErrors">{{ t('m_15730403e341') }}</button>
+            <button type="button" :disabled="saving" @click="closePreviewDialog">{{ t('m_2cd0f3be8738') }}</button>
+            <button v-if="preview.conflicts?.length" type="button" class="wb-dialog-primary danger" disabled>{{ t('m_0656d19dd4a5') }}</button>
+            <button v-else-if="creating" type="button" class="wb-dialog-primary" :disabled="saving" @click="handleConfirmApply">{{ t('createTable.confirm') }}</button>
+            <button v-else type="button" class="wb-dialog-primary danger" :disabled="saving" @click="handleConfirmApply">{{ t('m_881f5971987d') }}</button>
+          </footer>
+        </section>
       </div>
-    </div>
+    </Teleport>
+
+    <Teleport v-if="commentDialog.open" to=".mysql-workbench">
+      <div class="wb-dialog-overlay">
+        <section ref="commentDialogRef" class="wb-dialog is-stacked wb-design-comment-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-design-comment-title" tabindex="-1">
+          <DialogHeader title-id="wb-design-comment-title" :title="t('m_df99e81b3dea')" @close="closeCommentDialog(false)" />
+          <label class="wb-dialog-field is-above">
+            <span>{{ t('m_ea9008f9e495') }}</span>
+            <textarea v-model="commentDialog.value" :placeholder="t('m_5d8a2f9fc808')"></textarea>
+          </label>
+          <div class="wb-dialog-body">
+            <span class="wb-dialog-label">{{ t('m_a76fdaad7519') }}</span>
+            <div class="wb-design-comment-preview" v-html="commentPreviewHtml" />
+          </div>
+          <footer class="wb-dialog-actions">
+            <button type="button" @click="closeCommentDialog(false)">{{ t('m_2cd0f3be8738') }}</button>
+            <button type="button" class="wb-dialog-primary" @click="closeCommentDialog(true)">{{ t('m_4f8b0ab088ec') }}</button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
   </section>
 </template>

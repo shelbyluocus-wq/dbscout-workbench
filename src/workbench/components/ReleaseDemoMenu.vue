@@ -4,10 +4,11 @@
 // operations (the client build, the SVN tool, choosing excluded files) are
 // named here so nobody mistakes them for part of the simulation.
 import { computed, nextTick, ref } from "vue";
-import { FlaskConical, SlidersHorizontal } from "lucide-vue-next";
+import { ChevronDown, FlaskConical } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { isTauriRuntime } from "../utils/tauriBridge.js";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   workspace: { type: Object, required: true },
@@ -20,6 +21,7 @@ const open = ref(false);
 const menuRef = ref(null);
 const buttonRef = ref(null);
 const { confirm } = useConfirm();
+const speeds = computed(() => ["normal", "fast"].map((value) => ({ value, label: t(`releaseFlow.demo.speed.${value}`) })));
 
 function toggle() {
   open.value = !open.value;
@@ -67,9 +69,6 @@ async function reset() {
 
 <template>
   <div class="wb-rf-demo" @focusout="onFocusOut">
-    <span class="wb-rf-demo-badge" :title="t('releaseFlow.demo.badgeHint')">
-      <FlaskConical :size="12" aria-hidden="true" />{{ t('releaseFlow.demo.badge') }}
-    </span>
     <button
       ref="buttonRef"
       type="button"
@@ -77,9 +76,10 @@ async function reset() {
       aria-haspopup="true"
       aria-controls="wb-rf-demo-menu"
       :aria-expanded="open"
+      :title="t('releaseFlow.demo.badgeHint')"
       @click="toggle"
     >
-      <SlidersHorizontal :size="14" aria-hidden="true" />{{ t('releaseFlow.demo.options') }}
+      <FlaskConical :size="14" aria-hidden="true" />{{ t('releaseFlow.demo.badge') }}<ChevronDown :size="13" aria-hidden="true" />
     </button>
     <div
       v-if="open"
@@ -90,62 +90,33 @@ async function reset() {
       :aria-label="t('releaseFlow.demo.options')"
       @keydown="onKeydown"
     >
-      <p class="wb-rf-menu-title">{{ t('releaseFlow.demo.optionsHint') }}</p>
-      <label>
+      <p class="wb-dialog-hint">{{ t('releaseFlow.demo.optionsHint') }}</p>
+      <label class="wb-dialog-check">
         <input type="checkbox" :checked="demo.conflicts" @change="workspace.setDemoOption('conflicts', $event.target.checked)" />
         {{ t('releaseFlow.demo.conflicts') }}
       </label>
-      <label>
+      <label class="wb-dialog-check">
         <input type="checkbox" :checked="demo.missingFiles" @change="workspace.setDemoOption('missingFiles', $event.target.checked)" />
         {{ t('releaseFlow.demo.missingFiles') }}
       </label>
-      <label v-if="preview">
+      <label v-if="preview" class="wb-dialog-check">
         <input type="checkbox" :checked="demo.buildFailure" @change="workspace.setDemoOption('buildFailure', $event.target.checked)" />
         {{ t('releaseFlow.demo.buildFailure') }}
       </label>
       <div class="wb-rf-menu-row">
         <span>{{ t('releaseFlow.demo.speed') }}</span>
-        <div class="wb-rf-segmented" role="radiogroup" :aria-label="t('releaseFlow.demo.speed')">
-          <button
-            v-for="speed in ['normal', 'fast']"
-            :key="speed"
-            type="button"
-            role="radio"
-            :aria-checked="demo.speed === speed"
-            @click="workspace.setDemoOption('speed', speed)"
-          >{{ t(`releaseFlow.demo.speed.${speed}`) }}</button>
-        </div>
+        <SegmentedControl
+          :model-value="demo.speed"
+          :options="speeds"
+          :label="t('releaseFlow.demo.speed')"
+          @update:model-value="workspace.setDemoOption('speed', $event)"
+        />
       </div>
-      <p class="wb-rf-menu-title">{{ t('releaseFlow.demo.dataSource') }}</p>
-      <p class="wb-rf-menu-title">{{ t(preview ? 'releaseFlow.demo.realPreview' : 'releaseFlow.demo.real') }}</p>
-      <div class="wb-rf-menu-divider" />
-      <button type="button" class="wb-rf-btn is-quiet wb-rf-menu-action" :disabled="busy" @click="clearHistory">
-        {{ t('releaseFlow.demo.clearHistory') }}
-      </button>
-      <button type="button" class="wb-rf-btn is-quiet wb-rf-menu-action is-danger" :disabled="busy" @click="reset">
-        {{ t('releaseFlow.demo.reset') }}
-      </button>
+      <p class="wb-dialog-hint">{{ t('releaseFlow.demo.dataSource') }}</p>
+      <p class="wb-dialog-hint">{{ t(preview ? 'releaseFlow.demo.realPreview' : 'releaseFlow.demo.real') }}</p>
+      <hr />
+      <button type="button" class="wb-rf-menu-item" :disabled="busy" @click="clearHistory">{{ t('releaseFlow.demo.clearHistory') }}</button>
+      <button type="button" class="wb-rf-menu-item" :disabled="busy" @click="reset">{{ t('releaseFlow.demo.reset') }}</button>
     </div>
   </div>
 </template>
-
-<style scoped>
-.wb-rf-demo {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.wb-rf-demo .wb-rf-menu {
-  right: 0;
-}
-
-.wb-rf-menu-action {
-  justify-content: flex-start;
-}
-
-.wb-rf-menu-action.is-danger {
-  color: var(--wb-danger);
-}
-</style>

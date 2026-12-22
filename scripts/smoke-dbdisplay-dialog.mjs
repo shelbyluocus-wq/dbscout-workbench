@@ -1,8 +1,10 @@
 // 冒烟：数据库名称与标记对话框重设计截图（mock 模式，明暗双主题）。
 import { chromium } from 'playwright';
+import { ensureContrast } from '../src/workbench/utils/systemAccentTheme.js';
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
 async function openDialog() {
@@ -47,6 +49,10 @@ async function assertDecorationApplied(expectedTextColor) {
   const homeTableName = page.locator('.wb-dbhome-object-row .wb-dbhome-object-name-button').first();
   const sidebarTableIcon = page.locator('.wb-table-item .wb-tree-kind-icon').first();
   const sidebarTableName = page.locator('.wb-table-item .wb-table-name').first();
+  // The sidebar lists the tables of an unfolded database only.
+  const databaseRow = page.locator('.wb-tree-row.wb-database-item').first();
+  if ((await databaseRow.getAttribute('aria-expanded')) !== 'true') await databaseRow.click();
+  await sidebarTableIcon.waitFor({ timeout: 4000 });
 
   if ((await homeTitle.innerText()).trim() !== '订单配置中心') fail('homepage did not adopt the database alias');
   for (const [label, locator] of [
@@ -69,9 +75,28 @@ async function assertDecorationApplied(expectedTextColor) {
   }
 }
 
-async function assertDecoratedTableTab(expectedTextColor, screenshotPath) {
+async function openFirstTableOf(databaseIndex) {
+  await page.locator('.wb-tree-row.wb-database-item').nth(databaseIndex).click();
+  await page.locator('.wb-tab[data-kind="home"]').click();
+  await page.waitForTimeout(700);
   await page.locator('.wb-dbhome-object-row .wb-dbhome-object-name-button').first().dblclick();
   const tab = page.locator('.wb-tab[data-kind="data"].active');
+  await tab.waitFor({ timeout: 4000 });
+  return tab;
+}
+
+// A tab keeps the chosen hue and only corrects its contrast (as WorkbenchTabs.vue).
+function tabColor(color, minimum, dark) {
+  const [backdrop, target] = dark ? ['#575757', '#ffffff'] : ['#b8b8b8', '#000000'];
+  const hex = ensureContrast(color, backdrop, minimum, target, { sameSideAsTarget: true });
+  return `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+}
+
+// Tabs show table comments while all belong to one database, and name their
+// database once there are two.
+async function assertDecoratedTab(textColorChosen, { dark = false, screenshotPath }) {
+  await openFirstTableOf(1);
+  const tab = await openFirstTableOf(0);
   const icon = tab.locator('.wb-tab-db-icon');
   const databaseName = tab.locator('.wb-tab-db');
   await databaseName.waitFor({ timeout: 4000 });
@@ -80,9 +105,9 @@ async function assertDecoratedTableTab(expectedTextColor, screenshotPath) {
   const className = await icon.getAttribute('class');
   if (!className?.includes('lucide-cloud')) fail(`table tab did not adopt the cloud icon (${className})`);
   const iconColor = await icon.evaluate((el) => getComputedStyle(el).color);
-  if (iconColor !== 'rgb(37, 99, 235)') fail(`table tab icon color is ${iconColor}`);
+  if (iconColor !== tabColor('#2563eb', 3.5, dark)) fail(`table tab icon color is ${iconColor}`);
   const textColor = await databaseName.evaluate((el) => getComputedStyle(el).color);
-  if (textColor !== expectedTextColor) fail(`table tab database color is ${textColor}`);
+  if (textColor !== tabColor(textColorChosen, 4.8, dark)) fail(`table tab database color is ${textColor}`);
 
   await page.screenshot({ path: screenshotPath });
   await page.locator('.wb-tab[data-kind="home"]').click();
@@ -109,7 +134,7 @@ try {
   await page.waitForTimeout(250);
   await assertDecorationApplied('rgb(29, 78, 216)');
   await page.screenshot({ path: 'output/database-decoration-home-light.png' });
-  await assertDecoratedTableTab('rgb(29, 78, 216)', 'output/database-decoration-tab-light.png');
+  await assertDecoratedTab('#1d4ed8', { screenshotPath: 'output/database-decoration-tab-light.png' });
   await page.waitForTimeout(300);
 
   // ── 暗色主题 ──
@@ -125,7 +150,7 @@ try {
   await page.waitForTimeout(250);
   await assertDecorationApplied('rgb(147, 197, 253)');
   await page.screenshot({ path: 'output/database-decoration-home-dark.png' });
-  await assertDecoratedTableTab('rgb(147, 197, 253)', 'output/database-decoration-tab-dark.png');
+  await assertDecoratedTab('#93c5fd', { dark: true, screenshotPath: 'output/database-decoration-tab-dark.png' });
 } finally {
   await browser.close();
 }

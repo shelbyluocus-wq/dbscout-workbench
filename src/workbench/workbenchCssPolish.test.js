@@ -3,11 +3,14 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { WINDOW_ROW_HEIGHT } from "./constants.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const css = readLocalizedContractSource(join(__dirname, "workbench.css"), "utf8");
+// Windows have a stylesheet of their own; both count, in the order main.js loads them.
+const css = ["windows.css", "workbench.css"]
+  .map((file) => readLocalizedContractSource(join(__dirname, file), "utf8"))
+  .join("\n");
 const releaseFlowCss = readLocalizedContractSource(join(__dirname, "releaseFlow.css"), "utf8");
-const releaseWorkspaceCss = readLocalizedContractSource(join(__dirname, "releaseWorkspace.css"), "utf8");
 const orchestratorVue = readLocalizedContractSource(join(__dirname, "MySqlWorkbench.vue"), "utf8");
 const paneVue = readLocalizedContractSource(join(__dirname, "components", "WorkbenchPane.vue"), "utf8");
 const splitLayoutVue = readLocalizedContractSource(join(__dirname, "components", "WorkbenchSplitLayout.vue"), "utf8");
@@ -20,7 +23,6 @@ const sidebarSearchPanelVue = readLocalizedContractSource(join(__dirname, "compo
 const confirmDialogVue = readLocalizedContractSource(join(__dirname, "components", "ConfirmDialog.vue"), "utf8");
 const tableCopyDialogVue = readLocalizedContractSource(join(__dirname, "components", "TableCopyDialog.vue"), "utf8");
 const databaseSyncDialogVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseSyncDialog.vue"), "utf8");
-const tableCopySelectionPanelVue = readLocalizedContractSource(join(__dirname, "components", "TableCopySelectionPanel.vue"), "utf8");
 const batchExportDialogVue = readLocalizedContractSource(join(__dirname, "components", "BatchExportDialog.vue"), "utf8");
 const databaseDisplayDialogVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseDisplayDialog.vue"), "utf8");
 const databaseColorPickerVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseColorPicker.vue"), "utf8");
@@ -519,7 +521,6 @@ test("dialog close button centers its glyph within the hit target", () => {
   assert.match(closeRule, /width\s*:\s*28px/);
   assert.match(closeRule, /height\s*:\s*28px/);
   assert.match(closeRule, /min-height\s*:\s*28px/);
-  assert.match(closeRule, /line-height\s*:\s*1/);
   assert.match(closeRule, /padding\s*:\s*0/);
 });
 
@@ -530,7 +531,7 @@ test("dialog action labels stay horizontal and readable", () => {
 });
 
 test("import wizard preview field headers are left aligned", () => {
-  const importPreviewHeaderRule = ruleBody(".wb-import-preview th");
+  const importPreviewHeaderRule = `${ruleBody(".wb-import-preview th")}\n${ruleBody(".wb-import-preview td")}`;
 
   assert.match(importPreviewHeaderRule, /text-align\s*:\s*left/);
 });
@@ -546,26 +547,20 @@ test("import wizard preview table remains horizontally scrollable", () => {
   assert.match(importPreviewCellRule, /white-space\s*:\s*nowrap/);
 });
 
-test("table copy dialog rows are flat and the viewport fills dialog space", () => {
-  const contentRule = ruleBody(".wb-table-copy-content");
-  const viewportRule = css.match(/(?:^|\r?\n)\.wb-table-copy-viewport\s*\{([^}]*)\}/s)?.[1] || "";
-  const rowRule = css.match(/(?:^|\r?\n)\.wb-table-copy-row\s*\{([^}]*)\}/s)?.[1] || "";
-  const selectionListRule = ruleBody(".wb-table-copy-selection-list");
-  const selectionRowRule = ruleBody(".wb-table-copy-selection-row");
+test("table lists in windows are flat, evenly spaced and fill the window", () => {
+  const rowRule = ruleBody(".wb-dialog-row");
 
-  assert.ok(viewportRule, "Expected .wb-table-copy-viewport rule to exist");
-  assert.ok(rowRule, "Expected .wb-table-copy-row rule to exist");
-  assert.match(contentRule, /grid-template-columns\s*:\s*minmax\(0, 1fr\) 264px/);
-  assert.match(viewportRule, /flex\s*:\s*1 1 auto/);
-  assert.doesNotMatch(viewportRule, /max-height\s*:\s*380px/);
-  assert.match(rowRule, /padding\s*:\s*0 18px/);
-  assert.doesNotMatch(rowRule, /padding\s*:\s*0 18px 0 36px/);
-  assert.match(selectionListRule, /flex\s*:\s*1 1 auto/);
-  assert.match(selectionListRule, /overflow-y\s*:\s*auto/);
-  assert.match(selectionRowRule, /height\s*:\s*30px/);
-  assert.match(tableCopySelectionPanelVue, /visibleRows/);
-  assert.match(tableCopySelectionPanelVue, /@scroll\.passive="onScroll"/);
-  assert.doesNotMatch(css, /\.wb-table-copy-group-header|\.wb-table-copy-chevron|\.wb-table-copy-group-checkbox/);
+  // The rows are drawn from their number and this height alone.
+  assert.match(rowRule, new RegExp(`(?:^|\\n)\\s*height\\s*:\\s*${WINDOW_ROW_HEIGHT}px`));
+  assert.match(rowRule, /padding\s*:\s*0 10px/);
+  assert.match(ruleBody(".wb-dialog-list"), /overflow(?:-y)?\s*:\s*auto/);
+  assert.match(ruleBody(".wb-dialog-columns"), /grid-template-columns\s*:\s*minmax\(0, 1fr\) \d+px/);
+  for (const list of ["TablePickList.vue", "ChosenTableList.vue"]) {
+    const source = readLocalizedContractSource(join(__dirname, "components", list), "utf8");
+    assert.match(source, /rowHeight: WINDOW_ROW_HEIGHT/, list);
+    assert.match(source, /visibleRows/, list);
+    assert.match(source, /@scroll\.passive="onScroll"/, list);
+  }
 });
 
 test("database homepage uses a compact resizable table surface with selection canvas", () => {
@@ -1007,7 +1002,6 @@ test("collapsed sidebar titlebar shows only the expand toggle and clears pane ta
   assert.match(workbenchRule, /--wb-sidebar-tab-offset:\s*max\(0px, calc\(var\(--wb-sidebar-tab-clearance\) - var\(--wb-activity-rail-width\) - var\(--wb-sidebar-slot-width\) \* 1px\)\)/);
   assert.doesNotMatch(workbenchRule, /transition\s*:[^;]*--wb-sidebar-slot-width/);
   assert.doesNotMatch(ruleBody(".wb-tree-row"), /transform\s*:\s*translateZ\(0\)/);
-  assert.match(css, /\.wb-sidebar\.is-pane-animating \.wb-current-db-halo-head\s*\{[^}]*animation-play-state:\s*paused/s);
 });
 
 test("registered custom properties never hold lengths, so page zoom applies once", () => {
@@ -1076,15 +1070,12 @@ test("readability tokens keep metadata and disabled text legible in both themes"
   assert.match(darkRule, /--wb-remark-text:\s*#c9c6ba/);
   assert.match(disabledDangerRule, /background:\s*var\(--wb-danger-surface\)/);
   assert.match(disabledDangerRule, /color:\s*var\(--wb-danger-text\)/);
-  // 覆盖同步是危险操作，主按钮用统一的 .wb-dialog-primary.danger 配方。
-  assert.match(databaseSyncDialogVue, /class="wb-dialog-primary danger"/);
-  assert.doesNotMatch(databaseSyncDialogVue, /wb-database-sync-danger"/);
-  // 发送表对话框主按钮保持 accent 主色；覆盖模式的破坏性由确认框的 danger 样式承担。
-  assert.match(
-    tableCopyDialogVue,
-    /class="wb-dialog-primary"\s*:disabled="!copy\.canExecute\.value \|\| isBusy"/,
-  );
-  assert.doesNotMatch(tableCopyDialogVue, /wb-database-sync-danger/);
+  // Both only lead to the question that is asked first: red is kept for its
+  // confirming button, whatever the window itself is about.
+  assert.match(databaseSyncDialogVue, /class="wb-dialog-primary"\s*:disabled="!sync\.canExecute\.value \|\| isBusy"/);
+  assert.match(tableCopyDialogVue, /class="wb-dialog-primary"\s*:disabled="!copy\.canExecute\.value \|\| isBusy"/);
+  for (const source of [databaseSyncDialogVue, tableCopyDialogVue]) assert.doesNotMatch(source, /class="[^"]*\bdanger\b/);
+  assert.match(orchestratorVue, /title: "覆盖同步目标库",[\s\S]{0,300}?danger: true/);
 });
 
 test("contrast pass keeps accent text on accent-strong, danger fills on danger-control, and disabled on a flat color", () => {
@@ -1093,11 +1084,11 @@ test("contrast pass keeps accent text on accent-strong, danger fills on danger-c
   assert.match(ruleBody(".wb-grid-error-retry"), /color:\s*var\(--wb-accent-control-text\)/);
   assert.match(ruleBody(".wb-grid-error-retry:hover:not(:disabled)"), /background:\s*var\(--wb-accent-control-hover\)/);
   // Filled danger controls use the dedicated danger-control tokens in both themes.
-  for (const selector of [".wb-dialog-primary.danger", ".wb-activity-rail-badge", ".wb-design-danger"]) {
+  for (const selector of [".wb-dialog-primary.danger", ".wb-activity-rail-badge"]) {
     assert.match(ruleBody(selector), /background:\s*var\(--wb-danger-control\)/, selector);
     assert.match(ruleBody(selector), /color:\s*var\(--wb-danger-control-text\)/, selector);
   }
-  assert.match(ruleBody(".wb-design-danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
+  assert.match(ruleBody(".wb-dialog-primary.danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
   // Disabled state is a flat --wb-disabled color, never an opacity dim on top.
   const globalDisabled = ruleBody("button:disabled");
   assert.match(globalDisabled, /color:\s*var\(--wb-disabled\)/);
@@ -1117,8 +1108,9 @@ test("contrast pass keeps accent text on accent-strong, danger fills on danger-c
     [".wb-toolbar-action-menu-item:disabled", css],
     [".wb-grid-boundary-pill:disabled", css],
     [".wb-tab-overflow-item:disabled", css],
-    [".wb-rf-rail-item:disabled", releaseWorkspaceCss],
-    [".wb-rf-btn.is-primary:disabled", releaseFlowCss],
+    [".wb-rf-rail-item:disabled", releaseFlowCss],
+    [".wb-dialog-primary:disabled", css],
+    [".wb-dialog-text-button:disabled", css],
   ]) {
     const body = bodyIn(source, selector);
     assert.ok(body, `missing ${selector} rule`);
@@ -1200,15 +1192,14 @@ test("table design primary keys use a distinct numbered key treatment", () => {
 
   assert.match(toggleRule, /background\s*:\s*transparent/);
   assert.match(addRule, /opacity\s*:\s*0\.72/);
-  // Teal like every setting; amber would say the key had just changed.
+  // Teal like every setting; amber means something found or in need of a look.
   assert.match(activeRule, /color\s*:\s*var\(--wb-accent-strong\)/);
-  assert.doesNotMatch(activeRule + numberRule, /--wb-(?:warning|fresh)/);
+  assert.doesNotMatch(activeRule + numberRule, /--wb-warning/);
   assert.match(numberRule, /font-variant-numeric\s*:\s*tabular-nums/);
   assert.match(numberRule, /position\s*:\s*absolute/);
 });
 
-test("amber says a table has just changed, never that it is a key or a favorite", () => {
-  assert.match(ruleBody(".wb-dbhome-modified-time.is-fresh"), /color\s*:\s*var\(--wb-fresh-text\)/);
+test("keys and favorites are teal like every setting", () => {
   for (const selector of [".wb-schema-type-icon.is-key", ".wb-thv-pk-icon", ".wb-dbhome-favorite-button.is-favorite", ".wb-folder-item > .wb-folder-star"]) {
     assert.match(ruleBody(selector), /color\s*:\s*var\(--wb-accent-strong\)/, selector);
   }
@@ -1268,12 +1259,12 @@ test("NULL cell tint is tokenized and strengthened in dark theme", () => {
   assert.doesNotMatch(nullRule, /%, transparent/);
 });
 
-test("context menus use a near-opaque tokenized menu surface in both themes", () => {
+test("context menus use one opaque menu surface in both themes", () => {
   const rootRule = ruleBody(":root");
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
 
-  assert.match(rootRule, /--wb-menu-surface:\s*rgba\(253, 254, 253, 0\.985\)/);
-  assert.match(darkRule, /--wb-menu-surface:\s*rgba\(20, 25, 25, 0\.975\)/);
+  assert.match(rootRule, /--wb-menu-surface:\s*rgb\(253, 254, 253\)/);
+  assert.match(darkRule, /--wb-menu-surface:\s*rgb\(20, 25, 25\)/);
   assert.match(ruleBody(".wb-context-menu"), /background:\s*var\(--wb-menu-surface\)/);
 });
 
@@ -1367,15 +1358,9 @@ test("confirm dialog danger button binds the class the stylesheet actually style
   assert.match(ruleBody(".wb-dialog-primary.danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
 });
 
-test("batch export keeps its pending cancel action legible while preventing duplicate requests", () => {
-  const busyRule = ruleBody(".wb-batch-transfer-actions .wb-dialog-primary.is-busy:disabled");
-
-  assert.match(batchExportDialogVue, /:class="\{ 'is-busy': batch\.cancelRequested \}"/);
-  assert.match(batchExportDialogVue, /:aria-busy="batch\.cancelRequested"/);
-  assert.match(busyRule, /background:\s*var\(--wb-accent-control-busy\)/);
-  assert.match(busyRule, /color:\s*var\(--wb-accent-control-text\)/);
-  assert.match(busyRule, /cursor:\s*wait/);
-  assert.match(busyRule, /opacity:\s*1/);
+test("batch export says that it is cancelling and takes no second request", () => {
+  assert.match(batchExportDialogVue, /:disabled="batch\.cancelRequested"\s*:aria-busy="batch\.cancelRequested"/);
+  assert.match(batchExportDialogVue, /batch\.cancelRequested \? '正在取消…' : '取消导出'/);
 });
 
 test("batch export exposes a reversible homepage-selection focus and an export-location action", () => {
@@ -1385,8 +1370,8 @@ test("batch export exposes a reversible homepage-selection focus and an export-l
   assert.match(batchExportDialogVue, /transfer\.visibleExportTables\.value/);
   assert.match(batchExportDialogVue, /transfer\.openBatchExportSavedPath/);
   assert.match(batchExportDialogVue, /打开位置/);
-  assert.match(ruleBody(".wb-batch-selection-focus"), /background:\s*color-mix/);
-  assert.match(ruleBody(".wb-batch-result-summary > .wb-batch-result-path"), /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
+  assert.match(batchExportDialogVue, /class="wb-dialog-link" :disabled="isBusy" @click="cancelHomepageSelection"/);
+  assert.match(ruleBody(".wb-dialog-outcome"), /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
 });
 
 test("database display separates icon and name colors with theme-following defaults", () => {
@@ -1572,7 +1557,10 @@ test("opaque inspector and table toolbar skip the invisible backdrop blur", () =
   assert.doesNotMatch(toolbarRule, /backdrop-filter/);
   assert.match(inspectorRule, /isolation:\s*isolate/);
   assert.match(toolbarRule, /isolation:\s*isolate/);
-  assert.match(ruleBody(".wb-context-menu"), /backdrop-filter:\s*blur\(18px\)/);
+  // Nor does anything that floats: its surface is opaque.
+  for (const selector of [".wb-context-menu", ".wb-dialog", ".wb-dialog-overlay", ".wb-select-popover"]) {
+    assert.doesNotMatch(ruleBody(selector), /backdrop-filter:\s*blur/, selector);
+  }
 });
 
 test("collapsed sidebar toggle does not pick up macOS vibrancy titlebar tint when wallpaper is off", () => {

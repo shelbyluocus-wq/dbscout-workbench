@@ -16,7 +16,7 @@
   width: min(360px, calc(100vw - 16px));
   border: 1px solid var(--wb-floating-border);
   border-radius: var(--wb-radius-dialog);
-  background: linear-gradient(var(--wb-dialog-surface), var(--wb-dialog-surface)), var(--wb-chrome-surface);
+  background: var(--wb-dialog-surface);
   box-shadow: var(--wb-floating-shadow-strong);
   color: var(--wb-text);
   font-size: var(--wb-fs-body);
@@ -30,114 +30,27 @@
   from { opacity: 0; transform: translateX(16px); }
 }
 
-.wb-wallpaper-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 12px 8px 16px;
-  font-size: var(--wb-fs-title);
-  font-weight: 700;
-}
-
-.wb-wallpaper-close {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--wb-secondary-text);
-}
-
-.wb-wallpaper-close:hover:not(:disabled) {
-  background: var(--wb-control-hover);
-  color: var(--wb-text);
+.wb-wallpaper-panel > .wb-dialog-header {
+  margin: 0;
+  padding: 10px 16px 8px;
 }
 
 .wb-wallpaper-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
   min-height: 0;
   padding: 4px 16px 16px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
-.wb-wallpaper-note {
-  margin: 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-  line-height: 1.5;
-}
-
 .wb-wallpaper-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--wb-line);
+  gap: 8px;
 }
-
-.wb-wallpaper-section-title {
-  margin: 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-  font-weight: 650;
-}
-
-/* ── Segments (appearance, scope) ──────────────────────────────────────── */
-.wb-wallpaper-segment {
-  display: grid;
-  grid-auto-columns: 1fr;
-  grid-auto-flow: column;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--wb-text) 7%, transparent);
-}
-
-.wb-wallpaper-segment button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--wb-secondary-text);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.wb-wallpaper-segment button:hover:not(:disabled, .active) {
-  background: color-mix(in srgb, var(--wb-text) 5%, transparent);
-  color: var(--wb-text);
-}
-
-.wb-wallpaper-segment button.active {
-  background: var(--wb-surface);
-  color: var(--wb-text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-}
-
-.wb-wallpaper-overlay[data-theme="dark"] .wb-wallpaper-segment button.active {
-  background: var(--wb-control-hover);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
-}
-
-.wb-wallpaper-segment small {
-  color: var(--wb-quiet-text);
-  font-size: var(--wb-fs-caption);
-  font-weight: 500;
-}
-
-.wb-wallpaper-segment.is-compact button { min-height: 24px; }
 
 /* ── Miniature of the window in the edited appearance ──────────────────── */
 .wb-wallpaper-stage {
@@ -176,9 +89,7 @@
   padding: 2px 7px;
   border: 1px solid var(--wb-border);
   border-radius: 5px;
-  background: color-mix(in srgb, var(--wb-dialog-surface) 90%, transparent);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: var(--wb-dialog-surface);
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
   line-height: 1.5;
@@ -323,13 +234,6 @@
   gap: 8px;
 }
 
-.wb-wallpaper-pictures-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .wb-wallpaper-add {
   display: inline-flex;
   align-items: center;
@@ -438,26 +342,11 @@
   left: 3px;
   padding: 0 4px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--wb-surface) 72%, transparent);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--wb-surface) 86%, transparent);
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-micro);
   font-weight: 500;
   line-height: 1.5;
-}
-
-.wb-wallpaper-file {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.wb-wallpaper-file-actions {
-  display: flex;
-  flex: none;
-  gap: 12px;
 }
 
 /* ── Display settings ──────────────────────────────────────────────────── */
@@ -470,7 +359,7 @@
 }
 
 .wb-wallpaper-row > :is(span, label) { color: var(--wb-text); }
-.wb-wallpaper-row .wb-wallpaper-segment { grid-column: 2 / -1; }
+.wb-wallpaper-row > .wb-segment { grid-column: 2 / -1; }
 
 .wb-wallpaper-row input {
   width: 100%;
@@ -488,13 +377,10 @@
 
 .wb-wallpaper-motion {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.wb-wallpaper-motion input {
-  margin: 2px 0 0;
-  accent-color: var(--wb-accent);
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
 }
 
 .wb-wallpaper-motion small {
@@ -504,37 +390,16 @@
   font-size: var(--wb-fs-caption);
 }
 
-/* ── Text buttons, footer, drop target ─────────────────────────────────── */
-.wb-wallpaper-link {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--wb-accent-strong);
-  font-size: var(--wb-fs-caption);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.wb-wallpaper-link:hover:not(:disabled) {
-  border-color: transparent;
-  background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.wb-wallpaper-link:active:not(:disabled) { background: transparent; }
-
 /* An inline link among captions: underlined at rest, since the accent of a
    neutral theme alone does not set it apart from text. */
-.wb-wallpaper-stage .wb-wallpaper-link {
-  white-space: normal;
+.wb-wallpaper-stage .wb-dialog-link {
+  text-align: left;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 3px;
 }
-.wb-wallpaper-stage .wb-wallpaper-link:hover:not(:disabled) { text-decoration-color: currentColor; }
+
+.wb-wallpaper-stage .wb-dialog-link:hover:not(:disabled) { text-decoration-color: currentColor; }
 
 .wb-wallpaper-panel :is(button, input):focus-visible {
   outline: 2px solid var(--wb-accent);
@@ -546,29 +411,10 @@
   color: var(--wb-danger);
 }
 
-.wb-wallpaper-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
+.wb-wallpaper-panel > .wb-dialog-actions {
+  margin: 0;
+  padding: 10px 16px 12px;
   border-top: 1px solid var(--wb-line);
-}
-
-.wb-wallpaper-dropzone {
-  position: absolute;
-  inset: 6px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 2px dashed var(--wb-accent);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--wb-dialog-surface) 92%, transparent);
-  color: var(--wb-accent-strong);
-  font-weight: 600;
-  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

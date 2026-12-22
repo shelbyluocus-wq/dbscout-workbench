@@ -15,6 +15,7 @@ const props = defineProps({
 const autopilot = props.flow.autopilot;
 const auto = autopilot.state;
 const status = autopilot.status;
+const STATUS_TONES = { running: "is-running", paused: "is-attention", done: "is-done" };
 const logOpen = ref(false);
 const now = computed(() => props.workspace.clock.value);
 
@@ -50,29 +51,29 @@ const entries = computed(() => [...auto.value.log].reverse());
 </script>
 
 <template>
-  <section class="wb-rf-auto-bar" :class="`is-${status}`" data-release-autopilot :data-status="status" aria-live="polite">
-    <span class="wb-rf-auto-icon" aria-hidden="true">
-      <LoaderCircle v-if="status === 'running' && flow.runningTask.value" :size="17" class="wb-rf-spin" />
-      <TriangleAlert v-else-if="status === 'paused'" :size="17" />
-      <CircleCheck v-else-if="status === 'done'" :size="17" />
-      <Zap v-else :size="17" />
+  <section class="wb-rf-auto-bar" data-release-autopilot :data-status="status" aria-live="polite">
+    <span class="wb-rf-status" :class="STATUS_TONES[status]" aria-hidden="true">
+      <LoaderCircle v-if="status === 'running' && flow.runningTask.value" :size="16" class="wb-rf-spin" />
+      <TriangleAlert v-else-if="status === 'paused'" :size="16" />
+      <CircleCheck v-else-if="status === 'done'" :size="16" />
+      <Zap v-else :size="16" />
     </span>
     <div class="wb-rf-auto-text">
       <strong>{{ t(`releaseFlow.autopilot.status.${status}`) }}</strong>
       <span data-release-autopilot-detail>{{ detail }}</span>
-      <span v-if="status === 'paused'" class="wb-rf-muted">{{ t('releaseFlow.autopilot.pausedHint') }}</span>
+      <span v-if="status === 'paused'" class="wb-dialog-hint">{{ t('releaseFlow.autopilot.pausedHint') }}</span>
     </div>
-    <div class="wb-rf-auto-tools">
+    <div class="wb-rf-tools">
       <template v-if="status === 'paused'">
-        <button type="button" class="wb-rf-btn is-small is-quiet" @click="autopilot.stop()">{{ t('releaseFlow.autopilot.manual') }}</button>
-        <button type="button" class="wb-rf-btn is-small is-primary" data-release-auto-resume :disabled="flow.busy.value" @click="autopilot.resume()">
-          <Play :size="13" aria-hidden="true" />{{ t('releaseFlow.autopilot.resume') }}
+        <button type="button" class="wb-rf-btn is-quiet" @click="autopilot.stop()">{{ t('releaseFlow.autopilot.manual') }}</button>
+        <button type="button" class="wb-rf-btn" data-release-auto-resume :disabled="flow.busy.value" @click="autopilot.resume()">
+          <Play :size="14" aria-hidden="true" />{{ t('releaseFlow.autopilot.resume') }}
         </button>
       </template>
-      <button v-else-if="status === 'running'" type="button" class="wb-rf-btn is-small is-quiet" @click="autopilot.pause()">
-        <Pause :size="13" aria-hidden="true" />{{ t('releaseFlow.autopilot.pause') }}
+      <button v-else-if="status === 'running'" type="button" class="wb-rf-btn is-quiet" @click="autopilot.pause()">
+        <Pause :size="14" aria-hidden="true" />{{ t('releaseFlow.autopilot.pause') }}
       </button>
-      <button v-if="entries.length" type="button" class="wb-rf-link" :aria-expanded="logOpen" @click="logOpen = !logOpen">
+      <button v-if="entries.length" type="button" class="wb-rf-btn is-quiet" :aria-expanded="logOpen" @click="logOpen = !logOpen">
         {{ t('releaseFlow.autopilot.logToggle', { count: entries.length }) }}
       </button>
     </div>
@@ -90,30 +91,10 @@ const entries = computed(() => [...auto.value.log].reverse());
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 14px;
-  margin-bottom: 20px;
-  padding: 12px 16px;
-  border: 1px solid color-mix(in srgb, var(--wb-accent) 45%, var(--wb-border));
-  border-radius: 12px;
-  background: var(--wb-accent-soft);
-  --wb-rf-auto-tone: var(--wb-accent-strong);
-}
-
-.wb-rf-auto-bar.is-paused {
-  border-color: var(--wb-warning-border);
-  background: var(--wb-warning-surface);
-  --wb-rf-auto-tone: var(--wb-warning-text);
-}
-
-.wb-rf-auto-bar.is-done {
-  border-color: var(--wb-success-border);
-  background: var(--wb-success-surface);
-  --wb-rf-auto-tone: var(--wb-success-text);
-}
-
-.wb-rf-auto-icon {
-  display: inline-flex;
-  color: var(--wb-rf-auto-tone);
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
 }
 
 .wb-rf-auto-text {
@@ -123,43 +104,33 @@ const entries = computed(() => [...auto.value.log].reverse());
   font-size: var(--wb-fs-body);
 }
 
-.wb-rf-auto-text strong {
-  color: var(--wb-rf-auto-tone);
-  font-size: var(--wb-fs-body);
-  font-weight: 650;
+.wb-rf-auto-text > strong {
+  font-weight: 600;
 }
 
-.wb-rf-auto-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.wb-rf-auto-tools .wb-rf-btn {
-  gap: 4px;
+.wb-rf-auto-text > span {
+  color: var(--wb-secondary-text);
 }
 
 .wb-rf-auto-log {
   display: grid;
   grid-column: 1 / -1;
   max-height: 180px;
+  padding-top: 6px;
   overflow: auto;
   border-top: 1px solid var(--wb-line);
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 20px;
 }
 
-.wb-rf-auto-log li {
+.wb-rf-auto-log > li {
   display: flex;
-  gap: 14px;
-  padding: 5px 0;
-  font-size: var(--wb-fs-body);
+  gap: 12px;
 }
 
 .wb-rf-auto-log time {
   flex: none;
-  width: 64px;
-  color: var(--wb-quiet-text);
   font-variant-numeric: tabular-nums;
 }
 </style>

@@ -10,10 +10,14 @@ await page.addInitScript(() => localStorage.setItem("dbscout_language", "zh-CN")
 page.setDefaultTimeout(15000);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
+async function openBackupCenter() {
+  await page.locator('[data-wb-rail-id="more"]').click();
+  await page.getByRole('menuitem', { name: '备份中心', exact: true }).click();
+}
 try {
   await page.goto(base);
   await page.getByRole('button', { name: '展开数据库栏', exact: true }).click();
-  await page.getByRole('button', { name: '备份中心', exact: true }).waitFor();
+  await page.locator('[data-wb-rail-id="more"]').waitFor();
   await page.evaluate(async () => {
     const { mockWorkbenchInvoke: invoke } = await import('/src/workbench/mock/mockBackend.js');
     const { getOrInitRows } = await import('/src/workbench/mock/mockRows.js');
@@ -26,7 +30,7 @@ try {
     window.auditTestBefore = rows;
   });
   const start = performance.now();
-  await page.getByRole('button', { name: '备份中心', exact: true }).click();
+  await openBackupCenter();
   await page.locator('.wb-audit-table').filter({ has: page.locator('strong', { hasText: /^player$/ }) }).click();
   await page.locator('.wb-audit-operation').filter({ has: page.locator('header strong', { hasText: /^导入表$/ }) }).waitFor();
   console.log(`cold navigation: ${Math.round(performance.now() - start)} ms (browser mock)`);
@@ -47,7 +51,7 @@ try {
   assert.equal(restored, true);
   await page.getByRole('button', { name: '关闭备份中心' }).click();
   const warmStart = performance.now();
-  await page.getByRole('button', { name: '备份中心', exact: true }).click();
+  await openBackupCenter();
   await page.locator('.wb-audit-table').first().waitFor();
   console.log(`warm reopen: ${Math.round(performance.now() - warmStart)} ms (browser mock)`);
   await page.locator('.wb-audit-table').first().click();

@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -36,36 +37,29 @@ function statusLabel(status) {
 
 <template>
   <div v-if="open" class="wb-dialog-overlay" @mousedown.self="emit('close')">
-    <section ref="dialogRef" class="wb-dialog wb-ops-modal-lg" role="dialog" aria-modal="true" :aria-label="t('ssh.transfersTitle')" tabindex="-1">
-      <header class="wb-dialog-header">
-        <strong>{{ t("ssh.transfersTitle") }}</strong>
-        <button type="button" class="wb-dialog-close" @click="emit('close')">×</button>
-      </header>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-ops-modal-lg" role="dialog" aria-modal="true" :aria-label="t('ssh.transfersTitle')" tabindex="-1">
+      <DialogHeader :title="t('ssh.transfersTitle')" @close="emit('close')" />
 
-      <div v-if="tasks.length" class="wb-ssh-transfer-list">
-        <article v-for="task in tasks" :key="task.transferId" class="wb-ssh-transfer-row">
-          <div class="wb-ssh-transfer-top">
-            <code class="wb-ssh-transfer-path" :title="task.remotePath">{{ task.remotePath }}</code>
-            <div class="wb-ssh-transfer-badges">
-              <span class="wb-ops-status-pill" :class="`is-${task.status}`">{{ statusLabel(task.status) }}</span>
-              <button
-                v-if="task.status === 'running'"
-                type="button"
-                class="wb-ops-link-btn is-danger"
-                @click="emit('cancel-task', task.transferId)"
-              >{{ t("ssh.transferCancel") }}</button>
-            </div>
+      <ul v-if="tasks.length" class="wb-dialog-list">
+        <li v-for="task in tasks" :key="task.transferId" class="wb-ssh-transfer">
+          <div class="wb-ssh-transfer-line">
+            <strong class="is-mono-cell" :title="task.remotePath">{{ task.remotePath }}</strong>
+            <span class="wb-dialog-row-note" :class="{ 'is-problem': task.status === 'error' }">{{ statusLabel(task.status) }}</span>
+            <button
+              v-if="task.status === 'running'"
+              type="button"
+              class="wb-dialog-text-button"
+              @click="emit('cancel-task', task.transferId)"
+            >{{ t("ssh.transferCancel") }}</button>
           </div>
-          <div class="wb-ops-progress-track is-thin">
-            <div class="wb-ops-progress-fill" :class="`is-${task.status}`" :style="{ width: `${percent(task)}%` }"></div>
-          </div>
-          <div class="wb-ssh-transfer-meta is-tabular">
-            <span>{{ formatBytes(task.transferredBytes) }} / {{ formatBytes(task.totalBytes) }} · {{ formatBytes(task.speedBytesPerSecond) }}/s</span>
+          <div v-if="task.status === 'running'" class="wb-dialog-progress-line" :style="{ '--wb-dialog-progress': percent(task) / 100 }"><span></span></div>
+          <div class="wb-ssh-transfer-line wb-dialog-hint">
+            <span class="is-tabular">{{ formatBytes(task.transferredBytes) }} / {{ formatBytes(task.totalBytes) }} · {{ formatBytes(task.speedBytesPerSecond) }}/s</span>
             <span class="is-mono-cell">→ {{ task.localPath }}</span>
           </div>
-        </article>
-      </div>
-      <p v-else class="wb-ops-empty-hint">{{ t("ssh.transfersEmpty") }}</p>
+        </li>
+      </ul>
+      <p v-else class="wb-dialog-list wb-dialog-empty">{{ t("ssh.transfersEmpty") }}</p>
 
       <footer class="wb-dialog-actions">
         <button type="button" class="wb-dialog-primary" @click="emit('close')">{{ t("ssh.close") }}</button>

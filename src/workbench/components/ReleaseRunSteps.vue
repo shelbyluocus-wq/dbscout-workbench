@@ -21,9 +21,7 @@ const byId = (id) => pages.value.find((entry) => entry.id === id);
 
 const phases = computed(() => RELEASE_PHASES.map((phase, index) => {
   const entries = pages.value.filter((entry) => entry.phase === phase);
-  const active = entries.filter((entry) => entry.applies);
-  const settled = active.length > 0 && active.every((entry) => entry.status === "done" || entry.status === "skipped");
-  return { id: phase, number: index + 1, pages: entries, applies: active.length > 0, done: settled };
+  return { id: phase, number: index + 1, pages: entries, applies: entries.some((entry) => entry.applies) };
 }));
 
 function iconStatus(entry) {
@@ -45,24 +43,21 @@ function ariaCurrent(id) {
   <nav class="wb-rf-steps" :aria-label="t('releaseFlow.rail.label', { platform: flow.platform.value.name })">
     <button
       type="button"
-      class="wb-rf-rail-item is-top"
+      class="wb-rf-rail-item"
       data-release-page="brief"
       :aria-current="ariaCurrent('brief')"
       :aria-label="label(byId('brief'))"
       @click="emit('navigate', 'brief')"
     >
-      <ReleaseStatusIcon v-if="byId('brief').status === 'done'" status="done" :size="15" />
-      <ClipboardList v-else :size="15" class="wb-rf-status" aria-hidden="true" />
+      <ReleaseStatusIcon v-if="byId('brief').status === 'done'" status="done" :size="14" />
+      <ClipboardList v-else :size="14" class="wb-rf-status" aria-hidden="true" />
       <span class="wb-rf-rail-label">{{ pageTitle('brief') }}</span>
     </button>
 
-    <ol class="wb-rf-list wb-rf-phases">
-      <li v-for="phase in phases" :key="phase.id" class="wb-rf-phase" :class="{ 'is-inactive': !phase.applies, 'is-done': phase.done }">
-        <div class="wb-rf-phase-head">
-          <span class="wb-rf-phase-number" aria-hidden="true">{{ phase.number }}</span>
-          <span class="wb-rf-phase-title">{{ phaseTitle(phase.id) }}</span>
-        </div>
-        <ul class="wb-rf-list wb-rf-phase-pages">
+    <ol class="wb-rf-list">
+      <li v-for="phase in phases" :key="phase.id" class="wb-rf-phase" :class="{ 'is-inactive': !phase.applies }">
+        <p class="wb-rf-phase-title"><span aria-hidden="true">{{ phase.number }}</span>{{ phaseTitle(phase.id) }}</p>
+        <ul class="wb-rf-list">
           <li v-for="entry in phase.pages" :key="entry.id">
             <button
               type="button"
@@ -83,13 +78,13 @@ function ariaCurrent(id) {
 
     <button
       type="button"
-      class="wb-rf-rail-item is-top"
+      class="wb-rf-rail-item"
       data-release-page="summary"
       :aria-current="ariaCurrent('summary')"
       :aria-label="label(byId('summary'))"
       @click="emit('navigate', 'summary')"
     >
-      <ReleaseStatusIcon v-if="byId('summary').status === 'done'" status="done" :size="15" />
+      <ReleaseStatusIcon v-if="byId('summary').status === 'done'" status="done" :size="14" />
       <Flag v-else :size="14" class="wb-rf-status" aria-hidden="true" />
       <span class="wb-rf-rail-label">{{ pageTitle('summary') }}</span>
     </button>
@@ -98,59 +93,20 @@ function ariaCurrent(id) {
 
 <style scoped>
 .wb-rf-steps {
-  display: grid;
-  gap: 10px;
-}
-
-.wb-rf-phases {
-  display: grid;
-  gap: 10px;
-}
-
-.wb-rf-phase-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 22px;
-  padding: 0 10px;
-}
-
-.wb-rf-phase-number {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-  background: var(--wb-accent-soft);
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-caption);
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-}
-
-.wb-rf-phase.is-done .wb-rf-phase-number {
-  background: var(--wb-success-surface);
-  color: var(--wb-success-text);
+  padding: 2px 0 10px;
 }
 
 .wb-rf-phase-title {
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-  font-weight: 650;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px 2px;
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-caption);
+  line-height: 16px;
 }
 
-.wb-rf-phase.is-inactive .wb-rf-phase-title,
-.wb-rf-phase.is-inactive .wb-rf-phase-number {
-  color: var(--wb-quiet-text);
-}
-
-.wb-rf-phase-pages {
-  display: grid;
-  gap: 1px;
-  margin-top: 2px;
-  margin-left: 18px;
-  padding-left: 9px;
-  border-left: 1px solid var(--wb-line);
+.wb-rf-phase.is-inactive > .wb-rf-phase-title {
+  color: var(--wb-disabled);
 }
 </style>

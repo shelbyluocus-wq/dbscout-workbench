@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
-import { UserRound } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -104,107 +104,84 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div v-if="open" class="wb-dialog-overlay wb-account-login-overlay">
+  <div v-if="open" class="wb-dialog-overlay">
     <form
       ref="dialogRef"
-      class="wb-dialog wb-account-login-dialog"
+      class="wb-dialog is-stacked wb-account-login-dialog"
       role="dialog"
       aria-modal="true"
-      :aria-label="dialogTitle"
+      aria-labelledby="wb-account-login-title"
+      aria-describedby="wb-account-login-caption"
       tabindex="-1"
       @submit.prevent="onSubmit"
     >
-      <header class="wb-dialog-header wb-account-login-header">
-        <div class="wb-account-login-title">
-          <span class="wb-account-login-badge" aria-hidden="true">
-            <UserRound :size="16" />
-          </span>
-          <strong>{{ dialogTitle }}</strong>
-        </div>
-        <button
-          type="button"
-          class="wb-dialog-close"
+      <DialogHeader
+        title-id="wb-account-login-title"
+        caption-id="wb-account-login-caption"
+        :title="dialogTitle"
+        :caption="mode === 'register' ? t('account.startup.registerSubtitle') : t('account.startup.loginSubtitle')"
+        :busy="isBusy"
+        @close="handleClose"
+      />
+
+      <label class="wb-dialog-field is-above">
+        <span>{{ t("account.startup.usernameLabel") }}</span>
+        <input
+          ref="usernameInputRef"
+          v-model="username"
+          type="text"
+          autocomplete="username"
           :disabled="isBusy"
-          :aria-label="t('m_3fd47edce45b')"
-          @click="handleClose"
-        >
-          ×
-        </button>
-      </header>
+          :placeholder="t('account.startup.usernamePlaceholder')"
+          @input="clearErrors"
+        />
+      </label>
 
-      <div v-if="serverUrl" class="wb-account-login-status" :title="serverUrl">
-        <span class="wb-account-login-status-dot" aria-hidden="true" />
-        <span class="wb-account-login-status-text">{{ t("account.startup.connected") }}</span>
-        <code class="wb-account-login-server">{{ serverLabel }}</code>
-      </div>
+      <label v-if="mode === 'register'" class="wb-dialog-field is-above">
+        <span>{{ t("account.startup.displayNameLabel") }}</span>
+        <input
+          ref="displayNameInputRef"
+          v-model="displayName"
+          type="text"
+          autocomplete="name"
+          :disabled="isBusy"
+          :placeholder="t('account.startup.displayNamePlaceholder')"
+          @input="clearErrors"
+        />
+      </label>
 
-      <p class="wb-account-login-subtitle">
-        {{ mode === "register" ? t("account.startup.registerSubtitle") : t("account.startup.loginSubtitle") }}
-      </p>
-
-      <div class="wb-account-login-fields">
-        <label class="wb-account-login-field">
-          <span>{{ t("account.startup.usernameLabel") }}</span>
-          <input
-            ref="usernameInputRef"
-            v-model="username"
-            type="text"
-            autocomplete="username"
-            :disabled="isBusy"
-            :placeholder="t('account.startup.usernamePlaceholder')"
-            @input="clearErrors"
-          />
-        </label>
-
-        <label v-if="mode === 'register'" class="wb-account-login-field">
-          <span>{{ t("account.startup.displayNameLabel") }}</span>
-          <input
-            ref="displayNameInputRef"
-            v-model="displayName"
-            type="text"
-            autocomplete="name"
-            :disabled="isBusy"
-            :placeholder="t('account.startup.displayNamePlaceholder')"
-            @input="clearErrors"
-          />
-        </label>
-      </div>
-
-      <div v-if="errorMessage" class="wb-account-login-error" role="alert">
-        <span>{{ errorMessage }}</span>
+      <p v-if="errorMessage" class="wb-dialog-hint is-problem" role="alert">
+        {{ errorMessage }}
         <button
           v-if="isUserNotFound"
           type="button"
-          class="wb-account-login-inline-link"
+          class="wb-dialog-link"
           :disabled="isBusy"
           @click="switchMode('register')"
-        >
-          {{ t("account.startup.notFoundSwitch") }}
-        </button>
-      </div>
+        >{{ t("account.startup.notFoundSwitch") }}</button>
+      </p>
+      <p v-else-if="serverUrl" class="wb-dialog-hint" :title="serverUrl">
+        {{ t("account.startup.connected") }} · {{ serverLabel }}
+      </p>
 
-      <footer class="wb-account-login-footer">
+      <footer class="wb-dialog-actions">
         <button
           type="button"
-          class="wb-account-login-mode-link"
+          class="wb-dialog-link wb-dialog-aside-action"
           :disabled="isBusy"
           @click="switchMode(mode === 'register' ? 'login' : 'register')"
-        >
-          {{ mode === "register" ? t("account.startup.switchToLogin") : t("account.startup.switchToRegister") }}
+        >{{ mode === "register" ? t("account.startup.switchToLogin") : t("account.startup.switchToRegister") }}</button>
+        <button type="button" :disabled="isBusy" @click="handleClose">
+          {{ t("account.startup.later") }}
         </button>
-        <div class="wb-account-login-actions">
-          <button type="button" :disabled="isBusy" @click="handleClose">
-            {{ t("account.startup.later") }}
-          </button>
-          <button type="submit" class="wb-dialog-primary" :disabled="!canSubmit">
-            <template v-if="mode === 'register'">
-              {{ accountBusy.registering ? t("account.startup.registering") : t("account.startup.registerAction") }}
-            </template>
-            <template v-else>
-              {{ accountBusy.loggingIn ? t("account.startup.loggingIn") : t("account.startup.loginAction") }}
-            </template>
-          </button>
-        </div>
+        <button type="submit" class="wb-dialog-primary" :disabled="!canSubmit">
+          <template v-if="mode === 'register'">
+            {{ accountBusy.registering ? t("account.startup.registering") : t("account.startup.registerAction") }}
+          </template>
+          <template v-else>
+            {{ accountBusy.loggingIn ? t("account.startup.loggingIn") : t("account.startup.loginAction") }}
+          </template>
+        </button>
       </footer>
     </form>
   </div>

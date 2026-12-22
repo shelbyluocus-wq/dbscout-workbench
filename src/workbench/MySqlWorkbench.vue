@@ -161,6 +161,7 @@ import TableCopyDialog from "./components/TableCopyDialog.vue";
 import FindReplaceDialog from "./components/FindReplaceDialog.vue";
 import ImportWizardDialog from "./components/ImportWizardDialog.vue";
 import BatchExportDialog from "./components/BatchExportDialog.vue";
+import ProgressWindow from "./components/ProgressWindow.vue";
 import BatchImportDialog from "./components/BatchImportDialog.vue";
 import DatabaseDisplayDialog from "./components/DatabaseDisplayDialog.vue";
 import ConnectionDialog from "./components/ConnectionDialog.vue";
@@ -180,6 +181,7 @@ import { requestSqlRun } from "./utils/sqlRunRequests.js";
 import { applyAgentTableViewState } from "./utils/agentTableView.js";
 import ConfigRelationsDialog from "./components/ConfigRelationsDialog.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
+import DialogHeader from "./components/DialogHeader.vue";
 import HomeDatabaseFavorites from "./components/HomeDatabaseFavorites.vue";
 import OperationNoticeStack from "./components/OperationNoticeStack.vue";
 import { createOperationNotices } from "./operationNotices.js";
@@ -191,7 +193,6 @@ import {
   isWorkspaceConnectionKind,
   normalizeConnectionKind,
 } from "./utils/connectionKinds.js";
-import { seenTables } from "./composables/databaseGaze.js";
 import { createDatabaseSwitchGlow, resolveSwitchGlow } from "./composables/useDatabaseSwitchGlow.js";
 import { databaseTextColorCss } from "./composables/databaseDecorationStore.js";
 import DatabaseGlowOverlay from "./components/DatabaseGlowOverlay.vue";
@@ -383,6 +384,17 @@ const {
 
 const deleteTablesProgress = ref(null);
 const pasteTablesProgress = ref(null);
+const deleteTablesTitle = computed(() => {
+  const { phase, total } = deleteTablesProgress.value || {};
+  if (phase === "refreshing") return t("home.deletingTablesRefreshing");
+  return total === 1 ? t("home.deletingTable") : t("home.deletingTables", { count: total });
+});
+const pasteTablesTitle = computed(() => {
+  const { phase, total, database } = pasteTablesProgress.value || {};
+  if (phase === "switching") return t("home.pastingTablesSwitching", { database });
+  if (phase === "refreshing") return t("home.pastingTablesRefreshing");
+  return total === 1 ? t("home.pastingTable") : t("home.pastingTables", { count: total });
+});
 let nextPasteOperationId = 1;
 let pendingPasteTotal = 0;
 
@@ -1789,6 +1801,11 @@ const {
 startColorTheme();
 // 切库流光：跨数据库切换标签时沿内容区三边播放流光并浮现库名（见 watcher 与 DatabaseGlowOverlay）
 const { playback: switchGlowPlayback, play: playSwitchGlow } = createDatabaseSwitchGlow();
+// The light starts under the tab that was picked.
+function activeTabRect() {
+  const tab = paneWorkspaceRef.value?.querySelector(`.wb-tab[data-tab-id="${CSS.escape(String(workspace.activeTabId))}"]`);
+  return tab?.getBoundingClientRect() || null;
+}
 
 // 触发口径：打开的标签覆盖 ≥2 个数据库，且切到另一个库的标签才播放（同库互切不播）。
 // 分屏焦点切换、关闭标签导致的激活变化同样走这里；启动恢复时 prevTabId 为空，自然不播。
@@ -1803,9 +1820,6 @@ watch(
       service: connectionLabel(hit.connectionId, connection?.label || ""),
       label: databaseLabel(hit.connectionId, hit.database),
       markerColor: databaseTextColorCss(decoration?.textColor) || decoration?.color || "",
-      database: hit.database,
-      eyeColor: decoration?.color || "",
-      tables: seenTables(hit.connectionId, hit.database),
     });
   },
 );
@@ -6782,7 +6796,7 @@ onBeforeUnmount(() => {
       :class="{ 'is-dragging': paneIsDragging }"
     >
       <div class="wb-sheet" aria-hidden="true"></div>
-      <DatabaseGlowOverlay :playback="switchGlowPlayback" :dark="isDark" />
+      <DatabaseGlowOverlay :playback="switchGlowPlayback" :tab-rect="activeTabRect" />
       <WorkbenchActivityRail
         :lead-items="activityRailLeadItems"
         :items="activityRailItems"
@@ -7207,112 +7221,31 @@ onBeforeUnmount(() => {
       @replaced-all="handleReplacedAll"
     />
 
-    <div v-if="editState.historyProgress" class="wb-history-progress-overlay">
-      <div class="wb-history-progress" role="status" aria-live="polite">
-        <div class="wb-history-progress-label">{{ editState.historyProgress.label }}</div>
-        <div class="wb-history-progress-track">
-          <div
-            class="wb-history-progress-bar"
-            :style="{ width: `${Math.round((editState.historyProgress.done / Math.max(1, editState.historyProgress.total)) * 100)}%` }"
-          ></div>
-        </div>
-        <div class="wb-history-progress-count">
-          {{ editState.historyProgress.done }} / {{ editState.historyProgress.total }}
-        </div>
-      </div>
-    </div>
+    <ProgressWindow
+      v-if="editState.historyProgress"
+      :title="editState.historyProgress.label"
+      :done="editState.historyProgress.done"
+      :total="editState.historyProgress.total"
+    />
 
-    <div v-if="deleteTablesProgress" class="wb-history-progress-overlay wb-drop-progress-overlay">
-      <div class="wb-history-progress wb-drop-progress" role="status" aria-live="polite">
-        <div class="wb-history-progress-label">
-          {{
-            deleteTablesProgress.phase === "refreshing"
-              ? t("home.deletingTablesRefreshing")
-              : deleteTablesProgress.total === 1
-                ? t("home.deletingTable")
-                : t("home.deletingTables", { count: deleteTablesProgress.total })
-          }}
-        </div>
-        <div
-          class="wb-history-progress-track"
-          role="progressbar"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          :aria-valuenow="Math.round((deleteTablesProgress.done / Math.max(1, deleteTablesProgress.total)) * 100)"
-        >
-          <div
-            class="wb-history-progress-bar"
-            :style="{ width: `${Math.round((deleteTablesProgress.done / Math.max(1, deleteTablesProgress.total)) * 100)}%` }"
-          ></div>
-        </div>
-        <div class="wb-drop-progress-meta">
-          <span>
-            {{
-              deleteTablesProgress.failed > 0
-                ? t("home.deletingTablesDetailWithFailed", {
-                    done: deleteTablesProgress.done,
-                    total: deleteTablesProgress.total,
-                    dropped: deleteTablesProgress.dropped,
-                    failed: deleteTablesProgress.failed,
-                  })
-                : t("home.deletingTablesDetail", {
-                    done: deleteTablesProgress.done,
-                    total: deleteTablesProgress.total,
-                    dropped: deleteTablesProgress.dropped,
-                  })
-            }}
-          </span>
-          <span>{{ Math.round((deleteTablesProgress.done / Math.max(1, deleteTablesProgress.total)) * 100) }}%</span>
-        </div>
-      </div>
-    </div>
+    <ProgressWindow
+      v-if="deleteTablesProgress"
+      :title="deleteTablesTitle"
+      :done="deleteTablesProgress.done"
+      :total="deleteTablesProgress.total"
+      :detail="t(deleteTablesProgress.failed > 0 ? 'home.deletingTablesDetailWithFailed' : 'home.deletingTablesDetail', deleteTablesProgress)"
+    />
 
-    <div v-if="pasteTablesProgress" class="wb-history-progress-overlay wb-paste-progress-overlay">
-      <div class="wb-history-progress wb-drop-progress wb-paste-progress" role="status" aria-live="polite">
-        <div class="wb-history-progress-label">
-          {{
-            pasteTablesProgress.phase === "switching"
-              ? t("home.pastingTablesSwitching", { database: pasteTablesProgress.database })
-              : pasteTablesProgress.phase === "refreshing"
-                ? t("home.pastingTablesRefreshing")
-                : pasteTablesProgress.total === 1
-                  ? t("home.pastingTable")
-                  : t("home.pastingTables", { count: pasteTablesProgress.total })
-          }}
-        </div>
-        <div
-          class="wb-history-progress-track"
-          role="progressbar"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          :aria-valuenow="Math.round((pasteTablesProgress.done / Math.max(1, pasteTablesProgress.total)) * 100)"
-        >
-          <div
-            class="wb-history-progress-bar"
-            :style="{ width: `${Math.round((pasteTablesProgress.done / Math.max(1, pasteTablesProgress.total)) * 100)}%` }"
-          ></div>
-        </div>
-        <div class="wb-drop-progress-meta">
-          <span>
-            {{
-              t("home.pastingTablesDetail", {
-                done: pasteTablesProgress.done,
-                total: pasteTablesProgress.total,
-                copied: pasteTablesProgress.copied,
-              })
-            }}
-          </span>
-          <span>{{ Math.round((pasteTablesProgress.done / Math.max(1, pasteTablesProgress.total)) * 100) }}%</span>
-        </div>
-        <div
-          v-if="pasteTablesProgress.phase === 'pasting' && pasteTablesProgress.currentTable"
-          class="wb-paste-progress-current"
-          :title="pasteTablesProgress.currentTable"
-        >
-          {{ t("home.pastingCurrentTable", { table: pasteTablesProgress.currentTable }) }}
-        </div>
-      </div>
-    </div>
+    <ProgressWindow
+      v-if="pasteTablesProgress"
+      :title="pasteTablesTitle"
+      :done="pasteTablesProgress.done"
+      :total="pasteTablesProgress.total"
+      :detail="t('home.pastingTablesDetail', pasteTablesProgress)"
+      :current="pasteTablesProgress.phase === 'pasting' && pasteTablesProgress.currentTable
+        ? t('home.pastingCurrentTable', { table: pasteTablesProgress.currentTable })
+        : ''"
+    />
 
     <BatchExportDialog
       v-if="batchTransfer.batchExport.open"
@@ -7378,21 +7311,20 @@ onBeforeUnmount(() => {
     <!-- Table Rename Dialog -->
     <div v-if="tableRename.open" class="wb-dialog-overlay">
       <form ref="tableRenameDialogRef" class="wb-dialog" role="dialog" aria-modal="true" :aria-label="t('m_c1c0117d498e')" tabindex="-1" @submit.prevent="executeTableRename">
-        <header class="wb-dialog-header">
-          <strong>{{ t('m_c1c0117d498e') }}</strong>
-          <button type="button" class="wb-dialog-close" @click="closeTableRename">×</button>
-        </header>
-        <p style="margin: 0 0 10px; font-size: var(--wb-fs-body); color: var(--wb-secondary-text);">
-          {{ tableRename.database }} · {{ tableRename.tableName }}
-        </p>
+        <DialogHeader
+          :title="t('m_c1c0117d498e')"
+          :caption="`${tableRename.database} · ${tableRename.tableName}`"
+          :busy="tableRename.busy"
+          @close="closeTableRename"
+        />
         <label class="wb-dialog-field">
           <span>{{ t('m_92ddb51db6c4') }}</span>
-          <input v-model="tableRename.newName" :placeholder="t('m_279d7d4f861b')" />
+          <input v-model="tableRename.newName" :placeholder="t('m_279d7d4f861b')" autofocus />
         </label>
         <p v-if="tableRename.error" class="wb-dialog-error">{{ tableRename.error }}</p>
         <footer class="wb-dialog-actions">
           <button type="button" @click="closeTableRename">{{ t('m_2cd0f3be8738') }}</button>
-          <button type="submit" :disabled="tableRename.busy || !tableRename.newName || tableRename.newName === tableRename.tableName">
+          <button type="submit" class="wb-dialog-primary" :disabled="tableRename.busy || !tableRename.newName || tableRename.newName === tableRename.tableName">
             {{ tableRename.busy ? t('m_b49f6ac0fe4c') : t('m_c1c0117d498e') }}
           </button>
         </footer>
@@ -7401,20 +7333,18 @@ onBeforeUnmount(() => {
 
     <div v-if="aliasDialog.open && aliasDialog.type === 'connection'" class="wb-dialog-overlay">
       <form ref="connectionAliasDialogRef" class="wb-dialog" role="dialog" aria-modal="true" :aria-label="t('m_9dc6275e6672')" tabindex="-1" @submit.prevent="saveAlias">
-        <header class="wb-dialog-header">
-          <strong>{{ aliasDialog.type === "connection" ? t('m_c3a80a6a1e41') : t('m_287199464530') }}</strong>
-          <button type="button" class="wb-dialog-close" @click="closeAliasDialog">×</button>
-        </header>
-        <p style="margin: 0 0 10px; font-size: var(--wb-fs-body); color: var(--wb-secondary-text);">
-          {{ aliasDialog.type === "connection" ? t('m_970932d40f1a') : t('m_5c169ab6b865') }}：{{ aliasDialog.realName }}{{ t('m_0e08a67346ea') }}{{ aliasDialog.type === "connection" ? t('m_a5574109f020') : t('m_263200d7d529') }}）
-        </p>
+        <DialogHeader
+          :title="t('m_c3a80a6a1e41')"
+          :caption="t('connection.aliasCaption', { name: aliasDialog.realName })"
+          @close="closeAliasDialog"
+        />
         <label class="wb-dialog-field">
           <span>{{ t('m_55c4cb3d7464') }}</span>
           <input v-model="aliasDialog.alias" :placeholder="t('m_65cb3e68ae95')" maxlength="60" autofocus />
         </label>
         <footer class="wb-dialog-actions">
           <button type="button" @click="closeAliasDialog">{{ t('m_2cd0f3be8738') }}</button>
-          <button type="submit">{{ t('m_a3030bf8f16d') }}</button>
+          <button type="submit" class="wb-dialog-primary">{{ t('m_a3030bf8f16d') }}</button>
         </footer>
       </form>
     </div>

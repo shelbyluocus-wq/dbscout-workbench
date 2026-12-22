@@ -10,6 +10,7 @@ const browser = await chromium.launch({
   ...(process.env.SMOKE_BROWSER_CHANNEL ? { channel: process.env.SMOKE_BROWSER_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => {
   console.error(`FAIL: ${msg}`);
   process.exitCode = 1;
@@ -57,8 +58,9 @@ try {
     await page.waitForTimeout(800);
   }
 
-  await page.locator('button[aria-label="批量导入"]').first().click();
-  const dialog = page.locator(".wb-batch-transfer-dialog");
+  await page.locator('[data-wb-rail-id="more"]').click();
+  await page.getByRole('menuitem', { name: '批量导入', exact: true }).click();
+  const dialog = page.locator(".wb-batch-import-dialog");
   await dialog.waitFor({ timeout: 5000 });
 
   await page.locator('input[type="file"]').setInputFiles({
@@ -69,7 +71,7 @@ try {
   await page.waitForTimeout(1400);
 
   for (const tableName of ["hero", "item", "skill"]) {
-    const row = dialog.locator(".wb-batch-transfer-row", { hasText: tableName }).first();
+    const row = dialog.locator(".wb-batch-import-row", { hasText: tableName }).first();
     await row.waitFor({ timeout: 5000 });
     if ((await row.locator("select").inputValue()) !== tableName) {
       await row.locator("select").selectOption(tableName);

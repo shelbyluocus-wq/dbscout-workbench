@@ -164,6 +164,11 @@ export function applyLocaleTableFolding(
   };
 }
 
+/** Whether a search asks for patterns (`*_en, *_tw`) rather than plain text. */
+export function isTablePatternQuery(query) {
+  return /[*?,，;；]/.test(String(query || ""));
+}
+
 export function matchWildcardTableNames(tableNames, patternInput) {
   const tokens = String(patternInput || "")
     .split(/[\s,，;；]+/)

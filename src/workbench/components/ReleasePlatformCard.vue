@@ -3,7 +3,7 @@
 // it was last updated and when the next update is planned, and the first
 // thing that needs attention. The open update's steps unfold under it.
 import { computed } from "vue";
-import { CircleAlert, TriangleAlert, Zap } from "lucide-vue-next";
+import { CircleAlert, TriangleAlert } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { formatDateTime, formatDayOf, issueText } from "../utils/releaseFlowFormat.js";
 
@@ -17,8 +17,12 @@ const emit = defineEmits(["open"]);
 
 const progressStyle = computed(() => {
   const { done, total } = props.card.progress;
-  return { transform: `scaleX(${total ? done / total : 0})` };
+  return { "--wb-dialog-progress": total ? done / total : 0 };
 });
+const state = computed(() => [
+  props.card.autopilot ? t("releaseFlow.card.autopilotShort") : "",
+  t(`releaseFlow.card.status.${props.card.status}`),
+].filter(Boolean).join(" · "));
 const showProgress = computed(() => props.card.runId && props.card.status !== "pending" && props.card.status !== "idle");
 const issue = computed(() => props.card.issues[0] || null);
 const moreIssues = computed(() => Math.max(0, props.card.issues.length - 1));
@@ -32,20 +36,15 @@ const label = computed(() => [
 </script>
 
 <template>
-  <article class="wb-rf-note" :class="[`is-${card.status}`, { 'is-selected': selected }]" :data-release-platform="card.platformId">
+  <article class="wb-rf-note" :class="[`is-${card.status}`, { 'is-open': expanded }]" :data-release-platform="card.platformId">
     <button type="button" class="wb-rf-note-head" :aria-current="selected ? 'true' : undefined" :aria-label="label" @click="emit('open', card.platformId)">
       <span class="wb-rf-note-title">
         <strong>{{ card.name }}</strong>
-        <span class="wb-rf-note-tags">
-          <span v-if="card.autopilot" class="wb-rf-note-auto" :title="t('releaseFlow.card.autopilot')">
-            <Zap :size="11" aria-hidden="true" />{{ t('releaseFlow.card.autopilotShort') }}
-          </span>
-          <span class="wb-rf-note-state">{{ t(`releaseFlow.card.status.${card.status}`) }}</span>
-        </span>
+        <span class="wb-rf-note-state" :title="card.autopilot ? t('releaseFlow.card.autopilot') : undefined">{{ state }}</span>
       </span>
       <span v-if="showProgress" class="wb-rf-note-progress">
-        <span class="wb-rf-progress" aria-hidden="true"><span :style="progressStyle" /></span>
-        <span class="wb-rf-note-count">{{ card.progress.done }}/{{ card.progress.total }}</span>
+        <span class="wb-dialog-progress-line" aria-hidden="true"><span :style="progressStyle" /></span>
+        <span>{{ card.progress.done }}/{{ card.progress.total }}</span>
       </span>
       <span class="wb-rf-note-meta">
         <span v-if="card.plannedAt">{{ t('releaseFlow.card.planned', { time: formatDayOf(card.plannedAt) }) }}</span>
@@ -59,8 +58,6 @@ const label = computed(() => [
         <span v-if="moreIssues" class="wb-rf-note-more">+{{ moreIssues }}</span>
       </span>
     </button>
-    <div v-if="expanded" class="wb-rf-note-body">
-      <slot />
-    </div>
+    <slot v-if="expanded" />
   </article>
 </template>

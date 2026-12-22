@@ -199,16 +199,6 @@ test("homepage table favorites use aligned accessible star controls", () => {
   assert.match(tableList, /t\(favoriteSet\.has\(tableName\(table\)\) \? 'home\.unfavoriteTable' : 'home\.favoriteTable', \{ table: tableName\(table\) \}\)/);
 });
 
-test("the tables a database's eye shows in amber have amber dates in its list", () => {
-  const home = read("./components/DatabaseHome.vue");
-  const tableList = read("./components/DatabaseTableList.vue");
-  assert.match(home, /freshNames = computed\(\(\) => new Set\(freshTableNames\(controller\.tables\.value\)\)\)/);
-  assert.match(home, /:fresh-names="freshNames"/);
-  assert.match(tableList, /class="wb-dbhome-modified-time" :class="\{ 'is-fresh': freshNames\.has\(tableName\(table\)\) \}"/);
-  // The words under the eye say it in the same colour.
-  assert.match(read("./components/DatabasePortrait.vue"), /'is-fresh': portrait\.freshNames\.has\(pointed\.tableName\)/);
-});
-
 test("homepage releases search focus and keeps direct typing active after non-control clicks", () => {
   const home = read("./components/DatabaseHome.vue");
   const styles = read("./workbench.css");

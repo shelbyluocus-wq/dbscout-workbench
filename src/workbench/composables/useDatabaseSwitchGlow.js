@@ -2,7 +2,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 // 切库流光：跨数据库切换标签时，沿中间内容区三边（左/顶/右）播放一段流光，
 // 并在区域中央浮现「服务名 · 数据库显示名」，提醒用户当前所在的库。
-export const GLOW_DURATION = 1900;
+export const GLOW_DURATION = 1500;
 
 const GLOW_COLOR_STORAGE_KEY = "dbscout_glow_color";
 const GLOW_COLOR_LIGHT_KEY = `${GLOW_COLOR_STORAGE_KEY}_light`;
@@ -88,10 +88,6 @@ export function createDatabaseSwitchGlow({ duration = GLOW_DURATION } = {}) {
       service: String(payload.service || ""),
       label: String(payload.label || ""),
       markerColor: String(payload.markerColor || ""),
-      // Which eye opens beside the name (see components/DatabaseIris.vue).
-      database: String(payload.database || ""),
-      eyeColor: String(payload.eyeColor || ""),
-      tables: payload.tables || [],
     };
     clearTimer();
     timer = globalThis.setTimeout?.(() => {

@@ -565,16 +565,14 @@ watch(
       </div>
 
       <div v-else-if="keyType === 'list'" class="wb-redis-editor-grid">
-        <div class="wb-segmented-control is-inline" role="radiogroup">
+        <div class="wb-segment" role="radiogroup">
           <button
             type="button"
-            class="wb-segmented-option"
             :class="{ 'is-active': addDraft.position === 'tail' }"
             @click="addDraft.position = 'tail'"
           >{{ t("redis.listPushTail") }}</button>
           <button
             type="button"
-            class="wb-segmented-option"
             :class="{ 'is-active': addDraft.position === 'head' }"
             @click="addDraft.position = 'head'"
           >{{ t("redis.listPushHead") }}</button>

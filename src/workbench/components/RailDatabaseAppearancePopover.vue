@@ -112,11 +112,11 @@ watch(() => props.open, async (open) => {
         </span>
       </header>
 
-      <div class="wb-rail-db-mode" role="group" :aria-label="t('railDatabase.modeLabel')">
-        <button type="button" :aria-pressed="mode === 'text'" @click="setMode('text')">
+      <div class="wb-segment is-full" role="group" :aria-label="t('railDatabase.modeLabel')">
+        <button type="button" :class="{ 'is-active': mode === 'text' }" :aria-pressed="mode === 'text'" @click="setMode('text')">
           {{ t("railDatabase.modeText") }}
         </button>
-        <button type="button" :aria-pressed="mode === 'icon'" @click="setMode('icon')">
+        <button type="button" :class="{ 'is-active': mode === 'icon' }" :aria-pressed="mode === 'icon'" @click="setMode('icon')">
           {{ t("railDatabase.modeIcon") }}
         </button>
       </div>

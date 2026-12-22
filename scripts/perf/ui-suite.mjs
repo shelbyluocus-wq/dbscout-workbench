@@ -555,7 +555,7 @@ async function prepareImportWizard(page, { url, file }) {
   await dialog.locator(".wb-import-step .wb-dialog-actions button").last().click();
   await dialog.locator(".wb-import-mapping-row").first().waitFor({ state: "visible", timeout: STARTUP_TIMEOUT_MS });
   await dialog.locator(".wb-import-step .wb-dialog-actions button").last().click();
-  const start = dialog.locator(".wb-import-start-btn");
+  const start = dialog.locator(".wb-import-start");
   await start.waitFor({ state: "visible", timeout: STARTUP_TIMEOUT_MS });
   return start;
 }

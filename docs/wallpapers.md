@@ -62,7 +62,7 @@ apply to both appearances, so an existing choice, including None, is kept.
   do the database home's search row and the cell detail panel under the grid
   (its glass card and time-of-day haze give way to the picture). The home list
   header, the SQL library's section headings and the days of the change history
-  are clear at rest and turn near-solid sheet colour once rows scroll beneath
+  are clear at rest and take the solid sheet colour once rows scroll beneath
   them. Table headers, row numbers, frozen cells, code gutters, selections,
   inputs, the compared rows of the change history, menus and dialogs stay opaque
   so scrolled content never shows through them.

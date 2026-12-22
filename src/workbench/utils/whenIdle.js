@@ -12,13 +12,3 @@ export function whenIdle(run, { timeout = 400, pause = 60 } = {}) {
   const handle = setTimeout(run, pause);
   return () => clearTimeout(handle);
 }
-
-/**
- * Runs `run` once the next frame is on screen, for small work that frame should
- * not wait for. Returns a function that cancels it.
- */
-export function afterFrame(run) {
-  let timer = 0;
-  const frame = requestAnimationFrame(() => { timer = setTimeout(run); });
-  return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
-}

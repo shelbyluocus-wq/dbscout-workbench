@@ -1,11 +1,20 @@
 <script setup>
 import { t } from "../i18n/index.js";
-import { ArrowRight, Languages, ListFilter, TriangleAlert, X } from "lucide-vue-next";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ArrowRight } from "lucide-vue-next";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEscClose } from "../composables/useEscClose.js";
 import { normalizeTableComment, normalizeTableName } from "../utils/normalize.js";
-import { analyzeLocaleTableGroups, matchWildcardTableNames } from "../utils/localeTableGrouping.js";
+import {
+  analyzeLocaleTableGroups,
+  isTablePatternQuery,
+  matchWildcardTableNames,
+} from "../utils/localeTableGrouping.js";
+import ChosenTableList from "./ChosenTableList.vue";
+import DialogHeader from "./DialogHeader.vue";
+import DialogSearch from "./DialogSearch.vue";
 import SyncExclusionTemplates from "./SyncExclusionTemplates.vue";
+import TablePickList from "./TablePickList.vue";
+import WorkbenchSelect from "./WorkbenchSelect.vue";
 
 const props = defineProps({
   sync: {
@@ -36,11 +45,6 @@ const STAGE_LABELS = {
   cancelled: "同步已停止",
 };
 
-const warnings = computed(() => {
-  const list = props.sync.result.value?.warnings || [];
-  return Array.isArray(list) ? list : [];
-});
-
 const syncSnapshotPath = computed(() => {
   const value = props.sync.result.value || {};
   return String(value.backupSnapshotPath || value.backup_snapshot_path || "");
@@ -60,89 +64,37 @@ function isTemplateOnly(tableName) {
   return !manualExclusions.value.has(tableName) && templateSourceMap.value.has(tableName);
 }
 
+function isManuallyExcluded(tableName) {
+  return manualExclusions.value.has(tableName);
+}
+
 function toggleTable(tableName) {
   if (isTemplateOnly(tableName)) return;
-  if (manualExclusions.value.has(tableName)) {
+  if (isManuallyExcluded(tableName)) {
     props.sync.removeExcludedTable(tableName);
   } else {
     props.sync.addExcludedTable(tableName);
   }
 }
 
-function clearManualExclusions() {
-  props.sync.setExcludedTables([]);
-  batchRuleFeedback.value = "";
+const excludeLabel = (tableName) => `排除 ${tableName}`;
+const removeExclusionLabel = (tableName) => `移除排除 ${tableName}`;
+const excludedTables = computed(() => effectiveExclusions.value.map((name) => (
+  isTemplateOnly(name)
+    ? { name, source: t("m_62b95daecb7f"), sourceHint: templateSourceTitle(name) }
+    : { name }
+)));
+
+function excludeTables(names) {
+  const excluded = new Set(props.sync.dialog.excludedTables);
+  for (const name of names) if (!isTemplateOnly(name)) excluded.add(name);
+  props.sync.setExcludedTables([...excluded]);
 }
 
-/* ── Wildcard & search batch exclusion ── */
-const patternInput = ref("");
-const batchRuleFeedback = ref("");
-
-const localeVariantNames = computed(() => {
-  const analysis = analyzeLocaleTableGroups(sourceTables.value, { getName: (item) => item.name });
-  const names = [];
-  for (const bucket of analysis.variantsByBase.values()) {
-    for (const entry of bucket) names.push(entry.name);
-  }
-  return names;
-});
-
-const unexcludedLocaleVariantCount = computed(() => (
-  localeVariantNames.value.filter(
-    (name) => !manualExclusions.value.has(name) && !isTemplateOnly(name),
-  ).length
-));
-
-const unexcludedFilteredCount = computed(() => (
-  filteredTables.value.filter(
-    (row) => !manualExclusions.value.has(row.name) && !isTemplateOnly(row.name),
-  ).length
-));
-
-function batchExcludeNames(names) {
-  if (!Array.isArray(names) || !names.length) {
-    batchRuleFeedback.value = t("sync.batchExcludeNone");
-    return;
-  }
-  const existing = new Set(props.sync.dialog.excludedTables);
-  let added = 0;
-  for (const name of names) {
-    if (!name || existing.has(name) || isTemplateOnly(name)) continue;
-    existing.add(name);
-    added += 1;
-  }
-  if (added > 0) {
-    props.sync.setExcludedTables(Array.from(existing));
-    batchRuleFeedback.value = t("sync.batchExcludeAdded", { count: added });
-  } else {
-    batchRuleFeedback.value = t("sync.batchExcludeAlready");
-  }
-}
-
-function applyPatternExclusion() {
-  const matched = matchWildcardTableNames(
-    sourceTables.value.map((row) => row.name),
-    patternInput.value,
-  );
-  batchExcludeNames(matched);
-}
-
-function excludeFilteredSearchResults() {
-  batchExcludeNames(filteredTables.value.map((row) => row.name));
-}
-
-function excludeAllLocaleVariants() {
-  batchExcludeNames(localeVariantNames.value);
-}
-
-/* ── Catalog search + virtual scroll ── */
-const searchQuery = ref("");
-const viewportRef = ref(null);
-const scrollTop = ref(0);
-const viewportHeight = ref(360);
+/* ── Source tables: search, and excluding many at once ── */
 const dialogRef = ref(null);
-const ITEM_HEIGHT = 28;
-const BUFFER = 6;
+const pickListRef = ref(null);
+const searchQuery = ref("");
 
 const sourceTables = computed(() => {
   const list = props.sync.sourceTableList.value || [];
@@ -154,69 +106,51 @@ const sourceTables = computed(() => {
     .filter((table) => table.name);
 });
 
+// Plain text looks in names and comments; patterns such as `*_en, *_tw` match
+// names, so what a rule would exclude can be seen before it does.
+const searchIsPattern = computed(() => isTablePatternQuery(searchQuery.value));
 const filteredTables = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
   if (!query) return sourceTables.value;
+  if (searchIsPattern.value) {
+    const matched = new Set(matchWildcardTableNames(sourceTables.value.map((table) => table.name), query));
+    return sourceTables.value.filter((table) => matched.has(table.name));
+  }
   return sourceTables.value.filter(
     (table) => table.name.toLowerCase().includes(query) || table.comment.toLowerCase().includes(query),
   );
 });
 
-const totalHeight = computed(() => filteredTables.value.length * ITEM_HEIGHT);
-
-const virtualWindow = computed(() => {
-  const total = filteredTables.value.length;
-  const height = viewportHeight.value || 360;
-  const start = Math.max(0, Math.floor(scrollTop.value / ITEM_HEIGHT) - BUFFER);
-  const end = Math.min(total, Math.ceil((scrollTop.value + height) / ITEM_HEIGHT) + BUFFER);
-  return { start, end, total };
-});
-
-const visibleRows = computed(() => filteredTables.value.slice(virtualWindow.value.start, virtualWindow.value.end));
-
-let rafId = 0;
-function onScroll() {
-  if (rafId) return;
-  rafId = requestAnimationFrame(() => {
-    rafId = 0;
-    if (viewportRef.value) scrollTop.value = viewportRef.value.scrollTop;
-  });
-}
-
-function resetViewportScroll() {
-  scrollTop.value = 0;
-  if (viewportRef.value) viewportRef.value.scrollTop = 0;
-}
-
-let resizeObserver = null;
-function observeViewport(element) {
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
+const localeVariantNames = computed(() => {
+  const analysis = analyzeLocaleTableGroups(sourceTables.value, { getName: (item) => item.name });
+  const names = [];
+  for (const bucket of analysis.variantsByBase.values()) {
+    for (const entry of bucket) names.push(entry.name);
   }
-  if (!element) return;
-  viewportHeight.value = element.clientHeight || 360;
-  scrollTop.value = element.scrollTop || 0;
-  resizeObserver = new ResizeObserver(() => {
-    viewportHeight.value = element.clientHeight || 360;
-  });
-  resizeObserver.observe(element);
-}
-
-onMounted(() => nextTick(() => observeViewport(viewportRef.value)));
-
-onBeforeUnmount(() => {
-  if (resizeObserver) resizeObserver.disconnect();
-  if (rafId) cancelAnimationFrame(rafId);
+  return names;
 });
 
-watch(viewportRef, (element) => observeViewport(element));
-watch(searchQuery, resetViewportScroll);
+function isExcluded(name) {
+  return isManuallyExcluded(name) || isTemplateOnly(name);
+}
+
+const unexcludedLocaleVariantCount = computed(() => (
+  localeVariantNames.value.filter((name) => !isExcluded(name)).length
+));
+const unexcludedFilteredCount = computed(() => (
+  filteredTables.value.filter((table) => !isExcluded(table.name)).length
+));
+
+function excludeSearchResults() {
+  excludeTables(filteredTables.value.map((table) => table.name));
+}
+
+watch(searchQuery, () => pickListRef.value?.scrollToTop());
 watch(
   () => props.sync.sourceTableList.value,
   () => {
     searchQuery.value = "";
-    resetViewportScroll();
+    pickListRef.value?.scrollToTop();
   },
 );
 
@@ -236,19 +170,14 @@ const restoreResult = computed(() => {
 
 const isBusy = computed(() => ["previewing", "running", "cancelling", "restoring"].includes(props.sync.dialog.status));
 useEscClose(() => true, () => emit("close"), () => isBusy.value, { dialogRef });
-const progressStyle = computed(() => ({ "--wb-database-sync-progress-scale": props.sync.progressPercent.value / 100 }));
+const isRunning = computed(() => ["running", "cancelling", "restoring"].includes(props.sync.dialog.status));
+const progressStyle = computed(() => ({ "--wb-dialog-progress": props.sync.progressPercent.value / 100 }));
 const stageLabel = computed(() => {
   if (props.sync.dialog.status === "restoring") return STAGE_LABELS.restore;
   return STAGE_LABELS[props.sync.dialog.progress.stage] || "准备同步";
 });
 const isIndeterminate = computed(() => !props.sync.dialog.progress.total || !props.sync.dialog.progress.done);
 const hasRowProgress = computed(() => props.sync.dialog.progress.totalRows > 0 || props.sync.dialog.progress.completedRows > 0);
-const showStatus = computed(
-  () =>
-    isBusy.value ||
-    Boolean(restoreResult.value) ||
-    ["cancelled", "succeeded", "failed"].includes(props.sync.dialog.status),
-);
 const clock = ref(Date.now());
 const startedAt = ref(0);
 const lastProgressAt = ref(0);
@@ -314,297 +243,183 @@ const executeDisabledReason = computed(() => {
   return "使用当前配置开始覆盖同步";
 });
 
-function sourceChanged(event) {
-  emit("source-change", event.target.value);
+function sourceChanged(database) {
+  emit("source-change", database);
 }
 
-function targetChanged(event) {
-  emit("target-change", event.target.value);
+function targetChanged(database) {
+  emit("target-change", database);
 }
 </script>
 
 <template>
   <div class="wb-dialog-overlay">
-    <section ref="dialogRef" class="wb-dialog wb-database-sync-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-database-sync-title" tabindex="-1">
-      <!-- Header -->
-      <header class="wb-dialog-header wb-database-sync-header">
-        <div>
-          <h2 id="wb-database-sync-title">{{ t('m_b9b4628bbb61') }}</h2>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-database-sync-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-database-sync-title" tabindex="-1">
+      <DialogHeader
+        title-id="wb-database-sync-title"
+        :title="t('m_b9b4628bbb61')"
+        :caption="t('m_fdd013cbdf3a')"
+        :close-label="t('m_cd671991d690')"
+        :busy="isBusy"
+        @close="emit('close')"
+      />
+
+      <div class="wb-dialog-route">
+        <div class="wb-dialog-route-end">
+          <span class="wb-dialog-label">{{ t('m_cf2822d76732') }}</span>
+          <WorkbenchSelect
+            :model-value="sync.dialog.sourceDatabase"
+            :options="sync.sourceDatabaseOptions.value"
+            :aria-label="t('m_0dac5130800b')"
+            :placeholder="t('m_5df294867f62')"
+            :disabled="isBusy"
+            @change="sourceChanged"
+          />
         </div>
-        <button type="button" class="wb-dialog-close" :aria-label="t('m_cd671991d690')" :disabled="isBusy" @click="emit('close')">×</button>
-      </header>
-
-      <div class="wb-database-sync-body">
-        <!-- Route bar -->
-        <div class="wb-database-sync-route">
-          <div class="wb-database-sync-route-node">
-            <span class="wb-database-sync-route-label">{{ t('m_cf2822d76732') }}</span>
-            <select :value="sync.dialog.sourceDatabase" :disabled="isBusy" :aria-label="t('m_0dac5130800b')" @change="sourceChanged">
-              <option value="" disabled>{{ t('m_5df294867f62') }}</option>
-              <option v-for="database in sync.sourceDatabaseOptions.value" :key="database" :value="database">{{ database }}</option>
-            </select>
-          </div>
-          <span class="wb-database-sync-route-arrow" aria-hidden="true">
-            <ArrowRight :size="15" />
-          </span>
-          <div class="wb-database-sync-route-node">
-            <span class="wb-database-sync-route-label">{{ t('m_f0bd5073f5c5') }}</span>
-            <select :value="sync.dialog.targetDatabase" :disabled="isBusy" :aria-label="t('m_6c7424a6b8a4')" @change="targetChanged">
-              <option value="" disabled>{{ t('m_287e8652c4ad') }}</option>
-              <option v-for="database in sync.availableTargetDatabases.value" :key="database" :value="database">{{ database }}</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Danger hint -->
-        <div class="wb-database-sync-danger-hint">
-          <TriangleAlert :size="13" aria-hidden="true" />
-          <span>{{ t('m_fdd013cbdf3a') }}</span>
-        </div>
-
-        <!-- Two-column content -->
-        <div class="wb-database-sync-content">
-          <section class="wb-database-sync-catalog" aria-labelledby="wb-database-sync-catalog-title">
-            <div class="wb-database-sync-toolbar">
-              <div class="wb-database-sync-section-title">
-                <strong id="wb-database-sync-catalog-title">{{ t('m_700a743ca5ef') }}</strong>
-                <span>{{ sourceTableCount }}</span>
-              </div>
-              <div class="wb-database-sync-search">
-                <input
-                  v-model="searchQuery"
-                  type="search"
-                  :placeholder="t('m_42cfb91efcb1')"
-                  :aria-label="t('m_625194ce86f8')"
-                  autocomplete="off"
-                  :disabled="isBusy"
-                />
-                <button
-                  v-if="searchQuery.trim() && filteredTables.length"
-                  type="button"
-                  class="wb-database-sync-batch-btn"
-                  :disabled="isBusy || unexcludedFilteredCount === 0"
-                  @click="excludeFilteredSearchResults"
-                >{{ t('sync.excludeFiltered', { count: unexcludedFilteredCount || filteredTables.length }) }}</button>
-              </div>
-            </div>
-
-            <div v-if="sourceTables.length" class="wb-database-sync-rule-bar">
-              <div class="wb-database-sync-rule-input-group">
-                <input
-                  v-model="patternInput"
-                  type="text"
-                  class="wb-database-sync-rule-input"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :placeholder="t('sync.rulePlaceholder')"
-                  :aria-label="t('sync.rulePlaceholder')"
-                  :disabled="isBusy"
-                  @keydown.enter.prevent="applyPatternExclusion"
-                />
-                <button
-                  type="button"
-                  class="wb-database-sync-batch-btn"
-                  :disabled="isBusy || !patternInput.trim()"
-                  @click="applyPatternExclusion"
-                >{{ t('sync.excludeByRule') }}</button>
-              </div>
-              <button
-                v-if="localeVariantNames.length"
-                type="button"
-                class="wb-database-sync-locale-btn"
-                :disabled="isBusy || unexcludedLocaleVariantCount === 0"
-                :title="t('sync.excludeLocaleHint', { count: localeVariantNames.length })"
-                @click="excludeAllLocaleVariants"
-              >
-                <Languages :size="12" aria-hidden="true" />
-                <span>{{ t('sync.excludeLocale', { count: unexcludedLocaleVariantCount || localeVariantNames.length }) }}</span>
-              </button>
-              <span v-if="batchRuleFeedback" class="wb-database-sync-rule-feedback" role="status">{{ batchRuleFeedback }}</span>
-            </div>
-
-            <div v-if="filteredTables.length" class="wb-database-sync-columns">
-              <span>{{ t('m_ac83d3972fe9') }}</span>
-              <span>{{ t('m_699c6d62a836') }}</span>
-              <span>{{ t('m_daede9881787') }}</span>
-            </div>
-
-            <div
-              v-if="filteredTables.length"
-              ref="viewportRef"
-              class="wb-database-sync-viewport"
-              @scroll.passive="onScroll"
-            >
-              <div class="wb-database-sync-virtual" :style="{ height: totalHeight + 'px' }">
-                <div
-                  v-if="virtualWindow.start > 0"
-                  :style="{ height: virtualWindow.start * ITEM_HEIGHT + 'px', flexShrink: 0 }"
-                />
-
-                <template v-for="row in visibleRows" :key="row.name">
-                  <label
-                    class="wb-database-sync-row"
-                    :class="{ 'is-template': isTemplateOnly(row.name) }"
-                    :title="isTemplateOnly(row.name) ? templateSourceTitle(row.name) : ''"
-                  >
-                    <input
-                      type="checkbox"
-                      :checked="manualExclusions.has(row.name) || isTemplateOnly(row.name)"
-                      :disabled="isBusy || isTemplateOnly(row.name)"
-                      :aria-label="`排除 ${row.name}`"
-                      @change="toggleTable(row.name)"
-                    />
-                    <span class="wb-database-sync-row-name" :title="row.name">{{ row.name }}</span>
-                    <span class="wb-database-sync-row-comment" :title="row.comment">{{ row.comment }}</span>
-                  </label>
-                </template>
-
-                <div
-                  v-if="virtualWindow.end < virtualWindow.total"
-                  :style="{ height: (virtualWindow.total - virtualWindow.end) * ITEM_HEIGHT + 'px', flexShrink: 0 }"
-                />
-              </div>
-            </div>
-
-            <div v-else-if="!sourceTables.length" class="wb-database-sync-empty">
-              <span>{{ t('m_e5bba38ef5b5') }}</span>
-            </div>
-            <div v-else class="wb-database-sync-empty">
-              <span>{{ t('m_f16bdd20e5a1') }}</span>
-              <small>{{ t('m_da5e3101a989') }}</small>
-            </div>
-          </section>
-
-          <aside class="wb-database-sync-sidebar">
-            <section class="wb-database-sync-excluded" aria-labelledby="wb-database-sync-excluded-title">
-              <header class="wb-database-sync-excluded-header">
-                <div class="wb-database-sync-section-title">
-                  <strong id="wb-database-sync-excluded-title">{{ t('m_623e4ec796e8') }}</strong>
-                  <span aria-live="polite">{{ effectiveExclusions.length }}</span>
-                </div>
-                <button
-                  type="button"
-                  class="wb-database-sync-excluded-clear"
-                  :disabled="isBusy || !manualExclusions.size"
-                  :title="t('m_8633ecfce870')"
-                  @click="clearManualExclusions"
-                > {{ t('m_1ef3de06b32e') }} </button>
-              </header>
-
-              <div v-if="effectiveExclusions.length" class="wb-database-sync-excluded-list" role="list" :aria-label="t('m_db29627d970c')">
-                <div
-                  v-for="tableName in effectiveExclusions"
-                  :key="tableName"
-                  class="wb-database-sync-excluded-row"
-                  :class="{ 'is-template': isTemplateOnly(tableName) }"
-                  role="listitem"
-                >
-                  <span class="wb-database-sync-excluded-name" :title="tableName">{{ tableName }}</span>
-                  <span
-                    v-if="isTemplateOnly(tableName)"
-                    class="wb-database-sync-excluded-source"
-                    :title="templateSourceTitle(tableName)"
-                  >{{ t('m_62b95daecb7f') }}</span>
-                  <button
-                    v-else
-                    type="button"
-                    :disabled="isBusy"
-                    :aria-label="`移除排除 ${tableName}`"
-                    :title="`移除 ${tableName}`"
-                    @click="sync.removeExcludedTable(tableName)"
-                  >
-                    <X :size="13" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div v-else class="wb-database-sync-excluded-empty" role="status">
-                <ListFilter :size="22" aria-hidden="true" />
-                <strong>{{ t('m_683ebd92dd16') }}</strong>
-                <span>{{ t('m_08a370859180') }}</span>
-              </div>
-            </section>
-
-            <SyncExclusionTemplates :sync="sync" :busy="isBusy" />
-          </aside>
-        </div>
-
-        <!-- Status strip -->
-        <div v-if="showStatus" class="wb-database-sync-status">
-          <section v-if="['running', 'cancelling', 'restoring'].includes(sync.dialog.status)" class="wb-database-sync-progress-section">
-            <div class="wb-database-sync-progress-heading">
-              <strong><span class="wb-database-sync-activity" aria-hidden="true"></span>{{ stageLabel }}</strong>
-              <span v-if="sync.dialog.progress.total">{{ sync.dialog.progress.done }} / {{ sync.dialog.progress.total }} {{ t('m_a2b22d3a5ca3') }}</span>
-            </div>
-            <div
-              class="wb-database-sync-progress"
-              :class="{ 'is-indeterminate': isIndeterminate }"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="isIndeterminate ? undefined : sync.progressPercent.value"
-              :aria-valuetext="sync.dialog.progress.message || stageLabel"
-              :style="progressStyle"
-            >
-              <span class="wb-database-sync-progress-fill"></span>
-            </div>
-            <p v-if="sync.dialog.progress.currentTable" class="wb-database-sync-current-table" :title="sync.dialog.progress.currentTable"> {{ t('m_5f9a50d385ff') }}<strong>{{ sync.dialog.progress.currentTable }}</strong>
-            </p>
-            <p v-if="hasRowProgress">{{ t('m_9b50059c8481') }}{{ sync.dialog.progress.completedRows }} / {{ sync.dialog.progress.totalRows }}</p>
-            <p v-if="sync.dialog.progress.message" class="wb-database-sync-muted">{{ sync.dialog.progress.message }}</p>
-            <p class="wb-database-sync-progress-meta">{{ t('m_1add43f79816') }} {{ elapsed }} · {{ lastUpdate }}</p>
-          </section>
-
-          <section v-if="restoreResult" class="wb-database-sync-restore-result" :class="{ 'is-restored': restoreResult.restored }">
-            <strong v-if="restoreResult.restored && restoreResult.cancelled">{{ t('m_dc9d1da2cc6d') }}</strong>
-            <strong v-else-if="restoreResult.restored">{{ t('m_d22980079578') }}</strong>
-            <strong v-else-if="restoreResult.cancelled">{{ t('m_954e2d393b7f') }}</strong>
-            <strong v-else>{{ t('m_e65e9b1f5cc3') }}</strong>
-            <p v-if="restoreResult.snapshotPath">{{ t('m_ead9e5642dc3') }}{{ restoreResult.snapshotPath }}</p>
-            <p v-if="restoreResult.restored">{{ t('m_815e783afb8f') }}</p>
-            <p v-else>{{ t('m_f61a89d212ec') }}</p>
-          </section>
-
-          <p v-if="sync.dialog.status === 'cancelled' && !restoreResult" class="wb-database-sync-muted">{{ t('m_0bace3988481') }}</p>
-
-          <template v-if="sync.dialog.status === 'succeeded' && !restoreResult">
-            <p class="wb-database-sync-success">
-              <template v-if="effectiveExclusions.length"> {{ t('m_1154068aef79') }} </template>
-              <template v-else> {{ t('m_5707e1e2e574') }} </template>
-              <template v-if="syncSnapshotPath"> {{ t('m_d344cbf782c6') }}</template>
-            </p>
-            <p v-if="syncSnapshotPath" class="wb-database-sync-muted" :title="syncSnapshotPath"> {{ t('m_a829a383ae41') }}{{ syncSnapshotPath }}
-            </p>
-          </template>
-          <p v-if="sync.dialog.status === 'failed'" class="wb-dialog-error">{{ sync.dialog.errorMessage }}</p>
+        <ArrowRight :size="16" aria-hidden="true" />
+        <div class="wb-dialog-route-end">
+          <span class="wb-dialog-label">{{ t('m_f0bd5073f5c5') }}</span>
+          <WorkbenchSelect
+            :model-value="sync.dialog.targetDatabase"
+            :options="sync.availableTargetDatabases.value"
+            :aria-label="t('m_6c7424a6b8a4')"
+            :placeholder="t('m_287e8652c4ad')"
+            :disabled="isBusy"
+            @change="targetChanged"
+          />
         </div>
       </div>
 
-      <!-- Footer -->
-      <footer class="wb-dialog-actions wb-database-sync-footer">
-        <div class="wb-database-sync-footer-left">
-          <template v-if="sourceTableCount"> {{ t('m_2fda58625860') }} <strong>{{ syncedTableCount }}</strong> {{ t('m_acd38ccc17a2') }} <strong>{{ effectiveExclusions.length }}</strong> {{ t('m_f56a049fcc23') }} </template>
-          <template v-else>{{ t('m_f18b5ed97755') }}</template>
-        </div>
-        <div class="wb-database-sync-footer-right">
-          <button v-if="!isBusy" type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
-          <button
-            v-else
-            type="button"
-            :disabled="!sync.canCancel.value"
-            @click="emit('cancel')"
-          >
-            {{ sync.dialog.status === 'cancelling' ? t('m_8a99be840844') : sync.dialog.status === 'restoring' ? t('m_72d43fc16d53') : t('m_771d26797da4') }}
-          </button>
-          <span class="wb-database-sync-execute-hint" :title="executeDisabledReason">
+      <div class="wb-dialog-columns">
+        <section class="wb-dialog-column" :aria-label="t('m_700a743ca5ef')">
+          <div class="wb-dialog-toolbar">
+            <span class="wb-dialog-count">{{ t('m_ac83d3972fe9') }}</span>
+            <DialogSearch
+              v-model="searchQuery"
+              :placeholder="t('sync.searchPlaceholder')"
+              :aria-label="t('m_625194ce86f8')"
+              :disabled="isBusy"
+              @keydown.enter.prevent="searchIsPattern && excludeSearchResults()"
+            />
             <button
+              v-if="searchQuery.trim() && filteredTables.length"
               type="button"
-              class="wb-dialog-primary danger"
-              :disabled="!sync.canExecute.value || isBusy"
-              @click="emit('execute')"
-            > {{ t('m_73c5b64988dc') }} </button>
-          </span>
+              :disabled="isBusy || !unexcludedFilteredCount"
+              @click="excludeSearchResults"
+            >{{ t('sync.excludeFiltered', { count: unexcludedFilteredCount || filteredTables.length }) }}</button>
+            <button
+              v-else-if="unexcludedLocaleVariantCount"
+              type="button"
+              :disabled="isBusy"
+              :title="t('sync.excludeLocaleHint', { count: localeVariantNames.length })"
+              @click="excludeTables(localeVariantNames)"
+            >{{ t('sync.excludeLocale', { count: unexcludedLocaleVariantCount }) }}</button>
+          </div>
+          <TablePickList
+            ref="pickListRef"
+            :tables="filteredTables"
+            :is-checked="isManuallyExcluded"
+            :is-locked="isTemplateOnly"
+            :row-hint="templateSourceTitle"
+            :row-label="excludeLabel"
+            :busy="isBusy"
+            @toggle="toggleTable"
+          >
+            <template #empty>
+              <span v-if="!sourceTables.length">{{ t('m_e5bba38ef5b5') }}</span>
+              <template v-else>
+                <span>{{ t('m_f16bdd20e5a1') }}</span>
+                <small>{{ t('m_da5e3101a989') }}</small>
+              </template>
+            </template>
+          </TablePickList>
+        </section>
+
+        <div class="wb-dialog-column">
+          <ChosenTableList
+            :title="t('m_623e4ec796e8')"
+            :count="`${effectiveExclusions.length} / ${sourceTableCount}`"
+            :list-label="t('m_db29627d970c')"
+            :tables="excludedTables"
+            :remove-label="removeExclusionLabel"
+            :clearable="manualExclusions.size > 0"
+            :clear-hint="t('m_8633ecfce870')"
+            :empty-text="t('m_683ebd92dd16')"
+            :empty-hint="t('m_08a370859180')"
+            :busy="isBusy"
+            @remove="(tableName) => sync.removeExcludedTable(tableName)"
+            @clear="sync.setExcludedTables([])"
+          />
+          <SyncExclusionTemplates :sync="sync" :busy="isBusy" />
         </div>
+      </div>
+
+      <section v-if="isRunning" class="wb-dialog-progress">
+        <div
+          class="wb-dialog-progress-line"
+          :class="{ 'is-indeterminate': isIndeterminate }"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="isIndeterminate ? undefined : sync.progressPercent.value"
+          :aria-valuetext="sync.dialog.progress.message || stageLabel"
+          :style="progressStyle"
+        >
+          <span></span>
+        </div>
+        <p :title="sync.dialog.progress.currentTable">
+          <strong>{{ stageLabel }}</strong>
+          <template v-if="sync.dialog.progress.total"> {{ sync.dialog.progress.done }} / {{ sync.dialog.progress.total }} {{ t('m_a2b22d3a5ca3') }}</template>
+          <template v-if="sync.dialog.progress.currentTable"> · {{ sync.dialog.progress.currentTable }}</template>
+          <template v-if="hasRowProgress"> · {{ t('m_9b50059c8481') }}{{ sync.dialog.progress.completedRows }} / {{ sync.dialog.progress.totalRows }}</template>
+        </p>
+        <p>
+          {{ t('m_1add43f79816') }} {{ elapsed }} · {{ lastUpdate }}
+          <template v-if="sync.dialog.progress.message"> · {{ sync.dialog.progress.message }}</template>
+        </p>
+      </section>
+
+      <section v-if="restoreResult" class="wb-dialog-outcome" :class="{ 'is-problem': !restoreResult.restored }" role="status">
+        <strong v-if="restoreResult.restored && restoreResult.cancelled">{{ t('m_dc9d1da2cc6d') }}</strong>
+        <strong v-else-if="restoreResult.restored">{{ t('m_d22980079578') }}</strong>
+        <strong v-else-if="restoreResult.cancelled">{{ t('m_954e2d393b7f') }}</strong>
+        <strong v-else>{{ t('m_e65e9b1f5cc3') }}</strong>
+        <p v-if="restoreResult.snapshotPath">{{ t('m_ead9e5642dc3') }}{{ restoreResult.snapshotPath }}</p>
+        <p v-if="restoreResult.restored">{{ t('m_815e783afb8f') }}</p>
+        <p v-else>{{ t('m_f61a89d212ec') }}</p>
+      </section>
+      <p v-else-if="sync.dialog.status === 'cancelled'" class="wb-dialog-hint" role="status">{{ t('m_0bace3988481') }}</p>
+      <section v-if="sync.dialog.status === 'succeeded' && !restoreResult" class="wb-dialog-outcome" role="status">
+        <strong>
+          <template v-if="effectiveExclusions.length"> {{ t('m_1154068aef79') }} </template>
+          <template v-else> {{ t('m_5707e1e2e574') }} </template>
+          <template v-if="syncSnapshotPath"> {{ t('m_d344cbf782c6') }}</template>
+        </strong>
+        <p v-if="syncSnapshotPath" :title="syncSnapshotPath"> {{ t('m_a829a383ae41') }}{{ syncSnapshotPath }}</p>
+      </section>
+      <p v-if="sync.dialog.status === 'failed'" class="wb-dialog-error" role="alert">{{ sync.dialog.errorMessage }}</p>
+
+      <footer class="wb-dialog-actions">
+        <span class="wb-dialog-summary">
+          {{ sourceTableCount ? t('sync.summary', { count: syncedTableCount }) : t('m_f18b5ed97755') }}
+        </span>
+        <button v-if="!isBusy" type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
+        <button
+          v-else
+          type="button"
+          :disabled="!sync.canCancel.value"
+          @click="emit('cancel')"
+        >
+          {{ sync.dialog.status === 'cancelling' ? t('m_8a99be840844') : sync.dialog.status === 'restoring' ? t('m_72d43fc16d53') : t('m_771d26797da4') }}
+        </button>
+        <span class="wb-dialog-action-reason" :title="executeDisabledReason">
+          <button
+            type="button"
+            class="wb-dialog-primary"
+            :disabled="!sync.canExecute.value || isBusy"
+            @click="emit('execute')"
+          > {{ t('m_73c5b64988dc') }} </button>
+        </span>
       </footer>
     </section>
   </div>

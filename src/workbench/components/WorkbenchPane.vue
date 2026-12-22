@@ -37,6 +37,7 @@ import { useUndo } from "../composables/useUndo.js";
 import { useVirtualGrid } from "../composables/useVirtualGrid.js";
 import { useFreezePanes } from "../composables/useFreezePanes.js";
 import { applyResolvedFreeze } from "../utils/freezeSelection.js";
+import { useCatEyes } from "../composables/useCatEyes.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { useShortcuts } from "../composables/useShortcuts.js";
 import { isTauriRuntime } from "../utils/tauriBridge.js";
@@ -48,7 +49,7 @@ import DataGrid from "./DataGrid.vue";
 import TableDesignEditor from "./TableDesignEditor.vue";
 import CellDetailPanel from "./CellDetailPanel.vue";
 import DatabaseHome from "./DatabaseHome.vue";
-import SleepingEye from "./SleepingEye.vue";
+const SleepingEye = defineAsyncComponent(() => import("./SleepingEye.vue"));
 const SqlQueryWorkspace = defineAsyncComponent(() => import("./SqlQueryWorkspace.vue"));
 const SqlQueryLibrary = defineAsyncComponent(() => import("./SqlQueryLibrary.vue"));
 const TableFolderPage = defineAsyncComponent(() => import("./TableFolderPage.vue"));
@@ -215,6 +216,7 @@ const homeEngineKind = computed(() => engineKindFor(paneHomeTab.value?.connectio
 const busy = computed(() => Boolean(props.appState?.busy?.value ?? props.appState?.busy));
 const statusText = props.appState.statusText;
 const { confirm: confirmDialog } = useConfirm();
+const { catEyes } = useCatEyes();
 const shortcutHelper = useShortcuts(props.invokeWorkbench);
 const SPLIT_MENU_WIDTH = 104;
 const splitMenuOpen = ref(false);
@@ -2393,7 +2395,13 @@ onMounted(() => emitPaneState());
         </button>
       </div>
       <div class="wb-empty-content">
-        <SleepingEye />
+        <SleepingEye v-if="catEyes" />
+        <svg v-else class="wb-empty-icon" viewBox="0 0 48 48" aria-hidden="true">
+          <rect x="6" y="8" width="36" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
+          <line x1="6" y1="16" x2="42" y2="16" stroke="currentColor" stroke-width="2"/>
+          <line x1="14" y1="24" x2="34" y2="24" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>
+          <line x1="14" y1="30" x2="28" y2="30" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>
+        </svg>
         <strong>{{ t('m_e3dda0a00b28') }}</strong>
         <span>{{ t('m_a47d889ebe6e') }}</span>
       </div>

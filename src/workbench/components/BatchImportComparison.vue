@@ -11,7 +11,7 @@ import {
   Minimize2,
   RotateCcw,
   Search,
-  X,
+  TriangleAlert,
 } from "lucide-vue-next";
 import {
   loadFullComparisonToCompletion,
@@ -29,9 +29,12 @@ import {
   toggleTableFullscreen as nextTableFullscreen,
 } from "../composables/tableComparisonFullscreen.js";
 import BatchImportDiffGrid from "./BatchImportDiffGrid.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 import ToolbarSplitButton from "./ToolbarSplitButton.vue";
+import { rowStateLabel } from "../utils/comparisonLabels.js";
 import {
   COMPARISON_TABLE_NAV_WIDTH_STORAGE_KEY,
+  DEFAULT_COMPARISON_PANE_RATIO,
   MAX_COMPARISON_TABLE_NAV_WIDTH,
   MIN_COMPARISON_TABLE_NAV_WIDTH,
   clampComparisonTableNavWidth,
@@ -60,26 +63,33 @@ const widthResetToken = ref(0);
 const searchInputRef = ref(null);
 const searchModeMenuOpen = ref(false);
 const comparisonBodyRef = ref(null);
+const detailsRef = ref(null);
 const tableNavWidth = ref(readStoredComparisonTableNavWidth(null));
 const tableNavHostWidth = ref(0);
 const isTableNavResizing = ref(false);
+const paneRatio = ref(DEFAULT_COMPARISON_PANE_RATIO);
 let removeTableNavDragListeners = null;
+let stackedScrollTop = 0;
 
-const differenceFilterOptions = [
-  { value: "all", label: "全部类型" },
-  { value: "inserted", label: "新增" },
-  { value: "updated", label: "修改" },
-  { value: "deleted", label: "删除" },
-  { value: "error", label: "异常" },
-];
-const fullFilterOptions = [
-  ...differenceFilterOptions.slice(0, 4),
-  { value: "unchanged", label: "未变化" },
-  differenceFilterOptions[4],
-];
-const filterOptions = computed(() => (
-  viewMode.value === "all" ? fullFilterOptions : differenceFilterOptions
-));
+const viewModes = computed(() => [
+  { value: "all", label: t('m_5ba072f49bd5') },
+  { value: "differences", label: t('m_222ac5d1aeaa') },
+]);
+// How many there are of each kind in what is shown. Rows that stay as they are
+// can only be listed among all rows, and nobody needs to read that no row failed.
+const filterOptions = computed(() => {
+  const states = ["inserted", "updated", "deleted"];
+  if (viewMode.value === "all") states.push("unchanged");
+  if (Number(props.comparison.summary.errors || 0)) states.push("error");
+  return [
+    { value: "all", label: t("search.kind.all") },
+    ...states.map((value) => ({
+      value,
+      label: rowStateLabel(value),
+      icon: value === "error" ? TriangleAlert : undefined,
+    })),
+  ].map((option) => ({ ...option, count: filterCount(option.value) }));
+});
 
 const tableBySheet = computed(() =>
   new Map((props.comparison.tables || []).map((table) => [table.sheetName, table])),
@@ -97,18 +107,22 @@ const currentFullState = computed(() => (
   selectedTable.value ? fullStateFor(selectedTable.value) : null
 ));
 
+// Once a table is there as a whole, nothing needs to be said about loading it.
+const stillLoading = computed(() => (
+  viewMode.value === "all"
+  && Boolean(currentFullState.value)
+  && (!currentFullState.value.complete || Boolean(currentFullState.value.error || searchError.value))
+));
+
 const changeCount = computed(() =>
   Number(props.comparison.summary.inserted || 0)
   + Number(props.comparison.summary.updated || 0)
   + Number(props.comparison.summary.deleted || 0)
 );
 const statusNote = computed(() => {
-  if (props.comparison.stale && props.comparison.status === "cancelled") {
-    return "这是导入前未完成的对比结果";
-  }
-  if (props.comparison.stale) return "这是导入前的对比结果";
-  if (props.comparison.status === "cancelled") return "对比已取消，仅显示已完成部分";
-  return "";
+  const cancelled = props.comparison.status === "cancelled";
+  if (props.comparison.stale) return t(cancelled ? "comparison.staleCancelled" : "comparison.stale");
+  return cancelled ? t("comparison.cancelled") : "";
 });
 
 function tableTotal(table, includeUnchanged = false) {
@@ -129,22 +143,21 @@ const modeRows = computed(() => {
   return [...loaded, ...errors];
 });
 
-const filteredRows = computed(() => {
-  return modeRows.value.filter((row) => {
-    if (activeFilter.value !== "all" && row.status !== activeFilter.value) return false;
-    if (activeTable.value && row.sheetName !== activeTable.value) return false;
-    return true;
-  });
+// By table, so that choosing a table or filling the window hands the grids the
+// same lists again and they stay where they are.
+const rowsBySheet = computed(() => {
+  const groups = new Map();
+  for (const row of modeRows.value) {
+    if (activeFilter.value !== "all" && row.status !== activeFilter.value) continue;
+    if (!groups.has(row.sheetName)) groups.set(row.sheetName, []);
+    groups.get(row.sheetName).push(row);
+  }
+  return groups;
 });
 
-const searchScopeRows = computed(() => {
-  const table = searchScopeTable.value;
-  if (!table) return [];
-  return modeRows.value.filter((row) => (
-    row.sheetName === table.sheetName
-    && (activeFilter.value === "all" || row.status === activeFilter.value)
-  ));
-});
+const searchScopeRows = computed(() => (
+  rowsBySheet.value.get(searchScopeTable.value?.sheetName) || []
+));
 const searchScopeColumns = computed(() => searchScopeTable.value?.columns || []);
 const searchScopeKey = computed(() => [
   props.comparison.runId,
@@ -196,34 +209,14 @@ const {
   prepareSearch: ensureCurrentSearchScopeComplete,
 });
 
-const searchModeLabel = computed(() => ({
-  exact: "精确",
-  continuous: "连续",
-  fuzzy: "模糊",
-})[searchMode.value]);
-const searchModeItems = computed(() => ([
-  {
-    id: "continuous",
-    label: "连续",
-    hint: "单元格内连续包含整段文字",
-    checkable: true,
-    checked: searchMode.value === "continuous",
-  },
-  {
-    id: "exact",
-    label: "精确",
-    hint: "单元格内容完全相等",
-    checkable: true,
-    checked: searchMode.value === "exact",
-  },
-  {
-    id: "fuzzy",
-    label: "模糊",
-    hint: "允许字符分散出现或近似匹配",
-    checkable: true,
-    checked: searchMode.value === "fuzzy",
-  },
-]));
+const searchModeItems = computed(() => [
+  { id: "continuous", label: t('m_53b333e7b09d'), hint: t('m_93fe28912909') },
+  { id: "exact", label: t('m_235532a9c16b'), hint: t('m_6b3862236d51') },
+  { id: "fuzzy", label: t('m_36bab7a3de7f'), hint: t('m_518505e811fe') },
+].map((item) => ({ ...item, checkable: true, checked: item.id === searchMode.value })));
+const searchModeLabel = computed(() => (
+  searchModeItems.value.find((item) => item.checked)?.label || ""
+));
 
 function filterCount(status) {
   const table = activeTable.value ? selectedTable.value : null;
@@ -245,7 +238,7 @@ const visibleSections = computed(() => {
   for (const table of props.comparison.tables || []) {
     if (focusedSheet && table.sheetName !== focusedSheet) continue;
     if (!focusedSheet && activeTable.value && table.sheetName !== activeTable.value) continue;
-    const rows = filteredRows.value.filter((row) => row.sheetName === table.sheetName);
+    const rows = rowsBySheet.value.get(table.sheetName) || [];
     if (!rows.length && !focusedSheet) continue;
     sections.push({
       sheetName: table.sheetName,
@@ -272,24 +265,19 @@ const tableStageList = computed(() => props.comparison.tables || []);
 const tableStageIndex = computed(() =>
   tableStageList.value.findIndex((table) => table.sheetName === fullscreen.value.focusedSheet),
 );
-const tableStageCounts = computed(() => {
-  const table = focusedTable.value || {};
-  return [
-    { key: "inserted", label: "新增", value: Number(table.inserted || 0) },
-    { key: "updated", label: "修改", value: Number(table.updated || 0) },
-    { key: "deleted", label: "删除", value: Number(table.deleted || 0) },
-    { key: "unchanged", label: "未变化", value: Number(table.unchanged || 0) },
-    { key: "errors", label: "异常", value: Number(table.errors || 0) },
-  ];
-});
+// A list of one table would only repeat what is beside it.
+const showsTableNav = computed(() => (
+  !isTableStage.value && (props.comparison.tables || []).length > 1
+));
+const isStacked = computed(() => visibleSections.value.length > 1);
 
 const visibleTableNavWidth = computed(() => (
   clampComparisonTableNavWidth(tableNavWidth.value, tableNavHostWidth.value)
 ));
 const tableNavBodyStyle = computed(() => (
-  isTableStage.value
-    ? undefined
-    : comparisonTableNavGridStyle(visibleTableNavWidth.value)
+  showsTableNav.value
+    ? comparisonTableNavGridStyle(visibleTableNavWidth.value)
+    : undefined
 ));
 const tableNavResizerStyle = computed(() => (
   comparisonTableNavResizerStyle(visibleTableNavWidth.value)
@@ -391,13 +379,11 @@ function onTableNavResizerKeydown(event) {
 }
 
 function sectionSummaryText(table) {
-  const parts = [];
-  if (Number(table?.inserted || 0)) parts.push(`新增 ${table.inserted}`);
-  if (Number(table?.updated || 0)) parts.push(`修改 ${table.updated}`);
-  if (Number(table?.deleted || 0)) parts.push(`删除 ${table.deleted}`);
-  if (viewMode.value === "all" && Number(table?.unchanged || 0)) parts.push(`未变化 ${table.unchanged}`);
-  if (Number(table?.errors || 0)) parts.push(`异常 ${table.errors}`);
-  return parts.join(" · ");
+  return [["inserted"], ["updated"], ["deleted"], ["unchanged"], ["error", "errors"]]
+    .map(([state, field = state]) => [state, Number(table?.[field] || 0)])
+    .filter(([state, count]) => count && (state !== "unchanged" || viewMode.value === "all"))
+    .map(([state, count]) => `${rowStateLabel(state)} ${count}`)
+    .join(" · ");
 }
 
 function switchMode(mode) {
@@ -415,6 +401,11 @@ function selectTable(sheetName) {
 }
 
 function applyFullscreenResult(result) {
+  // Back among all tables, one stands where one left.
+  if (isStacked.value) stackedScrollTop = detailsRef.value?.scrollTop || 0;
+  nextTick(() => {
+    if (isStacked.value && detailsRef.value) detailsRef.value.scrollTop = stackedScrollTop;
+  });
   if (result.restoreTable !== null) activeTable.value = result.restoreTable;
   else if (result.state.focusedSheet) activeTable.value = result.state.focusedSheet;
   fullscreen.value = result.state;
@@ -533,26 +524,18 @@ onBeforeUnmount(() => {
         'wb-floating-themed': isFullscreen,
       }"
       :data-theme="isFullscreen ? theme : undefined"
-      :aria-label="isTableStage ? `表对比：${focusedTableName}` : t('m_d268438c2df3')"
+      :aria-label="isTableStage ? t('comparison.ofTable', { table: focusedTableName }) : t('m_d268438c2df3')"
     >
       <header v-if="isTableStage" class="wb-table-stage-bar" data-tauri-drag-region>
         <button type="button" class="wb-table-stage-back" @click="exitTableStage">
-          <ArrowLeft :size="15" aria-hidden="true" /> {{ t('m_19a3c62feaa8') }} </button>
+          <ArrowLeft :size="14" aria-hidden="true" /> {{ t('m_19a3c62feaa8') }} </button>
         <div class="wb-table-stage-identity" data-tauri-drag-region>
           <strong>{{ focusedTableName }}</strong>
-          <ul class="wb-table-stage-counts" :aria-label="t('m_e6a83055c18e')" data-tauri-drag-region>
-            <li
-              v-for="item in tableStageCounts"
-              :key="item.key"
-              :class="[`is-${item.key}`, { 'is-zero': !item.value }]"
-            >
-              <strong>{{ item.value }}</strong>{{ item.label }}
-            </li>
-          </ul>
         </div>
         <div v-if="tableStageList.length > 1" class="wb-table-stage-switch" role="group" :aria-label="t('m_eaef9afa35d7')">
           <button
             type="button"
+            class="wb-dialog-icon-button"
             :disabled="tableStageIndex <= 0"
             :aria-label="t('m_874968d08de3')"
             :title="t('m_874968d08de3')"
@@ -563,6 +546,7 @@ onBeforeUnmount(() => {
           <span>{{ tableStageIndex + 1 }} / {{ tableStageList.length }}</span>
           <button
             type="button"
+            class="wb-dialog-icon-button"
             :disabled="tableStageIndex >= tableStageList.length - 1"
             :aria-label="t('m_0518896c5d71')"
             :title="t('m_0518896c5d71')"
@@ -571,127 +555,107 @@ onBeforeUnmount(() => {
             <ChevronRight :size="15" aria-hidden="true" />
           </button>
         </div>
-        <button
-          type="button"
-          class="wb-table-stage-close"
-          :aria-label="t('m_c2cc622f6da2')"
-          :title="t('m_c2cc622f6da2')"
-          @click="exitTableStage"
-        >
-          <X :size="16" aria-hidden="true" />
-        </button>
       </header>
-      <div
-        v-else
-        class="wb-batch-comparison-summary"
-        :class="`is-${comparison.status}`"
-        :data-tauri-drag-region="isFullscreen || undefined"
-      >
-        <div><strong>{{ comparison.summary.inserted }}</strong><span>{{ t('m_9843ee0c9bdc') }}</span></div>
-        <div><strong>{{ comparison.summary.updated }}</strong><span>{{ t('m_e9ac2f6354da') }}</span></div>
-        <div><strong>{{ comparison.summary.deleted }}</strong><span>{{ t('m_3415337d0fe8') }}</span></div>
-        <div><strong>{{ comparison.summary.unchanged }}</strong><span>{{ t('m_43d477cc5ddb') }}</span></div>
-        <div><strong>{{ comparison.summary.errors }}</strong><span>{{ t('m_428fb8bfeecf') }}</span></div>
-      </div>
 
-      <div class="wb-batch-comparison-toolbar" :data-tauri-drag-region="isFullscreen || undefined">
-        <div class="wb-batch-comparison-view-tools">
-          <div class="wb-batch-comparison-mode" role="group" :aria-label="t('m_a71d3d253f7c')">
-            <button type="button" :class="{ 'is-active': viewMode === 'all' }" @click="switchMode('all')">{{ t('m_5ba072f49bd5') }}</button>
-            <button type="button" :class="{ 'is-active': viewMode === 'differences' }" @click="switchMode('differences')">{{ t('m_222ac5d1aeaa') }}</button>
-          </div>
-          <label class="wb-batch-comparison-pk-toggle">
-            <input v-model="showPrimaryKeys" type="checkbox" />
-            <span>{{ t('m_0588473ca74a') }}</span>
-          </label>
-        </div>
+      <div class="wb-dialog-toolbar wb-batch-comparison-toolbar" :data-tauri-drag-region="isFullscreen || undefined">
+        <SegmentedControl
+          :model-value="viewMode"
+          :options="viewModes"
+          :label="t('m_a71d3d253f7c')"
+          @update:model-value="switchMode"
+        />
+        <SegmentedControl
+          v-model="activeFilter"
+          class="wb-batch-comparison-filters"
+          :options="filterOptions"
+          :label="t('m_17a7acd935b4')"
+        />
+        <span v-if="viewMode === 'differences' && filterCount('unchanged')" class="wb-dialog-count">
+          {{ rowStateLabel("unchanged") }} {{ filterCount("unchanged") }}
+        </span>
+        <label class="wb-dialog-check">
+          <input v-model="showPrimaryKeys" type="checkbox" />
+          <span>{{ t('m_0588473ca74a') }}</span>
+        </label>
 
-        <div class="wb-batch-comparison-filters" role="tablist" :aria-label="t('m_17a7acd935b4')">
-          <button
-            v-for="option in filterOptions"
-            :key="option.value"
-            type="button"
-            role="tab"
-            :class="{ 'is-active': activeFilter === option.value }"
-            :aria-selected="activeFilter === option.value"
-            @click="activeFilter = option.value"
+        <div class="wb-batch-comparison-tools">
+          <div
+            class="wb-table-search-field wb-batch-comparison-search"
+            :class="{
+              'has-matches': hasSearchMatches,
+              'is-searching': searchInProgress,
+              'is-mode-open': searchModeMenuOpen,
+            }"
           >
-            {{ option.label }}
-            <span>{{ filterCount(option.value) }}</span>
-          </button>
-        </div>
-
-        <div
-          class="wb-table-search-field wb-batch-comparison-search"
-          :class="{
-            'has-matches': hasSearchMatches,
-            'is-searching': searchInProgress,
-            'is-mode-open': searchModeMenuOpen,
-          }"
-        >
-          <Search class="wb-table-search-field-icon" :size="15" aria-hidden="true" />
-          <input
-            ref="searchInputRef"
-            v-model="query"
-            type="search"
-            class="wb-table-search-field-input"
-            :disabled="!canSearchCurrentTable"
-            :placeholder="isTableStage ? t('m_afa8c38c8722') : t('m_ec5bc63d86be')"
-            :title="canSearchCurrentTable || isTableStage ? '' : t('m_96da20d125f4')"
-            :aria-label="`搜索此表，当前使用${searchModeLabel}匹配`"
-            @keydown.enter.prevent="goToNextSearchMatch"
-          />
-          <div class="wb-search-aux" aria-live="polite">
-            <span v-if="searchInProgress" class="wb-batch-comparison-searching">{{ t('m_e3f404a27945') }}</span>
-            <span v-else-if="hasSearchMatches" class="wb-search-nav-inline" role="group" :aria-label="t('m_8ca869f0b453')">
-              <button
-                type="button"
-                class="wb-search-nav-icon"
-                :aria-label="t('m_64d57ad378df')"
-                :title="t('m_64d57ad378df')"
-                @click="goToPreviousSearchMatch"
-              >
-                <ChevronUp :size="18" :stroke-width="2" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                class="wb-search-nav-icon"
-                :aria-label="t('m_84cb6a31b9f5')"
-                :title="t('m_84cb6a31b9f5')"
-                @click="goToNextSearchMatch"
-              >
-                <ChevronDown :size="18" :stroke-width="2" aria-hidden="true" />
-              </button>
-            </span>
-            <span
-              v-if="searchHitSummary.label && !searchInProgress"
-              class="wb-search-hit-count"
-              :title="`当前命中 / 命中总数：${searchHitSummary.label}`"
-            >{{ searchHitSummary.label }}</span>
+            <Search class="wb-table-search-field-icon" :size="15" aria-hidden="true" />
+            <input
+              ref="searchInputRef"
+              v-model="query"
+              type="search"
+              class="wb-table-search-field-input"
+              :disabled="!canSearchCurrentTable"
+              :placeholder="isTableStage ? t('m_afa8c38c8722') : t('m_ec5bc63d86be')"
+              :title="canSearchCurrentTable || isTableStage ? '' : t('m_96da20d125f4')"
+              :aria-label="t('comparison.searchField', { mode: searchModeLabel })"
+              @keydown.enter.prevent="goToNextSearchMatch"
+            />
+            <div class="wb-search-aux" aria-live="polite">
+              <span v-if="searchInProgress" class="wb-batch-comparison-searching">{{ t('m_e3f404a27945') }}</span>
+              <span v-else-if="hasSearchMatches" class="wb-search-nav-inline" role="group" :aria-label="t('m_8ca869f0b453')">
+                <button
+                  type="button"
+                  class="wb-search-nav-icon"
+                  :aria-label="t('m_64d57ad378df')"
+                  :title="t('m_64d57ad378df')"
+                  @click="goToPreviousSearchMatch"
+                >
+                  <ChevronUp :size="18" :stroke-width="2" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="wb-search-nav-icon"
+                  :aria-label="t('m_84cb6a31b9f5')"
+                  :title="t('m_84cb6a31b9f5')"
+                  @click="goToNextSearchMatch"
+                >
+                  <ChevronDown :size="18" :stroke-width="2" aria-hidden="true" />
+                </button>
+              </span>
+              <span
+                v-if="searchHitSummary.label && !searchInProgress"
+                class="wb-search-hit-count"
+                :title="t('comparison.hits', { hits: searchHitSummary.label })"
+              >{{ searchHitSummary.label }}</span>
+            </div>
+            <ToolbarSplitButton
+              class="wb-search-mode-control"
+              :label="searchModeLabel"
+              :menu-label="t('m_6ff93bc2bb48')"
+              menu-class="wb-batch-comparison-search-menu"
+              primary-opens-menu
+              single-trigger
+              :primary-disabled="!canSearchCurrentTable"
+              :menu-disabled="!canSearchCurrentTable"
+              :open="searchModeMenuOpen"
+              :items="searchModeItems"
+              @toggle="searchModeMenuOpen = !searchModeMenuOpen"
+              @close="searchModeMenuOpen = false"
+              @select="selectSearchMode"
+            />
           </div>
-          <ToolbarSplitButton
-            class="wb-search-mode-control"
-            :label="searchModeLabel"
-            :menu-label="t('m_6ff93bc2bb48')"
-            menu-class="wb-batch-comparison-search-menu"
-            primary-opens-menu
-            single-trigger
-            :primary-disabled="!canSearchCurrentTable"
-            :menu-disabled="!canSearchCurrentTable"
-            :open="searchModeMenuOpen"
-            :items="searchModeItems"
-            @toggle="searchModeMenuOpen = !searchModeMenuOpen"
-            @close="searchModeMenuOpen = false"
-            @select="selectSearchMode"
-          />
-        </div>
-        <div class="wb-batch-comparison-icon-actions">
-          <button type="button" :title="t('m_95902143ec62')" :aria-label="t('m_95902143ec62')" @click="widthResetToken += 1">
+          <button
+            type="button"
+            class="wb-dialog-icon-button"
+            :title="t('m_95902143ec62')"
+            :aria-label="t('m_95902143ec62')"
+            @click="widthResetToken += 1"
+          >
             <RotateCcw :size="15" aria-hidden="true" />
           </button>
           <button
             v-if="!isTableStage"
             type="button"
+            class="wb-dialog-icon-button"
             :title="isFullscreen ? t('m_0f1505b6ad3f') : t('m_9216be4724a9')"
             :aria-label="isFullscreen ? t('m_0f1505b6ad3f') : t('m_9216be4724a9')"
             @click="toggleFullscreen"
@@ -708,30 +672,34 @@ onBeforeUnmount(() => {
         :class="{ 'is-table-nav-resizing': isTableNavResizing }"
         :style="tableNavBodyStyle"
       >
-        <nav v-if="!isTableStage" class="wb-batch-comparison-tables" :aria-label="t('m_2b76cec42b33')">
+        <nav v-if="showsTableNav" class="wb-batch-comparison-tables" :aria-label="t('m_2b76cec42b33')">
           <button
             v-if="viewMode === 'differences'"
             type="button"
-            :class="{ 'is-active': activeTable === '' }"
+            class="wb-dialog-row"
+            :class="{ 'is-chosen': activeTable === '' }"
+            :aria-pressed="activeTable === ''"
             @click="selectTable('')"
           >
-            <span>{{ t('m_5b3cada47ef8') }}</span>
-            <strong>{{ comparison.detailTotal }}</strong>
+            <span class="wb-dialog-row-name">{{ t('m_5b3cada47ef8') }}</span>
+            <span class="wb-dialog-count">{{ comparison.detailTotal }}</span>
           </button>
           <button
             v-for="table in comparison.tables"
             :key="table.sheetName"
             type="button"
-            :class="{ 'is-active': activeTable === table.sheetName }"
+            class="wb-dialog-row"
+            :class="{ 'is-chosen': activeTable === table.sheetName }"
+            :aria-pressed="activeTable === table.sheetName"
             :title="table.tableName"
             @click="selectTable(table.sheetName)"
           >
-            <span>{{ table.tableName }}</span>
-            <strong>{{ tableTotal(table, viewMode === "all") }}</strong>
+            <span class="wb-dialog-row-name">{{ table.tableName }}</span>
+            <span class="wb-dialog-count">{{ tableTotal(table, viewMode === "all") }}</span>
           </button>
         </nav>
         <div
-          v-if="!isTableStage"
+          v-if="showsTableNav"
           class="wb-batch-comparison-table-resizer"
           :style="tableNavResizerStyle"
           role="separator"
@@ -747,20 +715,23 @@ onBeforeUnmount(() => {
           @keydown="onTableNavResizerKeydown"
         ></div>
 
-        <div class="wb-batch-comparison-details">
-          <p v-if="statusNote" class="wb-batch-comparison-note" role="status">{{ statusNote }}</p>
-          <p v-if="viewMode === 'differences' && comparison.truncated" class="wb-batch-comparison-note" role="status"> {{ t('m_9ca66bc4cfb1') }} {{ comparison.rows.length }} {{ t('m_6bdb4d562bde') }} {{ comparison.detailTotal }} {{ t('m_007927466f3e') }} </p>
-          <p v-if="viewMode !== 'all' && searchError" class="wb-batch-comparison-note is-error" role="status">
+        <div ref="detailsRef" class="wb-batch-comparison-details" :class="{ 'is-stacked': isStacked }">
+          <p v-if="statusNote" class="wb-dialog-hint is-warning" role="status">{{ statusNote }}</p>
+          <p v-if="viewMode === 'differences' && comparison.truncated" class="wb-dialog-hint is-warning" role="status">
+            {{ t("comparison.truncated", { shown: comparison.rows.length, total: comparison.detailTotal }) }}
+          </p>
+          <p v-if="viewMode !== 'all' && searchError" class="wb-dialog-hint is-problem" role="status">
             {{ searchError }}
           </p>
-          <div v-if="viewMode === 'all' && currentFullState" class="wb-batch-comparison-load-state" role="status">
-            <span>{{ t('m_6bdcbfd2f640') }} {{ currentFullState.rows.length }} / {{ currentFullState.total }} {{ t('m_4cc7b00050cb') }}</span>
+          <div v-if="stillLoading" class="wb-batch-comparison-load-state" role="status">
+            <span>{{ t("comparison.loaded", { shown: currentFullState.rows.length, total: currentFullState.total }) }}</span>
             <span v-if="query && searchInProgress && !currentFullState.complete">{{ t('m_e75a8e933fad') }}</span>
-            <span v-if="currentFullState.error" class="is-error">{{ currentFullState.error }}</span>
-            <span v-else-if="searchError" class="is-error">{{ searchError }}</span>
+            <span v-if="currentFullState.error" class="is-problem">{{ currentFullState.error }}</span>
+            <span v-else-if="searchError" class="is-problem">{{ searchError }}</span>
             <button
               v-if="!currentFullState.complete"
               type="button"
+              class="wb-dialog-link"
               :disabled="currentFullState.loading"
               @click="loadSelectedFullRows"
             >
@@ -774,35 +745,36 @@ onBeforeUnmount(() => {
               class="wb-batch-diff-section"
               :class="{ 'is-table-fullscreen': isTableFocused(section.sheetName) }"
             >
-              <header v-if="!isTableStage" class="wb-batch-diff-section-header">
+              <header v-if="!isTableStage" class="wb-dialog-section-head wb-batch-diff-section-header">
                 <strong>{{ section.tableName }}</strong>
-                <span>{{ sectionSummaryText(tableBySheet.get(section.sheetName) || {}) }}</span>
+                <span v-if="isStacked">{{ sectionSummaryText(tableBySheet.get(section.sheetName)) }}</span>
                 <button
                   type="button"
-                  class="wb-batch-diff-section-expand"
+                  class="wb-dialog-icon-button wb-batch-diff-section-expand"
                   :title="t('m_b8b2c74d49e7')"
-                  :aria-label="`全屏查看 ${section.tableName}`"
+                  :aria-label="t('comparison.viewTable', { table: section.tableName })"
                   @click="toggleTableFullscreen(section.sheetName)"
                 >
-                  <Maximize2 :size="15" aria-hidden="true" />
+                  <Maximize2 :size="14" aria-hidden="true" />
                 </button>
               </header>
-              <div class="wb-batch-diff-section-body">
-                <BatchImportDiffGrid
-                  :table-name="section.tableName"
-                  :column-width-key="section.columnWidthKey"
-                  :columns="section.columns"
-                  :rows="section.rows"
-                  :show-primary-keys="showPrimaryKeys"
-                  :width-reset-token="widthResetToken"
-                  :search-query="query"
-                  :search-mode="searchMode"
-                  :active-search-match="activeSearchMatch"
-                />
-              </div>
+              <BatchImportDiffGrid
+                v-model:pane-ratio="paneRatio"
+                :table-name="section.tableName"
+                :column-width-key="section.columnWidthKey"
+                :columns="section.columns"
+                :rows="section.rows"
+                :stacked="isStacked"
+                :fullscreen="isFullscreen"
+                :show-primary-keys="showPrimaryKeys"
+                :width-reset-token="widthResetToken"
+                :search-query="query"
+                :search-mode="searchMode"
+                :active-search-match="activeSearchMatch"
+              />
             </section>
           </template>
-          <div v-else class="wb-batch-comparison-empty">
+          <div v-else class="wb-dialog-empty">
             <span v-if="viewMode === 'all' && currentFullState?.loading">{{ t('m_4a96c2a8690d') }}</span>
             <span v-else>{{ changeCount || comparison.summary.errors || viewMode === "all" ? t('m_21c45450d03a') : t('m_45392bc56566') }}</span>
           </div>

@@ -38,24 +38,24 @@ function openHistory(entryId) {
     :description="card?.lastUpdate ? t('releaseFlow.platformPage.last', { time: formatDateTime(card.lastUpdate) }) : t('releaseFlow.platformPage.never')"
   >
     <template #actions>
-      <button type="button" class="wb-rf-btn is-primary" data-release-create-platform @click="openNewUpdate(platformId)">
+      <button type="button" class="wb-rf-btn wb-dialog-primary" data-release-create-platform @click="openNewUpdate(platformId)">
         <Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.board.new') }}
       </button>
     </template>
   </ReleaseSectionHead>
 
-  <dl v-if="platform" class="wb-rf-facts">
-    <div class="wb-rf-fact"><dt>{{ t('releaseFlow.platformEditor.targetDatabase') }}</dt><dd class="wb-rf-code">{{ platform.targetDatabase }}</dd></div>
-    <div class="wb-rf-fact"><dt>{{ t('releaseFlow.platformEditor.targetClient') }}</dt><dd class="wb-rf-code">{{ platform.targetClient }}</dd></div>
-    <div class="wb-rf-fact"><dt>{{ t('releaseFlow.cocos.version') }}</dt><dd class="wb-rf-code">{{ platform.cocosVersion }} · {{ buildPlatformLabel }}</dd></div>
+  <dl v-if="platform" class="wb-dialog-facts">
+    <dt>{{ t('releaseFlow.platformEditor.targetDatabase') }}</dt><dd>{{ platform.targetDatabase }}</dd>
+    <dt>{{ t('releaseFlow.platformEditor.targetClient') }}</dt><dd>{{ platform.targetClient }}</dd>
+    <dt>{{ t('releaseFlow.cocos.version') }}</dt><dd>{{ platform.cocosVersion }} · {{ buildPlatformLabel }}</dd>
   </dl>
 
   <section class="wb-rf-group" aria-labelledby="wb-rf-platform-history">
-    <div class="wb-rf-group-head">
+    <div class="wb-dialog-section-head">
       <h4 id="wb-rf-platform-history">{{ t('releaseFlow.platformPage.history') }}</h4>
-      <span class="wb-rf-count">{{ entries.length }}</span>
+      <span>{{ entries.length }}</span>
     </div>
     <ReleaseHistoryList v-if="entries.length" :entries="entries" @select="openHistory" />
-    <p v-else class="wb-rf-empty">{{ t('releaseFlow.home.noHistory') }}</p>
+    <p v-else class="wb-dialog-empty">{{ t('releaseFlow.home.noHistory') }}</p>
   </section>
 </template>

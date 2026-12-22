@@ -3,11 +3,11 @@
 // scheduled updates, the open plans coming up this week, the latest records
 // and the operations that can run right away.
 import { computed, inject } from "vue";
-import { ArrowRight, CalendarCheck2, FolderGit2, Package, Plus } from "lucide-vue-next";
+import { CalendarCheck2, FolderGit2, Package, Plus } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { RELEASE_TASK_BY_ID, localDateIso } from "../releaseFlowState.js";
 import { addDays, formatPlanDate, parsePlanNote } from "../utils/releasePlanNotes.js";
-import { formatDateTime, formatDayOf, issueText } from "../utils/releaseFlowFormat.js";
+import { formatDayOf, issueText } from "../utils/releaseFlowFormat.js";
 import ReleaseHistoryList from "./ReleaseHistoryList.vue";
 import ReleaseSectionHead from "./ReleaseSectionHead.vue";
 
@@ -24,10 +24,11 @@ const open = computed(() => cards.value
   .filter((card) => card.runId && card.status !== "done")
   .sort((a, b) => (a.plannedAt || Infinity) - (b.plannedAt || Infinity)));
 const recent = computed(() => props.workspace.history.value.slice(0, 5));
+const inState = (status) => cards.value.filter((card) => card.status === status).length;
 const counts = computed(() => ({
-  active: cards.value.filter((card) => card.status === "active").length,
-  attention: cards.value.filter((card) => card.status === "attention").length,
-  pending: cards.value.filter((card) => card.status === "pending").length,
+  active: inState("active"),
+  attention: inState("attention"),
+  pending: inState("pending"),
   week: props.workspace.history.value.filter((entry) => entry.kind === "release" && entry.outcome === "done" && Date.now() - entry.finishedAt < 7 * 86400000).length,
 }));
 
@@ -67,6 +68,11 @@ const ACTIONS = Object.freeze([
   { id: "plans", icon: CalendarCheck2 },
 ]);
 
+function actionHint(action) {
+  const hint = t(`releaseFlow.home.action.${action.id}.hint`);
+  return action.real || (action.realInDesktop && props.workspace.realMode) ? `${hint} (${t("releaseFlow.real")})` : hint;
+}
+
 function runAction(id) {
   if (id === "new") openNewUpdate();
   else props.workspace.openSection(id);
@@ -76,87 +82,74 @@ function runAction(id) {
 <template>
   <ReleaseSectionHead :workspace="workspace" :title="t('releaseFlow.home.title')" :description="t('releaseFlow.home.description')" />
 
-  <div class="wb-rf-stats">
-    <div class="wb-rf-stat"><strong>{{ counts.active }}</strong><span>{{ t('releaseFlow.home.active') }}</span></div>
-    <div class="wb-rf-stat is-warning"><strong>{{ counts.attention }}</strong><span>{{ t('releaseFlow.home.attention') }}</span></div>
-    <div class="wb-rf-stat is-muted"><strong>{{ counts.pending }}</strong><span>{{ t('releaseFlow.home.pending') }}</span></div>
-    <div class="wb-rf-stat is-success"><strong>{{ counts.week }}</strong><span>{{ t('releaseFlow.home.week') }}</span></div>
+  <p class="wb-dialog-counts">
+    <span v-for="(count, id) in counts" :key="id">{{ t(`releaseFlow.home.${id}`) }} <b>{{ count }}</b></span>
+  </p>
+
+  <div class="wb-rf-tools" role="group" :aria-label="t('releaseFlow.home.actions')">
+    <button
+      v-for="action in ACTIONS"
+      :key="action.id"
+      type="button"
+      class="wb-rf-btn"
+      :data-release-action="action.id"
+      :title="actionHint(action)"
+      @click="runAction(action.id)"
+    >
+      <component :is="action.icon" :size="14" aria-hidden="true" />{{ t(`releaseFlow.home.action.${action.id}`) }}
+    </button>
   </div>
 
-  <section class="wb-rf-group" aria-labelledby="wb-rf-home-actions">
-    <div class="wb-rf-group-head"><h4 id="wb-rf-home-actions">{{ t('releaseFlow.home.actions') }}</h4></div>
-    <div class="wb-rf-actions">
-      <button v-for="action in ACTIONS" :key="action.id" type="button" class="wb-rf-action" :data-release-action="action.id" @click="runAction(action.id)">
-        <span class="wb-rf-action-icon" aria-hidden="true"><component :is="action.icon" :size="17" /></span>
-        <span class="wb-rf-action-text">
-          <strong>{{ t(`releaseFlow.home.action.${action.id}`) }}</strong>
-          <span>{{ t(`releaseFlow.home.action.${action.id}.hint`) }}</span>
-        </span>
-        <span v-if="action.real || (action.realInDesktop && workspace.realMode)" class="wb-rf-chip is-accent">{{ t('releaseFlow.real') }}</span>
-      </button>
-    </div>
-  </section>
-
-  <div class="wb-rf-home-grid">
-    <section class="wb-rf-card" aria-labelledby="wb-rf-home-issues">
-      <div class="wb-rf-group-head">
-        <h4 id="wb-rf-home-issues">{{ t('releaseFlow.home.issues') }}</h4>
-        <span class="wb-rf-count">{{ issues.length }}</span>
-      </div>
-      <ul v-if="issues.length" class="wb-rf-list wb-rf-home-rows">
-        <li v-for="issue in issues" :key="issue.key" :class="`is-${issue.tone}`">
+  <div class="wb-rf-columns">
+    <section class="wb-rf-group" aria-labelledby="wb-rf-home-issues">
+      <div class="wb-dialog-section-head"><h4 id="wb-rf-home-issues">{{ t('releaseFlow.home.issues') }}</h4></div>
+      <ul v-if="issues.length" class="wb-dialog-list">
+        <li v-for="issue in issues" :key="issue.key" class="wb-dialog-row wb-rf-home-row" :class="`is-${issue.tone}`">
           <strong>{{ issue.card.name }}</strong>
           <span>{{ issueText(issue) }}</span>
-          <button type="button" class="wb-rf-link" @click="goToIssue(issue)">{{ t('releaseFlow.home.goTo') }}<ArrowRight :size="13" aria-hidden="true" /></button>
+          <button type="button" class="wb-dialog-link" @click="goToIssue(issue)">{{ t('releaseFlow.home.goTo') }}</button>
         </li>
       </ul>
-      <p v-else class="wb-rf-empty">{{ t('releaseFlow.home.noIssues') }}</p>
+      <p v-else class="wb-dialog-hint">{{ t('releaseFlow.home.noIssues') }}</p>
     </section>
 
-    <section class="wb-rf-card" aria-labelledby="wb-rf-home-open">
-      <div class="wb-rf-group-head">
-        <h4 id="wb-rf-home-open">{{ t('releaseFlow.home.open') }}</h4>
-        <span class="wb-rf-count">{{ open.length }}</span>
-      </div>
-      <ul v-if="open.length" class="wb-rf-list wb-rf-home-rows">
-        <li v-for="card in open" :key="card.platformId">
+    <section class="wb-rf-group" aria-labelledby="wb-rf-home-open">
+      <div class="wb-dialog-section-head"><h4 id="wb-rf-home-open">{{ t('releaseFlow.home.open') }}</h4></div>
+      <ul v-if="open.length" class="wb-dialog-list">
+        <li v-for="card in open" :key="card.platformId" class="wb-dialog-row wb-rf-home-row">
           <strong>{{ card.name }}</strong>
           <span>
             {{ t(`releaseFlow.card.status.${card.status}`) }}
             <template v-if="card.status !== 'pending'"> · {{ t('releaseFlow.card.progress', card.progress) }}</template>
             <template v-if="card.plannedAt"> · {{ t('releaseFlow.card.planned', { time: formatDayOf(card.plannedAt) }) }}</template>
           </span>
-          <button type="button" class="wb-rf-link" @click="workspace.openRun(card.runId)">{{ t('releaseFlow.home.continue') }}<ArrowRight :size="13" aria-hidden="true" /></button>
+          <button type="button" class="wb-dialog-link" @click="workspace.openRun(card.runId)">{{ t('releaseFlow.home.continue') }}</button>
         </li>
       </ul>
-      <p v-else class="wb-rf-empty">{{ t('releaseFlow.home.noOpen') }}</p>
+      <p v-else class="wb-dialog-hint">{{ t('releaseFlow.home.noOpen') }}</p>
     </section>
 
-    <section class="wb-rf-card" aria-labelledby="wb-rf-home-plans">
-      <div class="wb-rf-group-head">
+    <section class="wb-rf-group" aria-labelledby="wb-rf-home-plans">
+      <div class="wb-dialog-section-head">
         <h4 id="wb-rf-home-plans">{{ t('releaseFlow.home.plans') }}</h4>
-        <div class="wb-rf-group-tools">
-          <button type="button" class="wb-rf-link" @click="workspace.openSection('plans')">{{ t('releaseFlow.home.allPlans') }}<ArrowRight :size="13" aria-hidden="true" /></button>
-        </div>
+        <button type="button" class="wb-dialog-text-button" @click="workspace.openSection('plans')">{{ t('releaseFlow.home.allPlans') }}</button>
       </div>
-      <ul v-if="upcoming.length" class="wb-rf-list wb-rf-home-rows">
-        <li v-for="row in upcoming" :key="row.key">
-          <strong class="wb-rf-home-date">{{ formatPlanDate(row.date, today) }}</strong>
+      <ul v-if="upcoming.length" class="wb-dialog-list">
+        <li v-for="row in upcoming" :key="row.key" class="wb-dialog-row wb-rf-home-row">
+          <strong>{{ formatPlanDate(row.date, today) }}</strong>
           <span>{{ row.platform.name }} · {{ t(`releaseFlow.home.plan.${row.change}`, { name: row.entry.name }) }}</span>
         </li>
       </ul>
-      <p v-else class="wb-rf-empty">{{ t('releaseFlow.home.noPlans') }}</p>
+      <p v-else class="wb-dialog-hint">{{ t('releaseFlow.home.noPlans') }}</p>
     </section>
 
-    <section class="wb-rf-card" aria-labelledby="wb-rf-home-recent">
-      <div class="wb-rf-group-head">
+    <section class="wb-rf-group" aria-labelledby="wb-rf-home-recent">
+      <div class="wb-dialog-section-head">
         <h4 id="wb-rf-home-recent">{{ t('releaseFlow.home.recent') }}</h4>
-        <div class="wb-rf-group-tools">
-          <button type="button" class="wb-rf-link" @click="workspace.openSection('history')">{{ t('releaseFlow.home.allHistory') }}<ArrowRight :size="13" aria-hidden="true" /></button>
-        </div>
+        <button type="button" class="wb-dialog-text-button" @click="workspace.openSection('history')">{{ t('releaseFlow.home.allHistory') }}</button>
       </div>
-      <ReleaseHistoryList v-if="recent.length" :entries="recent" compact @select="openHistory" />
-      <p v-else class="wb-rf-empty">{{ t('releaseFlow.home.noHistory') }}</p>
+      <ReleaseHistoryList v-if="recent.length" :entries="recent" @select="openHistory" />
+      <p v-else class="wb-dialog-hint">{{ t('releaseFlow.home.noHistory') }}</p>
     </section>
   </div>
 </template>

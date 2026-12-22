@@ -29,7 +29,8 @@ try {
   assert.equal(selected.length, 2);
   await more.click();
   assert.deepEqual(
-    (await menu.locator('[role="menuitem"], [role="menuitemcheckbox"]').allTextContents()).map((text) => text.trim()),
+    // The count of relations that wait for a review is not part of the name.
+    (await menu.locator('[role="menuitem"], [role="menuitemcheckbox"]').allTextContents()).map((text) => text.trim().replace(/ \d+$/, '')),
     ['版本更新', '关联复核', '表格文件夹', '备份中心', '黑猫 MCP', '钉住窗口', '覆盖同步…', '发送到…', '批量导入', '批量导出'],
   );
   const triggerBounds = await more.boundingBox();
@@ -45,22 +46,22 @@ try {
   await menu.getByRole('menuitem', { name: '发送到…', exact: true }).click();
   const copyDialog = page.locator('.wb-table-copy-dialog');
   await copyDialog.waitFor();
-  await copyDialog.locator('.wb-table-copy-row').first().waitFor();
-  assert.deepEqual((await copyDialog.locator('.wb-table-copy-row input:checked').evaluateAll((inputs) => inputs.map((input) => input.value))).sort(), selected.sort());
+  await copyDialog.locator('.wb-dialog-row.is-table').first().waitFor();
+  assert.deepEqual((await copyDialog.locator('.wb-dialog-row.is-table input:checked').evaluateAll((inputs) => inputs.map((input) => input.value))).sort(), selected.sort());
   await copyDialog.locator('.wb-dialog-close').click();
   for (const [name, selector] of [
     ['覆盖同步…', '.wb-database-sync-dialog'],
     ['批量导入', '.wb-batch-import-dialog'],
-    ['批量导出', '.wb-batch-transfer-dialog'],
+    ['批量导出', '.wb-batch-export-dialog'],
     ['关联复核', '.wb-relations-dialog'],
   ]) {
     await more.click();
-    await menu.getByRole('menuitem', { name, exact: true }).click();
+    await menu.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click();
     const dialog = page.locator(selector);
     await dialog.waitFor();
     if (name === '批量导出') {
-      assert.equal(await dialog.locator('.wb-batch-transfer-row input:checked').count(), 2);
-      const input = dialog.locator('.wb-batch-transfer-toolbar input[type="text"]');
+      assert.equal(await dialog.locator('.wb-dialog-row.is-table input:checked').count(), 2);
+      const input = dialog.locator('.wb-dialog-search input');
       await input.fill('hero');
       await input.selectText();
       await input.click({ button: 'right' });
@@ -98,7 +99,7 @@ try {
   assert.equal(await inputMenu.count(), 0);
   await search.evaluate((input) => { input.readOnly = false; });
   await page.locator('[data-wb-rail-id="settings"]').click();
-  await page.getByRole('button', { name: '浅色', exact: true }).click();
+  await page.getByRole('radio', { name: '浅色', exact: true }).click();
   await page.locator('[data-wb-rail-id="settings"]').click();
   assert.equal(await page.locator('.mysql-workbench').getAttribute('data-theme'), 'light');
   await more.click();

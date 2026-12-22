@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref } from "vue";
-import { Search } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
+import DialogSearch from "./DialogSearch.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -29,94 +30,81 @@ const infoEntries = computed(() => {
 
 <template>
   <div v-if="open" class="wb-dialog-overlay" @mousedown.self="emit('close')">
-    <section ref="dialogRef" class="wb-dialog wb-ops-modal-lg" role="dialog" aria-modal="true" :aria-label="t('redis.statusTitle')" tabindex="-1">
-      <header class="wb-dialog-header">
-        <div class="wb-ops-modal-title-group">
-          <strong>{{ t("redis.statusTitle") }}</strong>
-          <span class="wb-ops-modal-subtitle">{{ connectionName }} · {{ host }}:{{ port }}</span>
-        </div>
-        <button type="button" class="wb-dialog-close" @click="emit('close')">×</button>
-      </header>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-ops-modal-lg" role="dialog" aria-modal="true" :aria-label="t('redis.statusTitle')" tabindex="-1">
+      <DialogHeader
+        :title="t('redis.statusTitle')"
+        :caption="`${connectionName} · ${host}:${port}`"
+        @close="emit('close')"
+      />
 
-      <div class="wb-ops-summary-grid is-cols-3">
-        <div class="wb-ops-summary-block">
+      <div class="wb-dialog-groups">
+        <section>
           <h3>{{ t("redis.statusCardServer") }}</h3>
-          <dl class="wb-ops-kv-list">
-            <div><dt>{{ t("redis.statusVersion") }}</dt><dd class="is-tabular">{{ status?.info?.redis_version || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusOs") }}</dt><dd>{{ status?.info?.os || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusPid") }}</dt><dd class="is-tabular">{{ status?.info?.process_id || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusEndpoint") }}</dt><dd class="is-mono-cell">{{ host }}:{{ port }}</dd></div>
+          <dl class="wb-dialog-facts">
+            <dt>{{ t("redis.statusVersion") }}</dt><dd>{{ status?.info?.redis_version || "-" }}</dd>
+            <dt>{{ t("redis.statusOs") }}</dt><dd>{{ status?.info?.os || "-" }}</dd>
+            <dt>{{ t("redis.statusPid") }}</dt><dd>{{ status?.info?.process_id || "-" }}</dd>
+            <dt>{{ t("redis.statusEndpoint") }}</dt><dd class="is-mono-cell">{{ host }}:{{ port }}</dd>
           </dl>
-        </div>
-
-        <div class="wb-ops-summary-block">
+        </section>
+        <section>
           <h3>{{ t("redis.statusCardMemory") }}</h3>
-          <dl class="wb-ops-kv-list">
-            <div><dt>{{ t("redis.statusUsedMem") }}</dt><dd class="is-tabular is-accent">{{ status?.info?.used_memory_human || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusPeakMem") }}</dt><dd class="is-tabular">{{ status?.info?.used_memory_peak_human || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusLuaMem") }}</dt><dd class="is-tabular">{{ status?.info?.used_memory_lua_human || "-" }}</dd></div>
-            <div><dt>内存碎片率</dt><dd class="is-tabular">{{ status?.info?.mem_fragmentation_ratio || "-" }}</dd></div>
+          <dl class="wb-dialog-facts">
+            <dt>{{ t("redis.statusUsedMem") }}</dt><dd>{{ status?.info?.used_memory_human || "-" }}</dd>
+            <dt>{{ t("redis.statusPeakMem") }}</dt><dd>{{ status?.info?.used_memory_peak_human || "-" }}</dd>
+            <dt>{{ t("redis.statusLuaMem") }}</dt><dd>{{ status?.info?.used_memory_lua_human || "-" }}</dd>
+            <dt>内存碎片率</dt><dd>{{ status?.info?.mem_fragmentation_ratio || "-" }}</dd>
           </dl>
-        </div>
-
-        <div class="wb-ops-summary-block">
+        </section>
+        <section>
           <h3>{{ t("redis.statusCardClients") }}</h3>
-          <dl class="wb-ops-kv-list">
-            <div><dt>{{ t("redis.statusClients") }}</dt><dd class="is-tabular">{{ status?.info?.connected_clients || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusTotalConns") }}</dt><dd class="is-tabular">{{ status?.info?.total_connections_received || "-" }}</dd></div>
-            <div><dt>{{ t("redis.statusTotalCmds") }}</dt><dd class="is-tabular">{{ status?.info?.total_commands_processed || "-" }}</dd></div>
-            <div><dt>QPS</dt><dd class="is-tabular">{{ status?.info?.instantaneous_ops_per_sec || "-" }}/s</dd></div>
+          <dl class="wb-dialog-facts">
+            <dt>{{ t("redis.statusClients") }}</dt><dd>{{ status?.info?.connected_clients || "-" }}</dd>
+            <dt>{{ t("redis.statusTotalConns") }}</dt><dd>{{ status?.info?.total_connections_received || "-" }}</dd>
+            <dt>{{ t("redis.statusTotalCmds") }}</dt><dd>{{ status?.info?.total_commands_processed || "-" }}</dd>
+            <dt>QPS</dt><dd>{{ status?.info?.instantaneous_ops_per_sec || "-" }}/s</dd>
           </dl>
-        </div>
+        </section>
       </div>
 
-      <section class="wb-ops-modal-section">
-        <div class="wb-ops-section-head">
-          <h3>{{ t("redis.statusKeyspace") }}</h3>
-        </div>
-        <div class="wb-ops-table-scroll is-compact">
-          <table class="wb-ops-data-table">
-            <thead>
-              <tr>
-                <th>节点</th>
-                <th>库</th>
-                <th class="is-right">Keys</th>
-                <th class="is-right">Expires</th>
-                <th class="is-right">Avg TTL (ms)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in status?.keyspace || []" :key="`${item.node}:${item.db}`">
-                <td class="is-mono-cell">{{ item.node }}</td>
-                <td class="is-mono-cell">{{ item.db }}</td>
-                <td class="is-right is-tabular">{{ item.keys.toLocaleString() }}</td>
-                <td class="is-right is-tabular">{{ item.expires.toLocaleString() }}</td>
-                <td class="is-right is-tabular is-quiet">{{ item.avgTtl.toLocaleString() }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <div class="wb-dialog-section-head"><h3>{{ t("redis.statusKeyspace") }}</h3></div>
+      <div class="wb-dialog-list wb-redis-keyspace">
+        <table class="wb-dialog-table">
+          <thead>
+            <tr>
+              <th>节点</th>
+              <th>库</th>
+              <th class="is-number">Keys</th>
+              <th class="is-number">Expires</th>
+              <th class="is-number">Avg TTL (ms)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in status?.keyspace || []" :key="`${item.node}:${item.db}`">
+              <td class="is-mono-cell">{{ item.node }}</td>
+              <td class="is-mono-cell">{{ item.db }}</td>
+              <td class="is-number">{{ item.keys.toLocaleString() }}</td>
+              <td class="is-number">{{ item.expires.toLocaleString() }}</td>
+              <td class="is-number is-quiet">{{ item.avgTtl.toLocaleString() }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-      <section class="wb-ops-modal-section">
-        <div class="wb-ops-section-head">
-          <h3>{{ t("redis.statusInfoAll") }}</h3>
-          <label class="wb-ops-inline-search">
-            <Search :size="13" aria-hidden="true" />
-            <input v-model="infoFilter" type="search" :placeholder="t('redis.statusInfoFilter')" />
-          </label>
-        </div>
-        <div class="wb-ops-table-scroll is-info-list">
-          <table class="wb-ops-data-table">
-            <tbody>
-              <tr v-for="[param, value] in infoEntries" :key="param">
-                <td class="is-mono-cell is-param-col">{{ param }}</td>
-                <td class="is-mono-cell">{{ value }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <div class="wb-dialog-section-head">
+        <h3>{{ t("redis.statusInfoAll") }}</h3>
+        <DialogSearch v-model="infoFilter" class="wb-redis-info-search" :placeholder="t('redis.statusInfoFilter')" :aria-label="t('redis.statusInfoFilter')" />
+      </div>
+      <div class="wb-dialog-list">
+        <table class="wb-dialog-table">
+          <tbody>
+            <tr v-for="[param, value] in infoEntries" :key="param">
+              <td class="is-mono-cell is-quiet is-param">{{ param }}</td>
+              <td class="is-mono-cell">{{ value }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </div>
 </template>

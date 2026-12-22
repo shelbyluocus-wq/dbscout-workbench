@@ -115,9 +115,9 @@ enforces token contrast across all color themes and light/dark modes.
 ### Visual identity
 
 The window is a black cat: its frame is the coat (night fur in dark, snow in
-light), the content lies on one calm rounded sheet, and every database has an
-eye of its own. `DESIGN.md` describes the whole system (tokens, type, components,
-named rules); the rules that break easily:
+light), the content lies on one calm rounded sheet, and every window is put
+together from the same parts. `DESIGN.md` describes the whole system; the rules
+that break easily:
 
 - **One sheet.** `.wb-sheet` is the only surface of the main area and the
   inspector; both are transparent above it. Each part of a pane rounds the
@@ -125,27 +125,45 @@ named rules); the rules that break easily:
   translucent layer around them: a scrolling table redraws all of it. Menus use
   `--wb-radius-menu`, dialogs `--wb-radius-dialog`, and everything that floats
   takes its edge and shadow from the `--wb-floating-*` tokens.
-- **Two colours.** Cat-eye teal is the accent; amber means "changed recently"
-  (`--wb-fresh-text`) or "found here" (`--wb-mark-surface`), never decoration:
-  keys, favorites and other settings are teal. A field with the
+- **One kind of window.** Every dialog is built from the parts listed at the top
+  of `windows.css` (loaded before `workbench.css`): `DialogHeader.vue`,
+  `SegmentedControl.vue`, `DialogSearch.vue`, `TablePickList.vue` /
+  `ChosenTableList.vue` and the `.wb-dialog-*` classes, with
+  `BatchExportDialog.vue` as the reference. One opaque neutral surface without
+  tinted strips, panels or cards; title, body and caption sizes only; controls
+  28px high and list rows `WINDOW_ROW_HEIGHT`; one filled button, the last in the
+  foot. A window that leads to a confirmation keeps its button teal: red is for
+  the confirming click. A window's own CSS only lays it out.
+- **Two colours.** Cat-eye teal is the accent; amber means "found here"
+  (`--wb-mark-surface`) or "needs a look", never decoration:
+  keys, favorites and other settings are teal. Kinds of things are told apart by
+  words, not by a colour each. A field with the
   caret shows `--wb-field-ring`. A variable that uses `var(--wb-accent)` must
   be declared in the light and in the dark block, because it keeps the accent
   of the element that declares it.
-- **Eyes are data.** `utils/databaseIris.js` plans and paints an eye from the
-  database's real tables: a bundle of fibres per table, by name clockwise from
-  the top, ending nearer the rim for more data, amber for the last few that
-  changed (`freshTableNames`, the tables whose dates the home list shows in
-  amber too); colour and grain come from the name or the database's own
-  decoration. `DatabaseIris.vue` draws it on a canvas once,
-  after the frame in which it appears, and nothing keeps moving.
-  `DatabasePortrait.vue` is the large one beside a database home; it and the
-  table list point at the same table through `composables/databaseGaze.js`.
-  `SleepingEye.vue`, an eye dozing between its lids, is what an empty workspace
-  and an empty query result show.
-  Do not use eyes as mere ornament or animate them behind scrolling content.
-- Checks: `node --test src/workbench/utils/databaseIris.test.js
-  src/workbench/databaseGaze.test.js src/workbench/wallpaperFrost.test.js
-  src/workbench/colorThemes.test.js src/workbench/workbenchCssPolish.test.js`.
+- **Nothing lags.** Only `transform` and `opacity` move, so the compositor plays
+  an effect without the page; no blur, filter or translucent layer around
+  anything that scrolls, and no `backdrop-filter` on the sheet or on what floats.
+  The ring of the current database row (`.wb-current-db-breath`) breathes by its
+  opacity alone and rests while the sidebar is collapsed.
+- **Cat eyes are an option**, off by default (`composables/useCatEyes.js`,
+  `dbscout_cat_eyes`, a switch in the settings). `utils/databaseIris.js` plans
+  and paints an eye from the database's real tables: a bundle of fibres per
+  table, by name clockwise from the top, ending nearer the rim for more data,
+  amber for the last few that changed; colour and grain come from the name or the
+  database's own decoration. `utils/irisPainter.js` has it painted by
+  `workers/databaseIris.worker.js` (in small slices at idle where a worker cannot
+  draw) and keeps the last pictures. `DatabaseIris.vue` shows the still picture,
+  `DatabasePortrait.vue` the large one in the inspector beside a database home
+  (`composables/databasePortrait.js`), `SleepingEye.vue` the dozing one of an
+  empty workspace and an empty query result. Load them with
+  `defineAsyncComponent` behind `v-if="catEyes"`: switched off, none of it may be
+  loaded, and nothing ever waits for an eye or animates one.
+- Checks: `node --test src/workbench/functionWindows.test.js
+  src/workbench/workbenchCssPolish.test.js src/workbench/catEyes.test.js
+  src/workbench/utils/databaseIris.test.js src/workbench/utils/irisPainter.test.js
+  src/workbench/utils/sheetGlow.test.js src/workbench/wallpaperSurfaces.test.js
+  src/workbench/wallpaperFrost.test.js src/workbench/colorThemes.test.js`.
 
 ## Project Overview
 
@@ -172,6 +190,8 @@ capabilities:
 - **Database sync** — preview and overwrite one database from another, with
   per-connection manual exclusion history plus global, named, combinable
   exclusion templates (stored in localStorage, unioned with dedup at sync time).
+  The search field of the source tables also takes patterns (`*_en, *_tw`), and
+  one button excludes everything it found.
 - **Table copy / rename**, batch transfer. Sending tables to another
   connection/database offers two modes: create a copy (duplicate names gain
   a `_copy` suffix) or overwrite same-named target tables in place.
@@ -236,10 +256,11 @@ capabilities:
   across windows through storage events.
 - **Switch-database glow** — when open tabs span ≥2 databases,
   switching to another database's tab sends one light along the content sheet's
-  left/top/right edges (`utils/sheetGlowPath.js`) and floats
-  "<connection name> · <database label>" (both alias/decoration-aware) beside
-  that database's eye mid-pane; the effect color is configurable per
-  light/dark theme in the settings drawer.
+  edge, from under the picked tab to both sides, round the top corners and down,
+  and shows "<connection name> · <database label>" (both alias/decoration-aware)
+  mid-pane; the effect color is configurable per light/dark theme in the
+  settings drawer. `utils/sheetGlow.js` works out every keyframe before it
+  starts, transform and opacity only, so it stays even while the tab is built.
 - **Connection close and grouping** — connections in the sidebar can be
   closed without being removed: a closed connection stays in the tree in a
   dimmed state, its open tabs close with it, clicking it reconnects it, and
@@ -798,8 +819,11 @@ from UI):
   (activity-rail entries, order, and live shortcut labels), `useContextMenu.js`,
   `useConfirm.js`, `useEscClose.js`, `useShortcuts.js`, `useTheme.js`,
   `useTabWindowDrag.js`, `useUpdater.js`
-- Database eyes: `databaseGaze.js` — the portrait of the home in front and the
-  table being pointed at, in the eye or in the list
+- Windows: `useTableChoice.js` — searching and ticking tables, with a
+  "select all" that stands for the search results while there is a search;
+  `useVirtualRows.js` — draws only the rows in view of a window's list
+- Cat eyes: `useCatEyes.js` — the setting; `databasePortrait.js` — the database
+  home in front, whose eye the inspector shows
 - Color theme: `colorThemes.js` (preset registry) + `colorThemeController.js`
   (injects token overrides as a runtime <style> using the base selectors, so
   teleported surfaces inherit for free); persisted in localStorage`
@@ -818,8 +842,10 @@ from UI):
   `connectionConfigImport.js`, `connectionDisplay.js`, `workspacePersistence.js`,
   `markdown.js`, `updaterAdapter.js`, `xlsxLimit.js` / `xlsxWorkbook.js`,
   `performanceMarks.js`, `sidebarSearchHistory.js`, `tabActivation.js`,
-  `databaseIris.js` / `oklch.js` (a database's eye: geometry, painting and
-  perceptual colour), `terminalTheme.js` (the SSH terminal's palette),
+  `databaseIris.js` / `irisPainter.js` / `oklch.js` (a database's eye: geometry
+  and painting; who paints it and when, and the pictures kept; perceptual
+  colour), `sheetGlow.js` (keyframes of the switch light),
+  `terminalTheme.js` (the SSH terminal's palette),
   `whenIdle.js` (work for the next quiet moment, WebKit included),
   `selectedCellIdentity.js, `columnTypes.js` (numeric-type detection for
   right-aligned tabular data cells)`,
@@ -863,9 +889,12 @@ from UI):
 **Components** (`components/`) render panes and dialogs: `WorkbenchActivityRail.vue`,
 `WorkbenchSidebar.vue`,
 `WorkbenchTabs.vue`, `DataGrid.vue`, `InspectorPanel.vue`, `CellDetailPanel.vue`,
-`ContextMenu.vue`, `ConnectionDialog.vue`, import/export dialogs (`ImportWizardDialog.vue` and
+`ContextMenu.vue`, the parts every window is made of (`DialogHeader.vue`, `DialogSearch.vue`,
+`SegmentedControl.vue`, `TablePickList.vue`, `ChosenTableList.vue`; `ProgressWindow.vue` while the
+workbench is busy), `ConnectionDialog.vue`, import/export dialogs (`ImportWizardDialog.vue` and
 `BatchImportDialog.vue`, both with the side-by-side
-`BatchImportComparison.vue` / `BatchImportDiffGrid.vue` change-diff view),
+`BatchImportComparison.vue` / `BatchImportDiffGrid.vue` /
+`BatchImportDiffRow.vue` change-diff view, which draws only the rows in view),
 `TableDesignEditor.vue`, `DatabaseSyncDialog.vue`, `TableCopyDialog.vue`,
 `BackupCenterDialog.vue` (shell + history tab, with the
 `BackupSnapshotsPanel.vue` / `BackupSettingsPanel.vue` tabs),

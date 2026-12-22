@@ -1244,33 +1244,29 @@ function startResizeLeft(event) {
           </div>
 
           <div class="wb-redis-subtabs">
-            <div class="wb-segmented-control is-inline" role="tablist">
+            <div class="wb-segment" role="tablist">
               <button
                 v-if="isCollectionKey"
                 type="button"
                 role="tab"
-                class="wb-segmented-option"
                 :class="{ 'is-active': activeSubTab === 'items' }"
                 @click="activeSubTab = 'items'"
               >{{ t("redis.tabItems") }}</button>
               <button
                 type="button"
                 role="tab"
-                class="wb-segmented-option"
                 :class="{ 'is-active': activeSubTab === 'tree' }"
                 @click="activeSubTab = 'tree'"
               >{{ t("redis.tabTree") }}</button>
               <button
                 type="button"
                 role="tab"
-                class="wb-segmented-option"
                 :class="{ 'is-active': activeSubTab === 'raw' }"
                 @click="activeSubTab = 'raw'"
               >{{ t("redis.tabRaw") }}</button>
               <button
                 type="button"
                 role="tab"
-                class="wb-segmented-option"
                 :class="{ 'is-active': activeSubTab === 'history' }"
                 @click="activeSubTab = 'history'"
               >
@@ -1351,16 +1347,14 @@ function startResizeLeft(event) {
           <!-- Modification History View -->
           <div v-else class="wb-redis-pane-scroll wb-redis-history-pane">
             <div class="wb-redis-history-toolbar">
-              <div class="wb-segmented-control is-inline">
+              <div class="wb-segment">
                 <button
                   type="button"
-                  class="wb-segmented-option"
                   :class="{ 'is-active': historyScope === 'current' }"
                   @click="historyScope = 'current'"
                 >{{ t("redis.historyScopeCurrent") }}</button>
                 <button
                   type="button"
-                  class="wb-segmented-option"
                   :class="{ 'is-active': historyScope === 'all' }"
                   @click="historyScope = 'all'"
                 >{{ t("redis.historyScopeAll", { count: histories.length }) }}</button>

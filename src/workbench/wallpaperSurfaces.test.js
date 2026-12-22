@@ -10,7 +10,9 @@ test("home search row and list header sit on the wallpaper sheet", () => {
   assert.match(sheetRule[1], /\.wb-dbhome-toolbar/);
   assert.match(sheetRule[1], /\.wb-dbhome-table-header/);
   // Once rows scroll beneath it, the sticky header covers them again.
-  assert.match(css, /\.wb-dbhome-table-surface\.is-scrolled \.wb-dbhome-table-header\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--wb-workspace-mist\) 94%, transparent\)[^}]*backdrop-filter:\s*blur/s);
+  assert.match(css, /\.wb-dbhome-table-surface\.is-scrolled \.wb-dbhome-table-header\s*\{\s*background:\s*var\(--wb-workspace-mist\);\s*\}/);
+  // Nothing on the sheet is frosted: a blur is drawn again on every scrolled frame.
+  assert.doesNotMatch(css, /backdrop-filter:\s*blur/);
 });
 
 test("every page lies on the one sheet, and stuck headings cover what passes beneath them", () => {
@@ -21,7 +23,7 @@ test("every page lies on the one sheet, and stuck headings cover what passes ben
   }
   const history = readFileSync(new URL("./components/TableChangeHistoryView.vue", import.meta.url), "utf8");
   assert.match(history, /class="wb-thv-timeline"\s+:class="\{ 'is-scrolled': timelineScrolled \}"/);
-  assert.match(css, /\.wb-thv-timeline\.is-scrolled \.wb-thv-day-head\s*\{[^}]*94%, transparent\)/s);
+  assert.match(css, /\.wb-thv-timeline\.is-scrolled \.wb-thv-day-head\s*\{\s*background:\s*var\(--wb-workspace-mist\);\s*\}/);
   // An empty workspace is the sheet itself, without a pattern of its own.
   const workbench = readFileSync(new URL("./workbench.css", import.meta.url), "utf8");
   assert.doesNotMatch(workbench.match(/^\.wb-empty\s*\{[^}]*\}/m)[0], /background/);

@@ -41,8 +41,8 @@ test("complete comparison aligns database rows by primary key", () => {
   assert.deepEqual(rows.map((row) => row.status), ["unchanged", "updated", "deleted"]);
   assert.deepEqual(rows[1].after, { id: "2", name: "Bobby", note: "kept", score: "10" });
   assert.deepEqual(rows[1].changes, [
-    { columnName: "name", before: "Bob", after: "Bobby" },
-    { columnName: "score", before: "5", after: "10" },
+    { columnName: "name", oldValue: "Bob", newValue: "Bobby" },
+    { columnName: "score", oldValue: "5", newValue: "10" },
   ]);
   assert.equal(rows[2].after, null);
 });

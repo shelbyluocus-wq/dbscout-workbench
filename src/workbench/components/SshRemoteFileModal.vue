@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { AlertTriangle, Check, ExternalLink, FolderOpen, RefreshCw, Search } from "lucide-vue-next";
+import { ExternalLink, FolderOpen, RefreshCw, Search } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -48,20 +49,13 @@ function handleSyncExternal() {
 
 <template>
   <div v-if="open" class="wb-dialog-overlay" @mousedown.self="emit('close')">
-    <section ref="dialogRef" class="wb-dialog wb-ops-modal-xl" role="dialog" aria-modal="true" :aria-label="t('ssh.editorTitle')" tabindex="-1">
-      <header class="wb-dialog-header">
-        <div class="wb-ops-modal-title-group">
-          <strong>{{ t("ssh.editorTitle") }}</strong>
-          <code class="wb-ops-modal-path">{{ filePath }}</code>
-        </div>
-        <div class="wb-ops-modal-head-actions">
-          <span v-if="dirty" class="wb-ops-dirty-badge">{{ t("redis.unsavedChanges") }}</span>
-          <button type="button" class="wb-dialog-close" @click="emit('close')">×</button>
-        </div>
-      </header>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-ops-modal-xl" role="dialog" aria-modal="true" :aria-label="t('ssh.editorTitle')" tabindex="-1">
+      <DialogHeader :title="t('ssh.editorTitle')" :caption="filePath" @close="emit('close')">
+        <span v-if="dirty" class="wb-dialog-hint">{{ t("redis.unsavedChanges") }}</span>
+      </DialogHeader>
 
-      <div class="wb-ssh-ext-toolbar">
-        <label class="wb-ssh-ext-label">
+      <div class="wb-dialog-toolbar">
+        <label class="wb-dialog-field wb-ssh-external">
           <span>{{ t("ssh.editorExternalLabel") }}</span>
           <select
             :value="externalEditorPath"
@@ -72,30 +66,26 @@ function handleSyncExternal() {
             </option>
           </select>
         </label>
-        <button type="button" class="wb-ops-btn-subtle" @click="emit('search-editors')">
-          <Search :size="13" aria-hidden="true" />
-          <span>{{ t("ssh.editorSearch") }}</span>
+        <button type="button" @click="emit('search-editors')">
+          <Search :size="14" aria-hidden="true" />
+          {{ t("ssh.editorSearch") }}
         </button>
-        <button type="button" class="wb-ops-btn-subtle" @click="emit('browse-editor')">
-          <FolderOpen :size="13" aria-hidden="true" />
-          <span>{{ t("ssh.editorBrowse") }}</span>
+        <button type="button" @click="emit('browse-editor')">
+          <FolderOpen :size="14" aria-hidden="true" />
+          {{ t("ssh.editorBrowse") }}
         </button>
-        <button type="button" class="wb-ops-btn-subtle" @click="handleOpenExternal">
-          <ExternalLink :size="13" aria-hidden="true" />
-          <span>{{ t("ssh.editorOpenExternal") }}</span>
+        <button type="button" @click="handleOpenExternal">
+          <ExternalLink :size="14" aria-hidden="true" />
+          {{ t("ssh.editorOpenExternal") }}
         </button>
-        <button type="button" class="wb-ops-btn-subtle" @click="handleSyncExternal">
-          <RefreshCw :size="13" aria-hidden="true" />
-          <span>{{ t("ssh.editorSyncExternal") }}</span>
+        <button type="button" @click="handleSyncExternal">
+          <RefreshCw :size="14" aria-hidden="true" />
+          {{ t("ssh.editorSyncExternal") }}
         </button>
       </div>
 
-      <p v-if="externalNotice" class="wb-ops-inline-notice">{{ externalNotice }}</p>
-
-      <div v-if="truncated" class="wb-ops-banner is-warning">
-        <AlertTriangle :size="14" aria-hidden="true" />
-        <span>{{ t("ssh.editorTruncated", { limit: previewLineLimit }) }}</span>
-      </div>
+      <p v-if="externalNotice" class="wb-dialog-hint" role="status">{{ externalNotice }}</p>
+      <p v-if="truncated" class="wb-dialog-hint is-warning" role="status">{{ t("ssh.editorTruncated", { limit: previewLineLimit }) }}</p>
 
       <div class="wb-ssh-file-editor-shell">
         <div class="wb-ops-code-gutter" aria-hidden="true">
@@ -112,7 +102,7 @@ function handleSyncExternal() {
       </div>
 
       <footer class="wb-dialog-actions">
-        <span class="wb-ops-quiet-meta is-tabular is-mr-auto">共 {{ lineCount }} 行 · UTF-8</span>
+        <span class="wb-dialog-summary">共 {{ lineCount }} 行 · UTF-8</span>
         <button type="button" @click="emit('close')">{{ t("redis.cancel") }}</button>
         <button type="button" class="wb-dialog-primary" :disabled="truncated" @click="emit('save', draft)">
           {{ t("ssh.editorSave") }}

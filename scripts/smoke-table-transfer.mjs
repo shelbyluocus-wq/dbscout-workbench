@@ -2,7 +2,7 @@
 // 模拟转表流程的状态与日志渲染。
 import { chromium } from 'playwright';
 
-const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+const browser = await chromium.launch({ headless: true, ...(process.env.DBSCOUT_BROWSER_CHANNEL ? { channel: process.env.DBSCOUT_BROWSER_CHANNEL } : {}) });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
@@ -134,7 +134,7 @@ const expectNameFieldAlone = async (when) => {
 // Built-in templates rename like any other (the fixed id keeps discovery
 // working), but still cannot be deleted.
 if ((await templateActions.locator('button').count()) !== 1) fail('a built-in template should offer rename only');
-if (await templateActions.locator('.is-danger').count()) fail('built-in templates should not offer delete');
+if (await templateActions.getByRole('button', { name: '删除模板' }).count()) fail('built-in templates should not offer delete');
 await dialog.locator('.wb-table-transfer-tab', { hasText: '决胜1' }).dblclick();
 await nameInput.waitFor({ timeout: 2000 });
 if ((await nameInput.inputValue()) !== '决胜1') fail('renaming a built-in should start from its current name');
@@ -181,7 +181,7 @@ for (const [draft, expected] of [['   ', '请输入'], ['决胜2', '同名']]) {
 }
 await page.screenshot({ path: 'output/smoke-table-transfer-name-error.png' });
 console.log('screenshot: output/smoke-table-transfer-name-error.png');
-await dialog.locator('.wb-table-transfer-header h2').click();
+await dialog.locator('.wb-dialog-title').click();
 await page.waitForTimeout(150);
 if (await nameInput.count()) fail('leaving the name field should close it');
 if ((await tabNames()).length !== 3) fail('leaving the field with an unusable name should not add a template');
@@ -212,7 +212,7 @@ await nameInput.fill('决胜3 外网');
 await nameInput.press('Enter');
 await page.waitForTimeout(150);
 if ((await activeTabName()) !== '决胜3 外网') fail(`F2 rename failed, got: ${await activeTabName()}`);
-await templateActions.locator('button', { hasText: '重命名' }).click();
+await templateActions.getByRole('button', { name: '重命名模板' }).click();
 await nameInput.waitFor({ timeout: 2000 });
 if ((await nameInput.inputValue()) !== '决胜3 外网') fail('the Rename button should start from the current name');
 await nameInput.press('Enter');
@@ -232,7 +232,7 @@ if (stored.some((template) => 'builtIn' in template)) fail('builtIn is derived a
 await page.screenshot({ path: 'output/smoke-table-transfer-custom.png' });
 console.log('screenshot: output/smoke-table-transfer-custom.png');
 
-await templateActions.locator('.is-danger').click();
+await templateActions.getByRole('button', { name: '删除模板' }).click();
 const confirmDialog = page.locator('.wb-confirm-dialog');
 await confirmDialog.waitFor({ timeout: 2000 });
 if (!(await confirmDialog.innerText()).includes('决胜3 外网')) fail('the delete confirmation should name the template');

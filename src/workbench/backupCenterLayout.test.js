@@ -23,7 +23,7 @@ test("243 server backup panel keeps target and archive filters on one toolbar wi
   const dialog = readBackupCenter();
   const panel = read("./components/BackupSnapshotsPanel.vue");
   const settings = read("./components/BackupSettingsPanel.vue");
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
 
   assert.match(panel, /class="wb-backup-toolbar wb-backup-snapshot-toolbar wb-backup-gm-toolbar"/);
   assert.match(panel, /class="wb-backup-gm-picker"/);
@@ -36,26 +36,18 @@ test("243 server backup panel keeps target and archive filters on one toolbar wi
   assert.doesNotMatch(styles, /\.wb-backup-enable-conn\b/);
 });
 
-test("backup center close button has a stable header-specific target", () => {
+test("backup center closes with the same button as every window", () => {
   const dialog = read("./components/BackupCenterDialog.vue");
-  const styles = read("./workbench.css");
+  const styles = read("./windows.css");
 
-  assert.match(dialog, /class="wb-dialog-close wb-backup-close"/);
-  assert.match(styles, /\.wb-backup-header\s*\{[^}]*display:\s*grid/s);
-  assert.match(styles, /\.wb-backup-close\s*\{[^}]*width:\s*32px/s);
-  assert.match(styles, /\.wb-backup-close\s*\{[^}]*height:\s*32px/s);
-  assert.match(styles, /\.wb-backup-close\s*\{[^}]*justify-self:\s*end/s);
-  assert.match(styles, /\.wb-backup-close\s*\{[^}]*font-size:\s*var\(--wb-fs-display\)/s);
-  assert.match(
-    styles,
-    /\.wb-dialog-close:hover:not\(:disabled\),\s*\.wb-dialog-close:focus-visible\s*\{[^}]*background:\s*var\(--wb-accent-soft\)[^}]*color:\s*var\(--wb-text\)/s,
-  );
-  assert.doesNotMatch(styles, /\.wb-backup-close:hover[^}]*--wb-danger/s);
+  assert.match(dialog, /<DialogHeader/);
+  assert.match(styles, /\.wb-dialog-close\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/s);
+  assert.doesNotMatch(read("./backupCenter.css"), /\.wb-dialog-close|\.wb-backup-close/);
 });
 
 test("settings tab has a user account section with register/login", () => {
   const dialog = read("./components/BackupSettingsPanel.vue");
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
 
   assert.match(dialog, /class="wb-backup-settings-section wb-account-section"/);
   assert.match(dialog, /中心服务地址/);
@@ -68,9 +60,9 @@ test("settings tab has a user account section with register/login", () => {
 
 test("audit tab has a local/shared mode switcher", () => {
   const dialog = read("./components/BackupCenterDialog.vue");
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
 
-  assert.match(dialog, /class="wb-backup-audit-mode"/);
+  assert.match(dialog, /class="wb-segment wb-backup-audit-mode"/);
   assert.match(dialog, /仅本机/);
   assert.match(dialog, /全员可见/);
   assert.match(styles, /\.wb-backup-audit-mode\b/);
@@ -97,7 +89,7 @@ test("local and shared audit reuse the table timeline with read-only shared deta
 
 test("audit toolbar keeps mode filters and actions on one stable row", () => {
   const dialog = read("./components/BackupCenterDialog.vue");
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
 
   assert.match(dialog, /class="wb-backup-toolbar wb-backup-audit-toolbar"/);
   assert.match(styles, /\.wb-backup-audit-toolbar\s*\{[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto/s);
@@ -105,7 +97,6 @@ test("audit toolbar keeps mode filters and actions on one stable row", () => {
   assert.match(styles, /\.wb-backup-audit-mode\s*\{[^}]*display:\s*grid/s);
   // Both mode labels size to their content so translations never truncate.
   assert.match(styles, /\.wb-backup-audit-mode\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(max-content,\s*1fr\)\)/s);
-  assert.match(styles, /\.wb-backup-audit-mode\s+button\s*\{[^}]*width:\s*100%/s);
   assert.match(styles, /\.wb-backup-audit-toolbar\s+\.wb-backup-toolbar-actions\s*\{[^}]*flex-wrap:\s*nowrap/s);
   assert.match(styles, /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*\.wb-backup-audit-toolbar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s);
   // Clearing all history is destructive and lives in Settings, not beside Refresh.
@@ -121,23 +112,12 @@ test("sync now refreshes the visible audit list after pushing the outbox", () =>
   assert.match(syncNow, /await\s+props\.backup\.loadAuditLogs\(\)/);
 });
 
-test("snapshot range panels use readable database labels and dense rows", () => {
-  const styles = read("./workbench.css");
-  const databaseLabel = styles.match(/\.wb-backup-enable-name,\s*\.wb-backup-selected-db\s*\{[^}]*\}/s)?.[0] || "";
-
-  assert.match(styles, /\.wb-backup-enable-row\s*\{[^}]*min-height:\s*34px/s);
-  assert.match(styles, /\.wb-backup-selected-row\s*\{[^}]*min-height:\s*44px/s);
-  assert.match(databaseLabel, /color:\s*var\(--wb-text\)/);
-  assert.match(databaseLabel, /font-weight:\s*600/);
-  assert.match(databaseLabel, /text-overflow:\s*ellipsis/);
-});
-
 test("audit table list scrolls inside the backup dialog instead of growing it", () => {
-  const styles = read("./workbench.css");
+  const styles = read("./backupCenter.css");
 
-  assert.match(styles, /\.wb-backup-dialog\s*\{[^}]*max-height:\s*min\(86vh,\s*780px\)/s);
-  assert.match(styles, /\.wb-backup-dialog\s*\{[^}]*min-height:\s*0/s);
-  assert.match(styles, /\.wb-backup-dialog\s*\{[^}]*overflow:\s*hidden/s);
+  assert.match(styles, /\.wb-backup-dialog\.is-stacked\s*\{[^}]*max-height:\s*min\(86vh,\s*780px\)/s);
+  assert.match(styles, /\.wb-backup-dialog\.is-stacked\s*\{[^}]*min-height:\s*0/s);
+  assert.match(styles, /\.wb-backup-dialog\.is-stacked\s*\{[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.wb-audit-history\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/s);
   assert.match(styles, /\.wb-audit-history\s*\{[^}]*min-height:\s*0/s);
   assert.match(styles, /\.wb-audit-tables\s*\{[^}]*overflow:\s*hidden/s);

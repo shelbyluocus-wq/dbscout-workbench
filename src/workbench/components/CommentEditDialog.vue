@@ -1,7 +1,7 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Check, CircleAlert, Copy, Link2, ListOrdered, Plus, Sparkles, Tag, Trash2, X } from "lucide-vue-next";
+import { Check, Copy, Link2, ListOrdered, Tag, Trash2 } from "lucide-vue-next";
 import { useEscClose } from "../composables/useEscClose.js";
 import { formatShortcutForPlatform } from "../utils/desktopPlatform.js";
 import { isImeKeyEvent } from "../utils/imeInput.js";
@@ -22,6 +22,8 @@ import {
   suggestPrefixFromSample,
   suggestSlotLabelsFromComment,
 } from "../utils/commentDirectives.js";
+import DialogHeader from "./DialogHeader.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -42,6 +44,8 @@ const emit = defineEmits(["close", "save"]);
 
 const IDENT_RE = /^[A-Za-z0-9_]+$/;
 const MODES = Object.freeze(["none", "enum", "slots", "value", "list", "noRelation"]);
+
+const modeOptions = computed(() => MODES.map((value) => ({ value, label: t(`commentEdit.mode.${value}`) })));
 
 const uid = Math.random().toString(36).slice(2, 9);
 const tableListId = `wb-comment-tables-${uid}`;
@@ -469,15 +473,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="wb-dialog-overlay"
-    @click.stop
-    @contextmenu.prevent.stop
-  >
+  <div v-if="open" class="wb-dialog-overlay" @click.stop @contextmenu.prevent.stop>
     <form
       ref="dialogRef"
-      class="wb-dialog wb-comment-edit-dialog"
+      class="wb-dialog is-stacked wb-comment-edit-dialog"
       :class="{ 'is-column-mode': isColumnKind }"
       role="dialog"
       aria-modal="true"
@@ -486,43 +485,30 @@ onBeforeUnmount(() => {
       tabindex="-1"
       @submit.prevent="submit"
     >
-      <header class="wb-dialog-header">
-        <div class="wb-comment-edit-heading">
-          <h2 id="wb-comment-edit-title">{{ t('m_2d22af42a79f') }}</h2>
-          <p id="wb-comment-edit-subject" :title="subject">{{ subject }}</p>
-        </div>
-        <button
-          type="button"
-          class="wb-dialog-close"
-          :aria-label="t('m_3fd47edce45b')"
-          :disabled="saving"
-          @click="emit('close')"
-        ><X :size="16" aria-hidden="true" /></button>
-      </header>
-      <div class="wb-comment-edit-body">
+      <DialogHeader
+        title-id="wb-comment-edit-title"
+        caption-id="wb-comment-edit-subject"
+        :title="t('m_2d22af42a79f')"
+        :caption="subject"
+        :busy="saving"
+        @close="emit('close')"
+      />
+
+      <div class="wb-dialog-body wb-comment-body">
         <section v-if="isColumnKind" class="wb-comment-meaning-box">
-          <div class="wb-comment-meaning-head">
-            <span class="wb-comment-meaning-label">{{ t('commentEdit.meaningSection') }}</span>
-            <div class="wb-comment-mode-group" role="radiogroup" :aria-label="t('commentEdit.meaningSection')">
-              <button
-                v-for="item in MODES"
-                :key="item"
-                type="button"
-                role="radio"
-                class="wb-comment-mode-btn"
-                :class="{ 'is-active': mode === item }"
-                :aria-checked="String(mode === item)"
-                :disabled="saving"
-                @click="selectMode(item)"
-              >{{ t(`commentEdit.mode.${item}`) }}</button>
-            </div>
-          </div>
+          <span class="wb-dialog-label">{{ t('commentEdit.meaningSection') }}</span>
+          <SegmentedControl
+            class="is-full"
+            :model-value="mode"
+            :options="modeOptions"
+            :label="t('commentEdit.meaningSection')"
+            :disabled="saving"
+            @update:model-value="selectMode"
+          />
 
-          <p v-if="mode === 'none' || mode === 'noRelation'" class="wb-comment-meaning-hint">
-            {{ t(`commentEdit.modeHint.${mode}`) }}
-          </p>
+          <p v-if="mode === 'none' || mode === 'noRelation'" class="wb-dialog-hint">{{ t(`commentEdit.modeHint.${mode}`) }}</p>
 
-          <div v-else-if="mode === 'enum'" class="wb-comment-enum-editor">
+          <template v-else-if="mode === 'enum'">
             <div class="wb-comment-enum-rows">
               <div v-for="(entry, index) in enumEntries" :key="index" class="wb-comment-enum-row">
                 <input
@@ -533,7 +519,7 @@ onBeforeUnmount(() => {
                   :disabled="saving"
                   spellcheck="false"
                 />
-                <span class="wb-comment-enum-eq" aria-hidden="true">=</span>
+                <span aria-hidden="true">=</span>
                 <input
                   v-model="entry.label"
                   type="text"
@@ -544,49 +530,43 @@ onBeforeUnmount(() => {
                 />
                 <button
                   type="button"
-                  class="wb-comment-enum-del"
+                  class="wb-dialog-icon-button"
                   :title="t('commentEdit.enumRemove')"
                   :aria-label="t('commentEdit.enumRemove')"
                   :disabled="saving"
                   @click="removeEnumRow(index)"
-                ><Trash2 :size="13" aria-hidden="true" /></button>
+                ><Trash2 :size="14" aria-hidden="true" /></button>
               </div>
             </div>
             <div class="wb-comment-enum-tools">
-              <button type="button" class="wb-comment-inline-btn" :disabled="saving" @click="addEnumRow">
-                <Plus :size="12" aria-hidden="true" />
-                <span>{{ t('commentEdit.enumAdd') }}</span>
-              </button>
+              <button type="button" class="wb-dialog-link" :disabled="saving" @click="addEnumRow">{{ t('commentEdit.enumAdd') }}</button>
               <button
                 v-if="suggestedEnumEntries.length"
                 type="button"
-                class="wb-comment-inline-btn is-accent"
+                class="wb-dialog-link"
                 :disabled="saving"
                 @click="applySuggestedEnums"
-              >
-                <Sparkles :size="12" aria-hidden="true" />
-                <span>{{ t('commentEdit.enumExtract', { count: suggestedEnumEntries.length }) }}</span>
-              </button>
-              <div v-if="sampleEnumPreview.length" class="wb-comment-sample-preview">
-                <span class="wb-comment-sample-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
-                <span
-                  v-for="(item, idx) in sampleEnumPreview"
-                  :key="idx"
-                  class="wb-cell-detail-enum-chip"
-                  :class="`is-${item.state}`"
-                >
-                  <Tag :size="10" aria-hidden="true" />
-                  <span class="wb-cell-detail-ref-id">{{ item.value }}</span>
-                  <span v-if="item.label" class="wb-cell-detail-ref-name">{{ item.label }}</span>
-                  <span v-else class="wb-cell-detail-ref-missing">{{ t('cellDetail.enumUnmapped') }}</span>
-                </span>
-              </div>
+              >{{ t('commentEdit.enumExtract', { count: suggestedEnumEntries.length }) }}</button>
             </div>
-          </div>
+            <div v-if="sampleEnumPreview.length" class="wb-comment-sample">
+              <span class="wb-dialog-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
+              <span
+                v-for="(item, idx) in sampleEnumPreview"
+                :key="idx"
+                class="wb-cell-detail-enum-chip"
+                :class="`is-${item.state}`"
+              >
+                <Tag :size="10" aria-hidden="true" />
+                <span class="wb-cell-detail-ref-id">{{ item.value }}</span>
+                <span v-if="item.label" class="wb-cell-detail-ref-name">{{ item.label }}</span>
+                <span v-else class="wb-cell-detail-ref-missing">{{ t('cellDetail.enumUnmapped') }}</span>
+              </span>
+            </div>
+          </template>
 
-          <div v-else-if="mode === 'slots'" class="wb-comment-enum-editor">
+          <template v-else-if="mode === 'slots'">
             <div class="wb-comment-enum-rows">
-              <div v-for="(_, index) in slotLabels" :key="index" class="wb-comment-slot-row">
+              <div v-for="(_, index) in slotLabels" :key="index" class="wb-comment-enum-row is-slot">
                 <span class="wb-comment-slot-index">#{{ index + 1 }}</span>
                 <input
                   v-model="slotLabels[index]"
@@ -598,32 +578,26 @@ onBeforeUnmount(() => {
                 />
                 <button
                   type="button"
-                  class="wb-comment-enum-del"
+                  class="wb-dialog-icon-button"
                   :title="t('commentEdit.enumRemove')"
                   :aria-label="t('commentEdit.enumRemove')"
                   :disabled="saving"
                   @click="removeSlotRow(index)"
-                ><Trash2 :size="13" aria-hidden="true" /></button>
+                ><Trash2 :size="14" aria-hidden="true" /></button>
               </div>
             </div>
             <div class="wb-comment-enum-tools">
-              <button type="button" class="wb-comment-inline-btn" :disabled="saving" @click="addSlotRow">
-                <Plus :size="12" aria-hidden="true" />
-                <span>{{ t('commentEdit.slotAdd') }}</span>
-              </button>
+              <button type="button" class="wb-dialog-link" :disabled="saving" @click="addSlotRow">{{ t('commentEdit.slotAdd') }}</button>
               <button
                 v-if="suggestedSlotLabels.length"
                 type="button"
-                class="wb-comment-inline-btn is-accent"
+                class="wb-dialog-link"
                 :disabled="saving"
                 @click="applySuggestedSlots"
-              >
-                <Sparkles :size="12" aria-hidden="true" />
-                <span>{{ t('commentEdit.enumExtract', { count: suggestedSlotLabels.length }) }}</span>
-              </button>
+              >{{ t('commentEdit.enumExtract', { count: suggestedSlotLabels.length }) }}</button>
             </div>
-            <div v-if="sampleSlotPreview.length" class="wb-comment-sample-preview-row">
-              <span class="wb-comment-sample-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
+            <div v-if="sampleSlotPreview.length" class="wb-comment-sample">
+              <span class="wb-dialog-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
               <span
                 v-for="slot in sampleSlotPreview"
                 :key="slot.index"
@@ -635,11 +609,11 @@ onBeforeUnmount(() => {
                 <span class="wb-cell-detail-ref-id">{{ slot.value }}</span>
               </span>
             </div>
-          </div>
+          </template>
 
-          <div v-else-if="mode === 'value' || mode === 'list'" class="wb-comment-rel-editor">
-            <div class="wb-comment-rel-grid">
-              <label class="wb-comment-rel-field">
+          <template v-else-if="mode === 'value' || mode === 'list'">
+            <div class="wb-comment-fields">
+              <label class="wb-dialog-field is-above">
                 <span>{{ t('commentEdit.targetTable') }}</span>
                 <input
                   v-model="targetTable"
@@ -657,7 +631,7 @@ onBeforeUnmount(() => {
                   >{{ table.comment ? `${table.name} — ${table.comment}` : table.name }}</option>
                 </datalist>
               </label>
-              <label class="wb-comment-rel-field">
+              <label class="wb-dialog-field is-above">
                 <span>{{ t('commentEdit.targetColumn') }}</span>
                 <input
                   v-model="targetColumn"
@@ -676,105 +650,94 @@ onBeforeUnmount(() => {
                 </datalist>
               </label>
             </div>
-            <div v-if="mode === 'list'" class="wb-comment-rel-grid">
-              <label class="wb-comment-rel-field">
-                <span>{{ t('commentEdit.listFormat') }}</span>
-                <select v-model="listFormat" :disabled="saving">
-                  <option value="auto">{{ t('commentEdit.listFormat.auto') }}</option>
-                  <option value="json">{{ t('commentEdit.listFormat.json') }}</option>
-                  <option value="comma">{{ t('commentEdit.listFormat.comma') }}</option>
-                  <option value="pipe">{{ t('commentEdit.listFormat.pipe') }}</option>
-                  <option value="prefix">{{ t('commentEdit.listFormat.prefix') }}</option>
-                  <option value="token">{{ t('commentEdit.listFormat.token') }}</option>
-                  <option value="member">{{ t('commentEdit.listFormat.member') }}</option>
-                  <option value="path">{{ t('commentEdit.listFormat.path') }}</option>
-                </select>
-              </label>
-              <label v-if="listFormat === 'prefix'" class="wb-comment-rel-field">
-                <span>{{ t('commentEdit.listPrefixLabel') }}</span>
-                <input
-                  v-model="listExtractorInput"
-                  type="text"
-                  :placeholder="t('commentEdit.listPrefixPlaceholder')"
-                  :disabled="saving"
-                  spellcheck="false"
-                />
-              </label>
-              <label v-else-if="listFormat === 'member' || listFormat === 'path'" class="wb-comment-rel-field">
-                <span>{{ listFormat === 'member' ? t('commentEdit.listFormat.member') : t('commentEdit.listFormat.path') }}</span>
-                <input
-                  v-model="listExtractorInput"
-                  type="text"
-                  :placeholder="listFormat === 'member' ? t('commentEdit.listMemberPlaceholder') : t('commentEdit.listPathPlaceholder')"
-                  :disabled="saving"
-                  spellcheck="false"
-                />
-              </label>
-            </div>
-            <div v-if="mode === 'list' && listFormat === 'token'" class="wb-comment-rel-grid is-triple">
-              <label class="wb-comment-rel-field">
-                <span>{{ t('commentEdit.listTokenDelimiter') }}</span>
-                <select v-model="tokenDelimiter" :disabled="saving">
-                  <option value=",">{{ t('commentEdit.listTokenComma') }}</option>
-                  <option value="|">{{ t('commentEdit.listTokenPipe') }}</option>
-                </select>
-              </label>
-              <label class="wb-comment-rel-field">
-                <span>{{ t('commentEdit.listTokenIndex') }}</span>
-                <input
-                  v-model="tokenIndex"
-                  type="number"
-                  min="1"
-                  max="65"
-                  :disabled="saving"
-                />
-              </label>
-              <label class="wb-comment-rel-field">
-                <span>{{ t('commentEdit.listTokenPrefix') }}</span>
-                <input
-                  v-model="tokenPrefix"
-                  type="text"
-                  :placeholder="t('commentEdit.listTokenPrefixPlaceholder')"
-                  :disabled="saving"
-                  spellcheck="false"
-                />
-              </label>
-            </div>
-            <div v-if="mode === 'list' && suggestedPrefix && listFormat !== 'prefix'" class="wb-comment-enum-tools">
-              <button
-                type="button"
-                class="wb-comment-inline-btn is-accent"
-                :disabled="saving"
-                @click="applySuggestedPrefix"
-              >
-                <Sparkles :size="12" aria-hidden="true" />
-                <span>{{ t('commentEdit.listSuggestPrefix', { prefix: suggestedPrefix }) }}</span>
-              </button>
-            </div>
-            <div v-if="mode === 'list' && sampleListPreview !== null" class="wb-comment-sample-preview-row">
-              <span class="wb-comment-sample-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
-              <template v-if="sampleListPreview.length">
-                <span
-                  v-for="(val, idx) in sampleListPreview.slice(0, 8)"
-                  :key="idx"
-                  class="wb-cell-detail-enum-chip is-enum"
-                >
-                  <Link2 :size="10" aria-hidden="true" />
-                  <span class="wb-cell-detail-ref-id">{{ val }}</span>
-                </span>
-              </template>
-              <span v-else class="wb-comment-sample-empty">{{ t('commentEdit.listPreviewEmpty') }}</span>
-            </div>
-          </div>
+            <template v-if="mode === 'list'">
+              <div class="wb-comment-fields">
+                <label class="wb-dialog-field is-above">
+                  <span>{{ t('commentEdit.listFormat') }}</span>
+                  <select v-model="listFormat" :disabled="saving">
+                    <option value="auto">{{ t('commentEdit.listFormat.auto') }}</option>
+                    <option value="json">{{ t('commentEdit.listFormat.json') }}</option>
+                    <option value="comma">{{ t('commentEdit.listFormat.comma') }}</option>
+                    <option value="pipe">{{ t('commentEdit.listFormat.pipe') }}</option>
+                    <option value="prefix">{{ t('commentEdit.listFormat.prefix') }}</option>
+                    <option value="token">{{ t('commentEdit.listFormat.token') }}</option>
+                    <option value="member">{{ t('commentEdit.listFormat.member') }}</option>
+                    <option value="path">{{ t('commentEdit.listFormat.path') }}</option>
+                  </select>
+                </label>
+                <label v-if="listFormat === 'prefix'" class="wb-dialog-field is-above">
+                  <span>{{ t('commentEdit.listPrefixLabel') }}</span>
+                  <input
+                    v-model="listExtractorInput"
+                    type="text"
+                    :placeholder="t('commentEdit.listPrefixPlaceholder')"
+                    :disabled="saving"
+                    spellcheck="false"
+                  />
+                </label>
+                <label v-else-if="listFormat === 'member' || listFormat === 'path'" class="wb-dialog-field is-above">
+                  <span>{{ listFormat === 'member' ? t('commentEdit.listFormat.member') : t('commentEdit.listFormat.path') }}</span>
+                  <input
+                    v-model="listExtractorInput"
+                    type="text"
+                    :placeholder="listFormat === 'member' ? t('commentEdit.listMemberPlaceholder') : t('commentEdit.listPathPlaceholder')"
+                    :disabled="saving"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+              <div v-if="listFormat === 'token'" class="wb-comment-fields is-triple">
+                <label class="wb-dialog-field is-above">
+                  <span>{{ t('commentEdit.listTokenDelimiter') }}</span>
+                  <select v-model="tokenDelimiter" :disabled="saving">
+                    <option value=",">{{ t('commentEdit.listTokenComma') }}</option>
+                    <option value="|">{{ t('commentEdit.listTokenPipe') }}</option>
+                  </select>
+                </label>
+                <label class="wb-dialog-field is-above">
+                  <span>{{ t('commentEdit.listTokenIndex') }}</span>
+                  <input v-model="tokenIndex" type="number" min="1" max="65" :disabled="saving" />
+                </label>
+                <label class="wb-dialog-field is-above">
+                  <span>{{ t('commentEdit.listTokenPrefix') }}</span>
+                  <input
+                    v-model="tokenPrefix"
+                    type="text"
+                    :placeholder="t('commentEdit.listTokenPrefixPlaceholder')"
+                    :disabled="saving"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+              <div v-if="suggestedPrefix && listFormat !== 'prefix'" class="wb-comment-enum-tools">
+                <button type="button" class="wb-dialog-link" :disabled="saving" @click="applySuggestedPrefix">
+                  {{ t('commentEdit.listSuggestPrefix', { prefix: suggestedPrefix }) }}
+                </button>
+              </div>
+              <div v-if="sampleListPreview !== null" class="wb-comment-sample">
+                <span class="wb-dialog-label">{{ t('commentEdit.samplePreview', { value: sampleValue }) }}</span>
+                <template v-if="sampleListPreview.length">
+                  <span
+                    v-for="(val, idx) in sampleListPreview.slice(0, 8)"
+                    :key="idx"
+                    class="wb-cell-detail-enum-chip is-enum"
+                  >
+                    <Link2 :size="10" aria-hidden="true" />
+                    <span class="wb-cell-detail-ref-id">{{ val }}</span>
+                  </span>
+                </template>
+                <span v-else class="wb-dialog-hint">{{ t('commentEdit.listPreviewEmpty') }}</span>
+              </div>
+            </template>
+          </template>
         </section>
 
-        <div class="wb-comment-prose-block">
+        <div class="wb-comment-prose">
           <div v-if="isColumnKind" class="wb-comment-prose-head">
-            <label for="wb-comment-edit-textarea">{{ t('commentEdit.proseLabel') }}</label>
-            <span
-              class="wb-comment-length-counter"
-              :class="{ 'is-over': finalComment.length > MAX_COLUMN_COMMENT_LENGTH }"
-            >{{ finalComment.length }} / {{ MAX_COLUMN_COMMENT_LENGTH }}</span>
+            <label class="wb-dialog-label" for="wb-comment-edit-textarea">{{ t('commentEdit.proseLabel') }}</label>
+            <span class="wb-dialog-hint" :class="{ 'is-problem': finalComment.length > MAX_COLUMN_COMMENT_LENGTH }">
+              {{ finalComment.length }} / {{ MAX_COLUMN_COMMENT_LENGTH }}
+            </span>
           </div>
           <textarea
             id="wb-comment-edit-textarea"
@@ -786,37 +749,26 @@ onBeforeUnmount(() => {
             spellcheck="false"
             @keydown="onTextareaKeydown"
           ></textarea>
+          <p v-if="isColumnKind && directiveTag" class="wb-dialog-hint wb-comment-directive">
+            {{ t('commentEdit.directivePreview') }} <code>{{ directiveTag }}</code>
+          </p>
+          <p v-if="readOnly && isColumnKind" class="wb-dialog-hint" role="status">{{ t('commentEdit.readOnlyNotice') }}</p>
         </div>
-
-        <div v-if="isColumnKind && directiveTag" class="wb-comment-directive-preview">
-          <span class="wb-comment-directive-preview-label">{{ t('commentEdit.directivePreview') }}</span>
-          <code>{{ directiveTag }}</code>
-        </div>
-
-        <p v-if="readOnly && isColumnKind" class="wb-comment-edit-notice" role="status">
-          {{ t('commentEdit.readOnlyNotice') }}
-        </p>
-
-        <p v-if="validationError || error" class="wb-comment-edit-error" role="alert">
-          <CircleAlert :size="15" aria-hidden="true" />
-          <span>{{ validationError || error }}</span>
-        </p>
       </div>
+
+      <p v-if="validationError || error" class="wb-dialog-error" role="alert">{{ validationError || error }}</p>
+
       <footer class="wb-dialog-actions">
-        <span v-if="!saving && !readOnly" class="wb-comment-edit-shortcut">
-          <span>{{ t('commentEdit.quickSave') }}</span>
-          <kbd>{{ saveShortcut }}</kbd>
-        </span>
         <button
           v-if="isColumnKind"
           type="button"
-          class="wb-comment-copy-agent-btn"
+          class="wb-dialog-aside-action"
           :disabled="saving || Boolean(validationError)"
           @click="copyForAgent"
         >
-          <Check v-if="copiedKind === 'agent'" :size="13" aria-hidden="true" />
-          <Copy v-else :size="13" aria-hidden="true" />
-          <span>{{ copiedKind === 'agent' ? t('commentEdit.copied') : t('commentEdit.copyAgent') }}</span>
+          <Check v-if="copiedKind === 'agent'" :size="14" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
+          {{ copiedKind === 'agent' ? t('commentEdit.copied') : t('commentEdit.copyAgent') }}
         </button>
         <button type="button" :disabled="saving" @click="emit('close')">{{ t('m_2cd0f3be8738') }}</button>
         <button
@@ -832,6 +784,7 @@ onBeforeUnmount(() => {
           v-else
           type="submit"
           class="wb-dialog-primary"
+          :title="`${t('commentEdit.quickSave')} ${saveShortcut}`"
           :disabled="saving || Boolean(validationError)"
           aria-live="polite"
         >

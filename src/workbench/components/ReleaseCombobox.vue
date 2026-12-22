@@ -16,7 +16,6 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   emptyText: { type: String, default: "" },
   limit: { type: Number, default: 80 },
-  code: { type: Boolean, default: true },
   maxlength: { type: [Number, String], default: undefined },
   invalid: { type: Boolean, default: false },
   submitWhenClosed: { type: Boolean, default: false },
@@ -135,7 +134,7 @@ function onBlur(event) {
     <input
       v-bind="inputProps"
       :id="`${id}-input`"
-      :class="['wb-rf-input', { 'wb-rf-code': code }]"
+      class="wb-rf-input"
       role="combobox"
       autocomplete="off"
       spellcheck="false"
@@ -181,7 +180,7 @@ function onBlur(event) {
         >
           <span class="wb-rf-combobox-label">{{ option.label }}</span>
           <span v-if="option.detail || index === active" class="wb-rf-combobox-meta">
-            <span v-if="option.detail" class="wb-rf-combobox-detail">{{ option.detail }}</span>
+            <span v-if="option.detail">{{ option.detail }}</span>
             <Check v-if="index === active" :size="13" aria-hidden="true" />
           </span>
         </li>

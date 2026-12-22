@@ -1,11 +1,13 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, ref } from "vue";
-import { ChevronRight, Download } from "lucide-vue-next";
+import { FileUp } from "lucide-vue-next";
 import { useEscClose } from "../composables/useEscClose.js";
 import { parseConnectionConfigText } from "../utils/connectionConfigImport.js";
 import { isNavicatNcxFileName } from "../utils/navicatImport.js";
 import { isConnFormComplete, isConnTestReady, normalizeConnectionKind } from "../utils/connectionKinds.js";
+import DialogHeader from "./DialogHeader.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   dialog: { type: Object, required: true },
@@ -36,6 +38,15 @@ const isRedisKind = computed(() => currentKind.value === "redis");
 const isSshKind = computed(() => currentKind.value === "ssh");
 const showUsernameField = computed(() => !isRedisKind.value);
 const showPasswordField = computed(() => !isSshKind.value || props.dialog.sshAuthType !== "privateKey");
+const redisModes = computed(() => [
+  { value: "cluster", label: t("ops.conn.redisCluster") },
+  { value: "single", label: t("ops.conn.redisSingle") },
+]);
+const sshAuthTypes = computed(() => [
+  { value: "password", label: t("ops.conn.sshAuthPassword") },
+  { value: "privateKey", label: t("ops.conn.sshAuthPrivateKey") },
+]);
+const SSH_CHARSETS = [{ value: "utf8", label: "UTF-8" }, { value: "gbk", label: "GBK" }];
 const kindPlaceholders = computed(() => {
   const kind = currentKind.value;
   if (kind === "clickhouse") return { host: "127.0.0.1", port: "8123", username: "default" };
@@ -59,18 +70,8 @@ function applyKindDefaults() {
   emit("field-change");
 }
 
-function setRedisMode(mode) {
-  props.dialog.redisMode = mode;
-  emit("field-change");
-}
-
-function setSshAuthType(authType) {
-  props.dialog.sshAuthType = authType;
-  emit("field-change");
-}
-
-function setSshCharset(charset) {
-  props.dialog.sshCharset = charset;
+function setChoice(field, value) {
+  props.dialog[field] = value;
   emit("field-change");
 }
 
@@ -118,8 +119,8 @@ async function onDialogDrop(event) {
   <div v-if="dialog.open" class="wb-dialog-overlay">
     <form
       ref="dialogRef"
-      class="wb-dialog"
-      :class="{ 'is-config-dragging': draggingConfig, 'is-ops-dialog': isRedisKind || isSshKind }"
+      class="wb-dialog wb-connection-dialog"
+      :class="{ 'is-ops-dialog': isRedisKind || isSshKind }"
       role="dialog"
       aria-modal="true"
       :aria-label="t('m_441ba9e5a9b7')"
@@ -130,30 +131,21 @@ async function onDialogDrop(event) {
       @dragleave.prevent.stop="onDialogDragLeave"
       @drop.prevent.stop="onDialogDrop"
     >
-      <header class="wb-dialog-header">
-        <strong>{{ isEditMode ? t('connection.editTitle') : t('m_441ba9e5a9b7') }}</strong>
-        <button type="button" class="wb-dialog-close" @click="emit('cancel')">×</button>
-      </header>
-      <div v-if="!isEditMode" class="wb-config-dropzone" :class="{ 'is-active': draggingConfig }">
-        <span class="wb-config-dropzone-mark">JSON</span>
+      <DialogHeader
+        :title="isEditMode ? t('connection.editTitle') : t('m_441ba9e5a9b7')"
+        @close="emit('cancel')"
+      />
+      <p v-if="!isEditMode" class="wb-dialog-hint wb-connection-import">
+        <button
+          type="button"
+          class="wb-dialog-link"
+          :title="t('navicatImport.entryHint')"
+          :disabled="busy || testBusy"
+          @click="emit('open-navicat-import')"
+        >{{ t('navicatImport.entryLabel') }}</button>
+        <span aria-hidden="true">·</span>
         <span>{{ t('m_c34d1be9488f') }}</span>
-      </div>
-      <button
-        v-if="!isEditMode"
-        type="button"
-        class="wb-navicat-entry-btn"
-        :disabled="busy || testBusy"
-        @click="emit('open-navicat-import')"
-      >
-        <span class="wb-navicat-entry-lead">
-          <Download :size="14" aria-hidden="true" />
-          <span>{{ t('navicatImport.entryLabel') }}</span>
-        </span>
-        <span class="wb-navicat-entry-tail">
-          <span>{{ t('navicatImport.entryHint') }}</span>
-          <ChevronRight :size="14" aria-hidden="true" />
-        </span>
-      </button>
+      </p>
       <label class="wb-dialog-field">
         <span>{{ t('m_ba40014ff496') }}</span>
         <select v-model="dialog.kind" @change="applyKindDefaults">
@@ -166,24 +158,13 @@ async function onDialogDrop(event) {
       </label>
       <div v-if="isRedisKind" class="wb-dialog-field">
         <span>{{ t('ops.conn.redisMode') }}</span>
-        <div class="wb-segmented-control" role="radiogroup" :aria-label="t('ops.conn.redisMode')">
-          <button
-            type="button"
-            class="wb-segmented-option"
-            :class="{ 'is-active': (dialog.redisMode || 'cluster') === 'cluster' }"
-            :aria-checked="(dialog.redisMode || 'cluster') === 'cluster'"
-            role="radio"
-            @click="setRedisMode('cluster')"
-          >{{ t('ops.conn.redisCluster') }}</button>
-          <button
-            type="button"
-            class="wb-segmented-option"
-            :class="{ 'is-active': dialog.redisMode === 'single' }"
-            :aria-checked="dialog.redisMode === 'single'"
-            role="radio"
-            @click="setRedisMode('single')"
-          >{{ t('ops.conn.redisSingle') }}</button>
-        </div>
+        <SegmentedControl
+          class="is-full"
+          :model-value="dialog.redisMode || 'cluster'"
+          :options="redisModes"
+          :label="t('ops.conn.redisMode')"
+          @update:model-value="(mode) => setChoice('redisMode', mode)"
+        />
       </div>
       <label class="wb-dialog-field">
         <span>{{ t('m_e87d9f23a3f5') }}</span>
@@ -208,45 +189,23 @@ async function onDialogDrop(event) {
       <template v-if="isSshKind">
         <div class="wb-dialog-field">
           <span>{{ t('ops.conn.sshAuth') }}</span>
-          <div class="wb-segmented-control" role="radiogroup" :aria-label="t('ops.conn.sshAuth')">
-            <button
-              type="button"
-              class="wb-segmented-option"
-              :class="{ 'is-active': (dialog.sshAuthType || 'password') === 'password' }"
-              :aria-checked="(dialog.sshAuthType || 'password') === 'password'"
-              role="radio"
-              @click="setSshAuthType('password')"
-            >{{ t('ops.conn.sshAuthPassword') }}</button>
-            <button
-              type="button"
-              class="wb-segmented-option"
-              :class="{ 'is-active': dialog.sshAuthType === 'privateKey' }"
-              :aria-checked="dialog.sshAuthType === 'privateKey'"
-              role="radio"
-              @click="setSshAuthType('privateKey')"
-            >{{ t('ops.conn.sshAuthPrivateKey') }}</button>
-          </div>
+          <SegmentedControl
+            class="is-full"
+            :model-value="dialog.sshAuthType || 'password'"
+            :options="sshAuthTypes"
+            :label="t('ops.conn.sshAuth')"
+            @update:model-value="(authType) => setChoice('sshAuthType', authType)"
+          />
         </div>
         <div class="wb-dialog-field">
           <span>{{ t('ops.conn.sshCharset') }}</span>
-          <div class="wb-segmented-control" role="radiogroup" :aria-label="t('ops.conn.sshCharset')">
-            <button
-              type="button"
-              class="wb-segmented-option"
-              :class="{ 'is-active': (dialog.sshCharset || 'utf8') === 'utf8' }"
-              :aria-checked="(dialog.sshCharset || 'utf8') === 'utf8'"
-              role="radio"
-              @click="setSshCharset('utf8')"
-            >UTF-8</button>
-            <button
-              type="button"
-              class="wb-segmented-option"
-              :class="{ 'is-active': dialog.sshCharset === 'gbk' }"
-              :aria-checked="dialog.sshCharset === 'gbk'"
-              role="radio"
-              @click="setSshCharset('gbk')"
-            >GBK</button>
-          </div>
+          <SegmentedControl
+            class="is-full"
+            :model-value="dialog.sshCharset || 'utf8'"
+            :options="SSH_CHARSETS"
+            :label="t('ops.conn.sshCharset')"
+            @update:model-value="(charset) => setChoice('sshCharset', charset)"
+          />
         </div>
       </template>
       <label v-if="showPasswordField" class="wb-dialog-field">
@@ -282,6 +241,10 @@ async function onDialogDrop(event) {
       </template>
       <p v-if="dialog.importedDatabase" class="wb-dialog-note">{{ t('m_33330b4229f1') }}{{ dialog.importedDatabase }}</p>
       <p v-if="dialog.error" class="wb-dialog-error">{{ dialog.error }}</p>
+      <div v-if="draggingConfig" class="wb-dialog-drop is-cover is-dragging" aria-hidden="true">
+        <FileUp :size="22" />
+        <strong>{{ t('m_c34d1be9488f') }}</strong>
+      </div>
       <footer class="wb-dialog-actions">
         <button type="button" @click="emit('cancel')">{{ t('m_2cd0f3be8738') }}</button>
         <button
