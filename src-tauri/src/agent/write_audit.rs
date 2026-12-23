@@ -1900,7 +1900,7 @@ fn decode_captured_rows(
     Ok(out)
 }
 
-async fn fetch_rows_by_pk_tuples(
+pub(super) async fn fetch_rows_by_pk_tuples(
     tx: &mut Transaction<'_, MySql>,
     spec: &TableAuditSpec,
     pk_tuples: &[Vec<String>],

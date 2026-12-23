@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use sqlx::{Column as SqlxColumn, Row};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::agent::profile::{
     build_database_profile, get_cached_profile, related_tables, schema_signature, search_profile,
@@ -14,7 +14,7 @@ use crate::agent::table_read::{
     matches_value, query_value, sample_value, tables_value, unique_names, RowLayout, TableRead,
     MAX_PAGE_SIZE,
 };
-use crate::agent::write_check;
+use crate::agent::{write_check, write_undo};
 use crate::audit;
 use crate::clickhouse;
 use crate::db::{
@@ -85,7 +85,7 @@ pub async fn handle_db_request(
 
     let rt = state.runtime.lock().await;
     let connection = rt.connections.get(connection_id).cloned();
-    if matches!(func, "run_write_query" | "preview_write_query") {
+    if matches!(func, "run_write_query" | "preview_write_query" | "undo_ai_write") {
         if context.read_only {
             return Err("当前上下文为只读，不能修改数据".into());
         }
@@ -362,6 +362,15 @@ async fn handle_real_request(
             }
             run_write_query(pool, connection_id, database, &sql, expected, state, app).await
         }
+        "list_ai_writes" => {
+            let audit_pool = audit::ensure_audit_pool(app, state).await?;
+            let undo_id = args.get("undoId").and_then(Value::as_str);
+            write_undo::list(&audit_pool, connection_id, database, undo_id).await
+        }
+        "undo_ai_write" => {
+            let undo_id = arg_str(&args, "undoId")?;
+            undo_ai_write(pool, connection_id, database, &undo_id, state, app).await
+        }
         "preview_write_query" => {
             let sql = arg_str(&args, "sql")?;
             preview_write_query(pool, database, &sql).await
@@ -544,7 +553,7 @@ async fn handle_clickhouse_request(
                 requested_limit,
             ))
         }
-        "run_write_query" | "preview_write_query" => {
+        "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write" => {
             Err("ClickHouse connections are read-only; run_write_query is unavailable".to_string())
         }
         _ => Err(format!("unknown db function: {}", func)),
@@ -642,6 +651,7 @@ async fn run_write_query(
     let tx = write_check::undo_unless_expected(tx, expected_rows, outcome.affected_rows).await?;
 
     let mut all_audit_ids: Vec<i64> = Vec::new();
+    let mut operation_ids: Vec<String> = Vec::new();
     let mut audit_pool_opt: Option<sqlx::SqlitePool> = None;
 
     if !outcome.table_batches.is_empty() {
@@ -653,6 +663,8 @@ async fn run_write_query(
             }
         };
         let (actor, client_id) = crate::account::audit_actor_and_id(app, state).await;
+        // One time for the whole statement ties its tables together for an undo.
+        let (ts, _) = audit::new_operation_meta();
         for batch in &outcome.table_batches {
             if batch.pendings.is_empty() {
                 continue;
@@ -666,7 +678,8 @@ async fn run_write_query(
                 actor: actor.clone(),
                 client_id: client_id.clone(),
             };
-            let (ts, operation_id) = audit::new_operation_meta();
+            let (_, operation_id) = audit::new_operation_meta();
+            operation_ids.push(operation_id.clone());
             let total_size = batch.pendings.len() as i64;
             for chunk in batch
                 .pendings
@@ -714,10 +727,55 @@ async fn run_write_query(
         crate::audit_sync::trigger_immediate_sync(app);
     }
 
+    announce_write(app, state, connection_id, database, &outcome.touched_targets).await;
+
+    let mut payload = write_check::describe(&outcome);
+    payload["lastInsertId"] = outcome.last_insert_id.into();
+    payload["auditedRows"] = all_audit_ids.len().into();
+    payload["rowsChecked"] = expected_rows.is_some().into();
+    if let Some(undo_id) = write_undo::undo_id(&outcome, &operation_ids) {
+        payload["undoId"] = undo_id.into();
+    }
+    Ok(payload)
+}
+
+async fn undo_ai_write(
+    pool: &sqlx::MySqlPool,
+    connection_id: &str,
+    database: &str,
+    undo_id: &str,
+    state: &State<'_, AppState>,
+    app: &AppHandle,
+) -> Result<Value, String> {
+    let audit_pool = audit::ensure_audit_pool(app, state).await?;
+    let author = crate::account::audit_actor_and_id(app, state).await;
+    let outcome =
+        write_undo::undo(pool, &audit_pool, connection_id, database, undo_id, author).await?;
+    crate::audit_sync::trigger_immediate_sync(app);
+    announce_write(app, state, connection_id, database, &outcome.touched_targets).await;
+    for (target_db, table) in &outcome.touched_targets {
+        let _ = app.emit(
+            audit::BACKUP_JOB_EVENT,
+            serde_json::json!({ "kind": "rollback", "database": target_db, "table": table }),
+        );
+    }
+    let mut payload = write_check::describe(&outcome);
+    payload["undone"] = true.into();
+    Ok(payload)
+}
+
+/// Table counts and "last modified" marks follow a committed change.
+async fn announce_write(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    connection_id: &str,
+    database: &str,
+    touched_targets: &[(String, String)],
+) {
     let count_pool_key = PoolKey::new(connection_id, database);
     state.table_counts.invalidate_database(&count_pool_key);
     let mut invalidated_dbs = std::collections::HashSet::from([database.to_ascii_lowercase()]);
-    for (target_db, _) in &outcome.touched_targets {
+    for (target_db, _) in touched_targets {
         if invalidated_dbs.insert(target_db.to_ascii_lowercase()) {
             state
                 .table_counts
@@ -727,7 +785,7 @@ async fn run_write_query(
 
     let mut by_db: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
-    for (target_db, target_table) in &outcome.touched_targets {
+    for (target_db, target_table) in touched_targets {
         if target_db.trim().is_empty()
             || target_table.trim().is_empty()
             || target_table.starts_with('(')
@@ -749,12 +807,6 @@ async fn run_write_query(
         )
         .await;
     }
-
-    let mut payload = write_check::describe(&outcome);
-    payload["lastInsertId"] = outcome.last_insert_id.into();
-    payload["auditedRows"] = all_audit_ids.len().into();
-    payload["rowsChecked"] = expected_rows.is_some().into();
-    Ok(payload)
 }
 
 #[cfg(test)]
@@ -988,7 +1040,7 @@ async fn handle_demo_request(
             drop(rt);
             Err("run_read_query is not supported in demo mode".to_string())
         }
-        "run_write_query" | "preview_write_query" => {
+        "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write" => {
             drop(rt);
             Err("run_write_query is not supported in demo mode".to_string())
         }

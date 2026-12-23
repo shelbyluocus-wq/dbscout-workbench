@@ -7,10 +7,11 @@ use crate::types::*;
 
 pub const READ_TOOLS: &[&str] = &[
     "get_table_design", "preview_table_design_change", "preview_create_table",
-    "preview_write_query",
+    "preview_write_query", "list_ai_writes",
 ];
 pub const WRITE_TOOLS: &[&str] = &[
     "run_write_query",
+    "undo_ai_write",
     "apply_table_design_change",
     "create_table",
     "copy_tables",
@@ -39,6 +40,9 @@ pub fn validate_request(func: &str, args: &Value) -> Result<(), String> {
         }
         "run_write_query" | "preview_write_query" => {
             required_string(args, "sql")?;
+        }
+        "undo_ai_write" => {
+            required_string(args, "undoId")?;
         }
         "copy_tables" | "drop_tables" => {
             let tables = args.get("tables").and_then(Value::as_array)
@@ -184,6 +188,18 @@ mod tests {
             assert!(validate_request("run_write_query", &args).is_err());
             assert!(validate_request("preview_write_query", &args).is_ok());
         }
+    }
+
+    #[test]
+    fn an_undo_needs_its_id_and_the_users_consent() {
+        let mut args = json!({"connectionId": "mysql-1", "database": "test"});
+        assert!(validate_request("list_ai_writes", &args).is_ok());
+        args["confirmed"] = json!(true);
+        assert!(validate_request("undo_ai_write", &args).is_err());
+        args["undoId"] = json!("id");
+        assert!(validate_request("undo_ai_write", &args).is_ok());
+        args["confirmed"] = json!(false);
+        assert!(validate_request("undo_ai_write", &args).is_err());
     }
 
     #[test]

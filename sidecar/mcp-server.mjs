@@ -9,10 +9,12 @@ import { runUiActionBatch } from "./uiActionBatch.mjs";
 import { executeExternalImport, previewExternalImport } from "./externalImport.mjs";
 import { createPreviewStore } from "./previewStore.mjs";
 import { registerRelationTools } from "./relationTools.mjs";
+import { hiddenGroups, permissionsFile, toolsOf, TOOL_GROUPS, watchPermissions } from "./toolVisibility.mjs";
 
 const control = new ControlClient({ appExecutable: appExecutableFromArgs() });
 const toolRegistrations = [];
 const previews = createPreviewStore();
+const PERMISSIONS_FILE = permissionsFile();
 
 // Sent once when a client connects, so tool descriptions need not repeat it.
 const INSTRUCTIONS = `黑猫是用户桌面上的数据库工具，这些工具直接操作它的连接、数据和界面。
@@ -20,11 +22,12 @@ const INSTRUCTIONS = `黑猫是用户桌面上的数据库工具，这些工具�
 - 找表：数据库整体情况用 get_database_profile；按名称或注释找表和字段用 search_schema；按内容找用 search_values。
 - 读数据：单表用 read_table_page（filters、sort、columns 只取需要的）；统计和联表用 run_read_query。可同时发多个读取，慢查询不会挡住其他请求。
 - 改数据：preview_write_query 看会改哪些行 → 把行数和改动前后给用户确认 → run_write_query 传 expectedRows，行数不符会自动撤销 → refresh_table 更新界面。
+- 撤销：用户要撤销 AI 的修改时，用 run_write_query 返回的 undoId 调 undo_ai_write；没有 undoId 就先用 list_ai_writes 找到那次修改并向用户核对。
 - 改结构：get_table_design → preview_table_design_change（新表用 preview_create_table）→ 用户确认 → 用 previewId 应用。
 - confirmed=true 只在用户已同意这次具体操作后传，预览成功不等于用户同意。
 - 界面：open_table、focus_cell 把表或单元格展示给用户，连续动作用 run_ui_actions。
 - 游戏配置表的引用关系先看 get_relation_overview。候选命中不是引用证明；保存规则需用户确认。
-- 提示权限关闭时，请用户在 更多 → 黑猫 MCP 中打开，不要绕过。`;
+- 权限关闭的工具不会列出，或提示 disabled。需要时用 get_mcp_capabilities 查看 hidden，请用户在 更多 → 黑猫 MCP 中打开，不要绕过。`;
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
@@ -92,8 +95,12 @@ async function requireTableQuery(args) {
 
 // An older desktop would run the write without looking at the expected rows.
 async function requireWriteCheck() {
-  if (!(await control.supports("write_check"))) {
-    throw new Error("当前黑猫版本不支持写入前核对，请更新黑猫。");
+  await requireCapability("write_check", "写入前核对");
+}
+
+async function requireCapability(capability, feature) {
+  if (!(await control.supports(capability))) {
+    throw new Error(`当前黑猫版本不支持${feature}，请更新黑猫。`);
   }
 }
 
@@ -137,12 +144,17 @@ register(
   async ({ tools: requested = [] }) => {
     const unknown = requested.filter((name) => !toolRegistrations.some((tool) => tool.name === name));
     if (unknown.length) throw new Error(`没有这些工具：${unknown.join("、")}`);
+    const groups = await hiddenGroups(PERMISSIONS_FILE);
+    const hidden = toolsOf(groups);
     return {
       context: await control.request("get_context"),
       instructions: INSTRUCTIONS,
-      tools: toolRegistrations.map(({ name, config }) => (requested.includes(name)
-        ? { name, description: config.description, inputSchema: z.toJSONSchema(config.inputSchema) }
-        : { name, ...(config.title ? { title: config.title } : {}) })),
+      tools: toolRegistrations
+        .filter(({ name }) => !hidden.has(name) || requested.includes(name))
+        .map(({ name, config }) => (requested.includes(name)
+          ? { name, description: config.description, inputSchema: z.toJSONSchema(config.inputSchema) }
+          : { name, ...(config.title ? { title: config.title } : {}) })),
+      hidden: groups.map((group) => ({ permission: TOOL_GROUPS[group].label, tools: TOOL_GROUPS[group].tools })),
     };
   }
 );
@@ -351,7 +363,7 @@ register(
 );
 writeTool(
   "run_write_query",
-  "执行单条 INSERT/UPDATE/DELETE/REPLACE。影响行数与 expectedRows 不符时自动撤销并报错，数据不变。返回改动前后；auditMode=row 时用户可在黑猫中一键回滚，manual 则需手动回滚。改表结构用 preview_table_design_change。",
+  "执行单条 INSERT/UPDATE/DELETE/REPLACE。影响行数与 expectedRows 不符时自动撤销并报错，数据不变。返回改动前后；有 undoId 时可用 undo_ai_write 撤销，auditMode=manual 则只能手动还原。改表结构用 preview_table_design_change。",
   z.object({
     ...explicitContextFields,
     sql: z.string().min(1),
@@ -361,6 +373,28 @@ writeTool(
   }),
   async (args) => {
     if (args.expectedRows !== null) await requireWriteCheck();
+    return args;
+  }
+);
+register(
+  "list_ai_writes",
+  {
+    title: "列出 AI 做过的修改",
+    description: "列出 AI 在指定库最近 20 次数据修改（时间、表、增改删行数、能否撤销），新的在前。传 undoId 则返回那次修改的改动前后，最多 20 行。",
+    inputSchema: z.object({ ...explicitContextFields, undoId: z.string().min(1).optional() }),
+    annotations: readOnlyAnnotations,
+  },
+  async (args) => {
+    await requireCapability("write_undo", "撤销 AI 的修改");
+    return control.request("db_tool", { func: "list_ai_writes", args });
+  }
+);
+writeTool(
+  "undo_ai_write",
+  "撤销 AI 用 run_write_query 做的一次修改，整次一起恢复。只要有一行后来又被改过就全部不撤，并说明是哪一行，不要改用写入语句强行覆盖。导入、改表结构、删表等不能用它撤销。",
+  z.object({ ...explicitContextFields, undoId: z.string().min(1), confirmed: confirmedField }),
+  async (args) => {
+    await requireCapability("write_undo", "撤销 AI 的修改");
     return args;
   }
 );
@@ -575,18 +609,40 @@ register(
 
 registerRelationTools(register, control);
 
-function createServer() {
-  const server = new McpServer({ name: "blackcat", version: "1.0.0" }, { instructions: INSTRUCTIONS });
-  for (const registration of toolRegistrations) {
-    server.registerTool(registration.name, registration.config, registration.handler);
-  }
+// Built per connection over stdio and per request over HTTP.
+async function createServer() {
+  const server = new McpServer({ name: "blackcat", version: "1.0.0" }, {
+    instructions: INSTRUCTIONS,
+    // One notice for a change of permissions, however many tools it switches.
+    debouncedNotificationMethods: ["notifications/tools/list_changed"],
+  });
+  const hidden = toolsOf(await hiddenGroups(PERMISSIONS_FILE));
+  const tools = new Map(toolRegistrations.map(({ name, config, handler }) => [
+    name, server.registerTool(name, config, handler),
+  ]));
+  for (const name of hidden) tools.get(name).disable();
+  if (httpConfigIndex < 0) stdioTools.push(tools);
   return server;
 }
+
+async function applyPermissions() {
+  const hidden = toolsOf(await hiddenGroups(PERMISSIONS_FILE));
+  for (const tools of stdioTools) {
+    for (const [name, tool] of tools) {
+      if (tool.enabled === hidden.has(name)) tool.update({ enabled: !hidden.has(name) });
+    }
+  }
+  transportServer.toolsChanged?.();
+}
+
+const stdioTools = [];
 
 const httpConfigIndex = process.argv.indexOf("--http-config");
 const transportServer = httpConfigIndex < 0
   ? serveStdio(createServer)
   : await serveHttp(createServer, JSON.parse(await readFile(process.argv[httpConfigIndex + 1], "utf8")));
+
+const stopWatching = watchPermissions(PERMISSIONS_FILE, applyPermissions);
 
 if (httpConfigIndex >= 0) {
   process.stdout.write("ready\n");
@@ -596,6 +652,7 @@ if (httpConfigIndex >= 0) {
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, async () => {
+    stopWatching();
     control.close();
     await transportServer.close();
     process.exit(0);

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import net from "node:net";
 import os from "node:os";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { toolsOf, TOOL_GROUPS } from "./toolVisibility.mjs";
 
 import { Client as ModernClient } from "@modelcontextprotocol/client";
 import { StdioClientTransport as ModernStdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -13,15 +14,23 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const serverPath = process.env.DBSCOUT_MCP_SERVER_PATH
   ? path.resolve(process.env.DBSCOUT_MCP_SERVER_PATH)
   : path.join(directory, "mcp-server.mjs");
+const everyPermission = { enabled: true, permissions: Object.fromEntries(Object.keys(TOOL_GROUPS).map((group) => [group, true])) };
+// A settings folder of its own, with every permission on: the catalogue tests
+// must not depend on the desktop installed on this computer.
+const settings = await mkdtemp(path.join(os.tmpdir(), "blackcat-mcp-settings-"));
+await writeFile(path.join(settings, "control-config.json"), JSON.stringify(everyPermission));
+test.after(() => rm(settings, { recursive: true, force: true }));
 const serverOptions = {
   command: process.execPath,
   args: [serverPath],
   stderr: "pipe",
+  env: { ...process.env, DBSCOUT_CONTROL_ENDPOINT: path.join(settings, "endpoint.json") },
 };
 
 function assertCuratedTools(tools) {
@@ -45,7 +54,7 @@ function assertCuratedTools(tools) {
   assert.ok(names.includes("import_table_xlsx"));
   assert.ok(names.includes("run_read_query"));
   assert.ok(names.includes("read_table_page"));
-  for (const name of ["run_write_query", "apply_table_design_change", "create_table", "copy_tables", "rename_table", "drop_tables"]) {
+  for (const name of ["run_write_query", "undo_ai_write", "apply_table_design_change", "create_table", "copy_tables", "rename_table", "drop_tables"]) {
     const tool = tools.find((entry) => entry.name === name);
     assert.ok(tool, `${name} must be exposed`);
     assert.equal(tool.annotations.readOnlyHint, false);
@@ -54,7 +63,7 @@ function assertCuratedTools(tools) {
     assert.ok(tool.inputSchema.required.includes(name === "copy_tables" ? "targetDatabase" : "database"));
     assert.ok(tool.inputSchema.required.includes(name === "copy_tables" ? "targetConnectionId" : "connectionId"));
   }
-  for (const name of ["get_table_design", "preview_table_design_change", "preview_create_table"]) {
+  for (const name of ["list_ai_writes", "get_table_design", "preview_table_design_change", "preview_create_table"]) {
     assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true);
   }
   const column = tools.find((tool) => tool.name === "preview_table_design_change").inputSchema.properties.draft.properties.columns.items;
@@ -71,8 +80,8 @@ function assertCuratedTools(tools) {
     assert.ok(!names.includes(name), name);
   }
   // Every AI client reads the whole catalogue before it does anything.
-  assert.ok(tools.length <= 44, `${tools.length} tools`);
-  assert.ok(JSON.stringify(tools).length < 36_000, `${JSON.stringify(tools).length} characters`);
+  assert.ok(tools.length <= 46, `${tools.length} tools`);
+  assert.ok(JSON.stringify(tools).length < 37_000, `${JSON.stringify(tools).length} characters`);
   assert.ok(names.includes("refresh_table"));
   assert.equal(
     tools.find((tool) => tool.name === "import_table_xlsx")?.annotations?.destructiveHint,
@@ -100,11 +109,7 @@ test("external MCP remains compatible with a 2025-era client", async () => {
 });
 
 test("external MCP supports a client pinned to the 2026-07-28 protocol", async () => {
-  const transport = new ModernStdioClientTransport({
-    command: process.execPath,
-    args: [serverPath],
-    stderr: "pipe",
-  });
+  const transport = new ModernStdioClientTransport(serverOptions);
   const client = new ModernClient(
     { name: "blackcat-modern-test", version: "1.0.0" },
     { versionNegotiation: { mode: { pin: "2026-07-28" } } }
@@ -155,12 +160,13 @@ async function withDesktop(hello, run, answer = () => ({ columns: ["id"], rows: 
   await writeFile(discovery, JSON.stringify({
     port: listener.address().port, token: "test", pid: process.pid, protocolVersion: 1,
   }));
+  await writeFile(path.join(temp, "control-config.json"), JSON.stringify(everyPermission));
   const client = new Client({ name: "read-test", version: "1.0.0" });
   try {
     await client.connect(new StdioClientTransport({
       ...serverOptions, env: { ...process.env, DBSCOUT_CONTROL_ENDPOINT: discovery },
     }));
-    await run(client, requests);
+    await run(client, requests, path.join(temp, "control-config.json"));
   } finally {
     await client.close();
     for (const socket of sockets) socket.destroy();
@@ -254,6 +260,57 @@ test("merged tools reach the desktop under its own operation names", async () =>
   });
 });
 
+test("undoing goes by the id of a write, on a desktop that can undo", async () => {
+  const scope = { connectionId: "c", database: "db" };
+  await withDesktop({ capabilities: ["write_undo"] }, async (client, requests) => {
+    for (const args of [scope, { ...scope, undoId: "undo-1" }]) {
+      assert.notEqual((await client.callTool({ name: "list_ai_writes", arguments: args })).isError, true);
+      assert.deepEqual(requests.at(-1).args, args);
+    }
+    const sent = requests.length;
+    assert.equal((await client.callTool({ name: "undo_ai_write", arguments: { ...scope, confirmed: true } })).isError, true);
+    assert.equal(requests.length, sent);
+  });
+  await withDesktop({}, async (client, requests) => {
+    for (const [name, args] of [["list_ai_writes", scope], ["undo_ai_write", { ...scope, undoId: "undo-1", confirmed: true }]]) {
+      assert.match((await client.callTool({ name, arguments: args })).content[0].text, /请更新黑猫/);
+    }
+    assert.equal(requests.length, 0);
+  });
+});
+
+test("tools of a switched-off permission are left out, and follow the switch", async () => {
+  await withDesktop({}, async (client, requests, configFile) => {
+    const listed = async () => new Set((await client.listTools()).tools.map(({ name }) => name));
+    const all = await listed();
+    for (const name of toolsOf(Object.keys(TOOL_GROUPS))) assert.ok(all.has(name), `${name} is not a tool`);
+    const waiters = [];
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => waiters.shift()?.());
+    const switchTo = async (permissions) => {
+      const noticed = new Promise((resolve) => waiters.push(resolve));
+      // The way the desktop saves: a new file takes the place of the old one.
+      await writeFile(`${configFile}.tmp`, JSON.stringify({ enabled: true, permissions }));
+      await rename(`${configFile}.tmp`, configFile);
+      await noticed;
+      return listed();
+    };
+    // Groups the file does not name keep the desktop's defaults.
+    const fewer = await switchTo({ writeData: false });
+    const expected = toolsOf(["writeData", "readProject", "scanRelations", "editRelations"]);
+    assert.deepEqual([...all].filter((name) => !fewer.has(name)).sort(), [...expected].sort());
+    assert.ok(fewer.has("read_table_page") && fewer.has("refresh_table"));
+
+    const refused = await client.callTool({ name: "run_write_query", arguments: { ...write, expectedRows: 1, confirmed: true } })
+      .then((result) => result.isError, () => true);
+    assert.equal(refused, true);
+    assert.equal(requests.length, 0);
+    const capabilities = JSON.parse((await client.callTool({ name: "get_mcp_capabilities", arguments: {} })).content[0].text);
+    assert.ok(!capabilities.tools.some(({ name }) => expected.has(name)));
+    assert.deepEqual(capabilities.hidden.map(({ permission }) => permission), ["修改数据", "读取绑定项目代码", "后台关联扫描", "修改本地关联规则"]);
+    assert.deepEqual(await switchTo(everyPermission.permissions), all);
+  });
+});
+
 const SIGNED = { statements: ["SQL"], warnings: [], signature: "all", schemaSignature: "schema", sourceSignature: "source", previewSignature: "preview" };
 
 for (const transport of ["stdio", "http"]) {
@@ -272,7 +329,7 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
         const request = JSON.parse(buffer.slice(0, newline));
         buffer = buffer.slice(newline + 1);
         if (request.op === "hello") {
-          socket.write(`${JSON.stringify({ ok: true, protocolVersion: 1, capabilities: ["write_check"] })}\n`);
+          socket.write(`${JSON.stringify({ ok: true, protocolVersion: 1, capabilities: ["write_check", "write_undo"] })}\n`);
         } else {
           requests.push(request);
           const data = /^preview_/.test(request.func) ? SIGNED : { accepted: true };
@@ -287,6 +344,7 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
   await writeFile(discovery, JSON.stringify({
     port: listener.address().port, token: "test", pid: process.pid, protocolVersion: 1,
   }));
+  await writeFile(path.join(temp, "control-config.json"), JSON.stringify(everyPermission));
   const client = new Client({ name: "write-routing-test", version: "1.0.0" });
   let child;
   try {
@@ -310,7 +368,13 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
         requestInit: { headers: { authorization: `Bearer ${token}` } },
       }));
-      assertCuratedTools((await client.listTools()).tools);
+      const { tools } = await client.listTools();
+      assertCuratedTools(tools);
+      const configFile = path.join(temp, "control-config.json");
+      await writeFile(configFile, JSON.stringify({ permissions: { ...everyPermission.permissions, manageTables: false } }));
+      const fewer = new Set((await client.listTools()).tools.map(({ name }) => name));
+      assert.deepEqual(tools.map(({ name }) => name).filter((name) => !fewer.has(name)), TOOL_GROUPS.manageTables.tools);
+      await writeFile(configFile, JSON.stringify(everyPermission));
     } else {
     await client.connect(new StdioClientTransport({
       ...serverOptions,
@@ -330,6 +394,7 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
     assert.equal(requests.at(-1).args.screens, 1);
     const calls = [
       ["run_write_query", { ...context, sql: "UPDATE items SET label='new' WHERE id=1", expectedRows: 1 }],
+      ["undo_ai_write", { ...context, undoId: "undo-1" }],
       ["rename_table", { ...context, table: "items", newName: "items_old" }],
       ["drop_tables", { ...context, tables: ["items"] }],
       ["copy_tables", {

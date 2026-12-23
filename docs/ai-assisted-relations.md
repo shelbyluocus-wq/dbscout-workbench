@@ -55,6 +55,9 @@ worker before its next page. In-flight reads can finish but no new page starts.
 Code snippets and stored rule evidence are withheld without project permission;
 sensitive-looking lines are redacted even when permission is granted.
 
+The tools of a group that is off are not listed to the AI; `get_mcp_capabilities`
+names them and the permission they need.
+
 Permission checks run at the Rust control boundary, not just in tool schemas.
 Rule apply rechecks permission after validation. These tools never execute
 client/config functions, write business data or change the schema. Applying a

@@ -287,7 +287,7 @@ fn required_permission(request: &ControlRequest) -> Option<McpPermission> {
                 None
             }
             // A preview runs the statement before undoing it, so it needs the same leave.
-            "run_write_query" | "preview_write_query" => Some(McpPermission::WriteData),
+            "run_write_query" | "preview_write_query" | "undo_ai_write" => Some(McpPermission::WriteData),
             "apply_table_design_change" | "create_table" => Some(McpPermission::Schema),
             "copy_tables" | "rename_table" | "drop_tables" => Some(McpPermission::ManageTables),
             _ => None,
@@ -751,7 +751,7 @@ async fn handle_connection(app: AppHandle, stream: tokio::net::TcpStream, token:
         "protocolVersion": CONTROL_PROTOCOL_VERSION,
         "enabled": app.state::<ControlServerState>().enabled.load(Ordering::Acquire),
         "permissions": *app.state::<ControlServerState>().permissions.read().await,
-        "capabilities": ["get_connections", "table_query", "write_check"],
+        "capabilities": ["get_connections", "table_query", "write_check", "write_undo"],
     });
     if write_line(&mut write_half, &hello).await.is_err() {
         return;
@@ -885,7 +885,11 @@ async fn run_db_tool(app: &AppHandle, func: &str, args: Value) -> Result<Value, 
         || crate::control_table_tools::WRITE_TOOLS.contains(&func)
     {
         crate::control_table_tools::validate_request(func, &args)?;
-        if !matches!(func, "run_write_query" | "preview_write_query") {
+        // These need the bridge's connection pools; the others reuse desktop commands.
+        if !matches!(
+            func,
+            "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write"
+        ) {
             return crate::control_table_tools::run(app, func, args).await;
         }
     }
@@ -1855,10 +1859,10 @@ mod tests {
 
     #[test]
     fn writes_and_interface_actions_are_ordered_and_reads_are_free() {
-        for func in ["run_write_query", "preview_write_query", "create_table", "drop_tables", "apply_relation_rule"] {
+        for func in ["run_write_query", "undo_ai_write", "preview_write_query", "create_table", "drop_tables", "apply_relation_rule"] {
             assert_eq!(lane_of(&db_tool(func)), Lane::Write, "{func}");
         }
-        for func in ["run_read_query", "read_table_page", "start_reference_scan", "get_table_design"] {
+        for func in ["run_read_query", "read_table_page", "list_ai_writes", "start_reference_scan", "get_table_design"] {
             assert_eq!(lane_of(&db_tool(func)), Lane::Read, "{func}");
         }
         assert_eq!(lane_of(&ui_action("open_table")), Lane::Interface);

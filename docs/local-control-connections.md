@@ -167,6 +167,42 @@ REPLACE counts a replaced row twice: use the preview's number.
 The hello capability `write_check` announces both; the MCP refuses checked writes
 on a desktop without it, which would ignore the expected number.
 
+## Undoing an AI write
+
+An answer of `run_write_query` whose rows were recorded one by one carries an
+`undoId`. `list_ai_writes` finds it again later: the last 20 AI writes of a
+database, or with `undoId` the rows of one. `undo_ai_write` takes back the whole
+statement, all its tables included, in one transaction (`agent/write_undo.rs`).
+
+- Every row must still hold what the write left. A row changed since, or a key
+  taken again, refuses the whole undo and names a row; nothing is overwritten.
+- After restoring, the rows are read back and compared before the commit.
+- The undo is recorded as a rollback of its own, so a person can revert it from
+  the table's history. An undone write cannot be undone twice.
+- Refused: tables with triggers or with foreign keys that cascade into other
+  tables, tables whose columns changed since, writes without row detail, and more
+  than 5,000 rows (the table's history in Blackcat has no such limit).
+- An automatic `ON UPDATE` column returns to its old value when the write had
+  changed it.
+- Only `run_write_query` is covered, not imports, designs, copies or drops.
+
+The hello capability `write_undo` announces both operations; undoing needs the
+**修改数据** permission and `confirmed: true`.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib -- write_undo`, also
+with `--ignored` and `DBSCOUT_TEST_MYSQL_URL` as above.
+
+## Tools follow the permissions
+
+The MCP leaves out the tools of a switched-off permission group, so an AI does not
+read about what it may not use (`sidecar/toolVisibility.mjs`). It reads the groups
+from `control-config.json` beside the discovery file. Connected stdio clients are
+notified within about a second of a change; over HTTP the next request sees it.
+A client that ignores the notice has to reconnect. `get_mcp_capabilities` lists the
+hidden tools with the permission that brings them back. This is not the permission
+check: the desktop still checks every request, and settings that cannot be read hide
+nothing. Clearing the master switch does not change the list.
+
 ## Requests side by side
 
 Answers on a control connection carry the request's `id` and arrive when ready,

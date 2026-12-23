@@ -69,6 +69,9 @@ and `run_write_query` with `expectedRows`: another count rolls back before audit
 commit (`agent/write_check.rs`). Control requests run in lanes (`control_lanes.rs`):
 reads side by side, writes and interface actions each in order. Applying a design or
 new table takes the `previewId` kept by the sidecar (`previewStore.mjs`), not the draft.
+`undo_ai_write` takes back one AI write by its `undoId`, whole or not at all, and never
+over a later change (`agent/write_undo.rs`). Tools of a switched-off permission are not
+listed (`toolVisibility.mjs`): a new gated tool goes into its `TOOL_GROUPS`.
 Keep the catalogue small: prefer an argument on an existing tool to a new tool, and
 put workflow advice in the server `INSTRUCTIONS` (a test bounds count and size).
 See `docs/local-control-connections.md` for limits and verification commands.

@@ -7,8 +7,8 @@
 use serde_json::{json, Value};
 use sqlx::{MySql, MySqlPool, Transaction};
 
-use super::write_audit::{self, TableAuditBatch, WriteExecutionOutcome};
-use crate::audit::PendingAudit;
+use super::write_audit::{self, WriteExecutionOutcome};
+use crate::audit::{AuditEntry, PendingAudit};
 use crate::mysql_text;
 
 const SAMPLE_ROWS: usize = 20;
@@ -60,60 +60,96 @@ pub async fn cannot_undo(
         return Ok(Some("无法识别要修改的表".into()));
     }
     for (schema, table) in targets {
-        let row = sqlx::query(
-            "SELECT e.TRANSACTIONS AS transactional FROM information_schema.TABLES t \
-             LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE \
-             WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?",
-        )
-        .bind(&schema)
-        .bind(&table)
-        .fetch_optional(pool)
-        .await
-        .map_err(|error| format!("读取表信息失败: {error}"))?
-        .ok_or_else(|| format!("找不到表 {schema}.{table}"))?;
-        let transactional = mysql_text::optional_string(&row, "transactional")
-            .map_err(|error| format!("读取表信息失败: {error}"))?;
-        if !transactional.is_some_and(|value| value.eq_ignore_ascii_case("YES")) {
-            return Ok(Some(format!(
-                "{schema}.{table} 是视图，或所用存储引擎不支持撤销"
-            )));
+        if let Some(reason) = table_cannot_undo(pool, &schema, &table).await? {
+            return Ok(Some(reason));
         }
     }
     Ok(None)
 }
 
+pub async fn table_cannot_undo(
+    pool: &MySqlPool,
+    schema: &str,
+    table: &str,
+) -> Result<Option<String>, String> {
+    let row = sqlx::query(
+        "SELECT e.TRANSACTIONS AS transactional FROM information_schema.TABLES t \
+         LEFT JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE \
+         WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?",
+    )
+    .bind(schema)
+    .bind(table)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("读取表信息失败: {error}"))?
+    .ok_or_else(|| format!("找不到表 {schema}.{table}"))?;
+    let transactional = mysql_text::optional_string(&row, "transactional")
+        .map_err(|error| format!("读取表信息失败: {error}"))?;
+    let transactional = transactional.is_some_and(|value| value.eq_ignore_ascii_case("YES"));
+    Ok((!transactional).then(|| format!("{schema}.{table} 是视图，或所用存储引擎不支持撤销")))
+}
+
 /// The rows a write touched, for a person to compare before and after.
 pub fn describe(outcome: &WriteExecutionOutcome) -> Value {
-    let rows = outcome
-        .table_batches
-        .iter()
-        .flat_map(|batch| batch.pendings.iter().map(move |change| (batch, change)))
-        // Statements recorded without row detail have no row to show.
-        .filter(|(_, change)| change.row_identity.is_some());
-    let changes = rows
-        .clone()
-        .take(SAMPLE_ROWS)
-        .map(|(batch, change)| describe_row(batch, change))
-        .collect::<Vec<_>>();
-    let mut value = json!({
-        "affectedRows": outcome.affected_rows,
-        "auditMode": outcome.mode.as_str(),
+    let rows = outcome.table_batches.iter().flat_map(|batch| {
+        batch.pendings.iter().map(|change: &PendingAudit| ChangedRow {
+            table: &batch.table_name,
+            operation: change.operation,
+            column: &change.column_name,
+            before: &change.old_value,
+            after: &change.new_value,
+            identity: &change.row_identity,
+        })
     });
-    if !changes.is_empty() {
-        let total = rows.count();
-        // An UPDATE also counts matched rows that already held the new value.
-        value["changedRows"] = json!(total);
-        value["changesTruncated"] = json!(total > changes.len());
-        value["changes"] = Value::Array(changes);
-    }
+    // An UPDATE also counts matched rows that already held the new value.
+    let mut value = describe_rows(rows);
+    value["affectedRows"] = json!(outcome.affected_rows);
+    value["auditMode"] = json!(outcome.mode.as_str());
     if let Some(note) = &outcome.note {
         value["auditNote"] = json!(note);
     }
     value
 }
 
-fn describe_row(batch: &TableAuditBatch, change: &PendingAudit) -> Value {
-    let side = |text: &Option<String>| match (&change.column_name, text) {
+/// The same for a write read back from the audit store.
+pub fn describe_entries(entries: &[AuditEntry]) -> Value {
+    describe_rows(entries.iter().map(|entry| ChangedRow {
+        table: &entry.table_name,
+        operation: &entry.operation,
+        column: &entry.column_name,
+        before: &entry.old_value,
+        after: &entry.new_value,
+        identity: &entry.row_identity,
+    }))
+}
+
+struct ChangedRow<'a> {
+    table: &'a str,
+    operation: &'a str,
+    column: &'a Option<String>,
+    before: &'a Option<String>,
+    after: &'a Option<String>,
+    identity: &'a Option<Value>,
+}
+
+fn describe_rows<'a>(rows: impl Iterator<Item = ChangedRow<'a>>) -> Value {
+    let mut total = 0;
+    let mut changes = Vec::new();
+    // Statements recorded without row detail have no row to show.
+    for row in rows.filter(|row| row.identity.is_some()) {
+        total += 1;
+        if changes.len() < SAMPLE_ROWS {
+            changes.push(describe_row(&row));
+        }
+    }
+    if total == 0 {
+        return json!({});
+    }
+    json!({ "changedRows": total, "changesTruncated": total > changes.len(), "changes": changes })
+}
+
+fn describe_row(change: &ChangedRow) -> Value {
+    let side = |text: &Option<String>| match (change.column, text) {
         // A single changed field is recorded as its bare value.
         (Some(column), value) => json!({ column.as_str(): value.as_deref().map(shorten) }),
         (None, Some(row)) => serde_json::from_str::<Value>(row)
@@ -123,14 +159,14 @@ fn describe_row(batch: &TableAuditBatch, change: &PendingAudit) -> Value {
     };
     let mut value = json!({
         "operation": change.operation,
-        "table": batch.table_name,
-        "row": change.row_identity,
+        "table": change.table,
+        "row": change.identity,
     });
     if change.operation != "INSERT" {
-        value["before"] = side(&change.old_value);
+        value["before"] = side(change.before);
     }
     if change.operation != "DELETE" {
-        value["after"] = side(&change.new_value);
+        value["after"] = side(change.after);
     }
     value
 }
