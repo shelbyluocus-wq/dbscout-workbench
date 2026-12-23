@@ -721,7 +721,7 @@ async fn handle_connection(app: AppHandle, stream: tokio::net::TcpStream, token:
         "protocolVersion": CONTROL_PROTOCOL_VERSION,
         "enabled": app.state::<ControlServerState>().enabled.load(Ordering::Acquire),
         "permissions": *app.state::<ControlServerState>().permissions.read().await,
-        "capabilities": ["get_connections"],
+        "capabilities": ["get_connections", "table_query"],
     });
     if write_line(&mut write_half, &hello).await.is_err() {
         return;

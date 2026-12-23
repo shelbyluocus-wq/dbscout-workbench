@@ -27,7 +27,7 @@ const uiAnnotations = {
 
 function asToolResult(data) {
   return {
-    content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(data) }],
   };
 }
 
@@ -54,6 +54,26 @@ function dbTool(name, description, inputSchema) {
     { title: name, description, inputSchema, annotations: readOnlyAnnotations },
     (args) => control.request("db_tool", { func: name, args })
   );
+}
+
+// Tools that return rows ask for the compact layout: column names once, then
+// one array per row. An older desktop ignores the flag and answers per record.
+function rowsTool(name, description, inputSchema, prepare = (args) => args) {
+  register(
+    name,
+    { title: name, description, inputSchema, annotations: readOnlyAnnotations },
+    async (args) => control.request("db_tool", {
+      func: name, args: { ...(await prepare(args)), layout: "compact" },
+    })
+  );
+}
+
+// An older desktop would ignore these arguments and return unfiltered rows.
+async function requireTableQuery(args) {
+  if ((args.filters?.length || args.sort || args.columns) && !(await control.supports("table_query"))) {
+    throw new Error("当前黑猫版本不支持读表筛选、排序和选字段，请更新黑猫；或改用 run_read_query。");
+  }
+  return args;
 }
 
 const contextFields = {
@@ -99,7 +119,7 @@ register(
     workflows: {
       browse: ["get_workbench_context", "list_connections", "list_tables", "open_table", "scroll_table"],
       locate: "focus_row/focus_cell：传完整 rowIdentity；未加载时在独立主键精确筛选标签定位，保留原标签筛选。",
-      read: "read_table_page：使用 nextOffset 分页；搜索结构用 search_schema，不要空关键字。",
+      read: "read_table_page：用 filters、sort、columns 只取需要的数据，使用 nextOffset 分页；统计和联表用 run_read_query；搜索结构用 search_schema，不要空关键字。",
       batch: "run_ui_actions：fast 默认无等待；demo 每步停留；compact 默认精简，full 排错。",
       createTable: "preview_create_table → 向用户展示目标、字段及警告 → create_table（相同草稿、previewSignature、confirmed=true）→ select_database / open_table；仅 MySQL 空表，不覆盖同名表，受修改表结构权限控制。",
       relations: ["get_relation_overview", "get_record_relations", "read_reference_rows", "start_reference_scan", "get_reference_scan", "search_relation_code", "read_relation_code", "test_relation_rule_page", "preview_relation_rule", "apply_relation_rule"],
@@ -133,9 +153,9 @@ dbTool(
   "列出当前连接可访问的数据库。",
   z.object({ connectionId: contextFields.connectionId })
 );
-dbTool(
+rowsTool(
   "list_tables",
-  "不截断地列出数据库中的全部表和表注释。",
+  "不截断地列出数据库中的全部表和表注释；rows 每行按 columns 顺序。",
   z.object(contextFields)
 );
 dbTool(
@@ -143,31 +163,41 @@ dbTool(
   "返回表字段、类型、主键、可空性和注释。",
   z.object({ ...contextFields, table: z.string().min(1) })
 );
-dbTool(
+rowsTool(
   "sample_rows",
-  "读取表的少量样本行。",
+  "读取表的少量样本行；rows 每行按 columns 顺序，null 为空值。",
   z.object({
     ...contextFields,
     table: z.string().min(1),
     limit: z.number().int().min(1).max(200).optional().default(12),
   })
 );
-dbTool(
+const filterValue = z.union([z.string(), z.number(), z.boolean()]);
+rowsTool(
   "read_table_page",
-  "按稳定顺序分页读取表数据。单页最多 1000 行；从 offset=0 开始，并持续使用返回的 nextOffset，直到 hasMore=false，即可遍历整张表，不限制总行数。",
+  "按稳定顺序分页读取表数据，可筛选、排序、只取需要的字段。rows 每行按 columns 顺序，null 为空值，主键字段总会返回，可用作 rowIdentity。hasMore=true 时用 nextOffset 继续，并保持筛选和排序不变，直到 hasMore=false 才算读完。大表按主键或索引精确查询用 run_read_query 更快。",
   z.object({
     ...contextFields,
     table: z.string().min(1),
+    columns: z.array(z.string().min(1)).min(1).optional().describe("只返回这些字段；省略则返回全部"),
+    filters: z.array(z.object({
+      column: z.string().min(1),
+      op: z.enum(["eq", "neq", "in", "contains", "notContains", "startsWith", "gt", "gte", "lt", "lte", "isEmpty", "isNotEmpty", "isNull"]),
+      value: filterValue.optional().describe("in、isEmpty、isNotEmpty、isNull 以外必填；大整数用字符串"),
+      values: z.array(filterValue.nullable()).optional().describe("仅 in 使用，可含 null"),
+    })).max(20).optional().describe("多个条件须同时满足；仅 MySQL 和演示库。isEmpty 含 null 和空字符串，neq、notContains 也会返回 null 行"),
+    sort: z.object({ column: z.string().min(1), descending: z.boolean().optional() }).optional().describe("省略则按主键"),
     offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().default(0),
-    limit: z.number().int().min(1).max(1000).optional().default(1000),
-  })
+    limit: z.number().int().min(1).max(1000).optional().default(200),
+  }),
+  requireTableQuery
 );
 dbTool(
   "search_schema",
   "按名称或注释搜索表和字段。",
   z.object({ ...contextFields, keyword: z.string().min(1) })
 );
-dbTool(
+rowsTool(
   "search_values",
   "在表数据中搜索关键字，可限制到指定表。",
   z.object({
@@ -177,13 +207,13 @@ dbTool(
     limit: z.number().int().min(1).max(500).optional().default(20),
   })
 );
-dbTool(
+rowsTool(
   "run_read_query",
-  "执行经过黑猫只读校验的 SELECT/SHOW/DESCRIBE/EXPLAIN 查询；不接受写 SQL，单次结果最多 1000 行。需要读取整张表时使用 read_table_page 分页遍历。",
+  "执行单条只读 SELECT，适合统计、联表和按索引精确查询。rows 每行按 columns 顺序，null 才是空值；小数和超大整数以字符串返回以保留精度，重名字段加 #2。truncated=true 表示还有更多行未返回，不能当作完整结果。名称含 update、create、delete 等关键字的字段须加反引号，如 `update_time`。",
   z.object({
     ...contextFields,
     sql: z.string().min(1),
-    limit: z.number().int().min(1).max(1000).optional().default(1000),
+    limit: z.number().int().min(1).max(1000).optional().default(200),
   })
 );
 

@@ -109,6 +109,33 @@ WebKit with the mock backend (cold/warm navigation, scrolling, live context,
 invalid fields, selections and isolated exact-key lookup); it does not mutate a
 real database or validate an installed app.
 
+## Reading rows
+
+`read_table_page` takes `columns`, `filters`, `sort`, `offset` and `limit`
+(default 200, at most 1000). Conditions are combined with AND and use the grid's
+column filters, so they behave like the filters a person sets; primary keys are
+always returned. Unknown columns and incomplete conditions are errors, never
+skipped. A requested sort is completed with the primary key, so paging over equal
+values neither repeats nor misses a row. Filters work on MySQL and the demo data;
+ClickHouse refuses them and points to `run_read_query`. Filters compare values as
+text, so an exact lookup in a large table is faster as SQL on an indexed column.
+
+`run_read_query` decodes every MySQL type by the column's own type
+(`mysql_value.rs`, shared with the SQL console). JSON `null` always means SQL NULL.
+Decimals, and integers beyond 2^53 - 1, are strings; zero dates stay
+`0000-00-00`; repeated names become `id`, `id#2`; binary values are
+`{kind, length, base64}`, without the content past 256 bytes in the compact layout. `truncated: true` means rows past the limit were left out.
+
+On the control endpoint these are additive. `layout: "compact"` on `list_tables`,
+`sample_rows`, `read_table_page`, `run_read_query` and `search_values` returns
+`columns` once and each row as an array (`search_values` only drops its redundant
+`reference`); without it the original one-object-per-row shape is unchanged. The
+hello capability `table_query` announces `columns`, `filters` and `sort`; the MCP
+refuses to send them to a desktop without it, which would ignore them.
+
+Checks: `node --test sidecar/mcp-server.test.mjs`, `cargo test --manifest-path
+src-tauri/Cargo.toml --lib -- table_read mysql_value`, and the same X
+
 The authenticated JSON-lines control endpoint advertises `get_connections` in the hello response's `capabilities` array. This is an additive protocol-v1 capability; clients must check it before sending the new operation.
 
 Request:

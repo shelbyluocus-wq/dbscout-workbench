@@ -2142,6 +2142,7 @@ mod tests {
             sort: Some(TablePageSort {
                 column_name: "level".into(),
                 descending: true,
+                stable: false,
             }),
         };
 
@@ -2559,6 +2560,7 @@ mod tests {
             sort: Some(TablePageSort {
                 column_name: "level".into(),
                 descending: false,
+                stable: false,
             }),
             ..Default::default()
         };
@@ -2601,6 +2603,7 @@ mod tests {
             sort: Some(TablePageSort {
                 column_name: "CondID".into(),
                 descending: false,
+                stable: false,
             }),
             ..Default::default()
         };
@@ -2675,6 +2678,7 @@ mod tests {
         let sort = TablePageSort {
             column_name: "level".into(),
             descending: false,
+            stable: false,
         };
 
         let page = read_demo_search_scan_page(rows, &table, 1, 1, Some(&sort));

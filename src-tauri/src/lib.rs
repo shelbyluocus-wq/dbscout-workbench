@@ -27,6 +27,7 @@ mod ddl;
 mod demo;
 mod mysql_column_types;
 mod mysql_text;
+mod mysql_value;
 mod natural_sort;
 mod navicat_crypto;
 mod navicat_import;

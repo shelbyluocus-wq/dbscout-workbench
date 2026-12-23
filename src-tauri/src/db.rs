@@ -1889,6 +1889,16 @@ fn requested_sort_order_sql(table: &TableMeta, sort: &TablePageSort) -> String {
 }
 
 fn default_primary_key_order_sql(table: &TableMeta) -> String {
+    let terms = primary_key_order_terms(table, false);
+    if terms.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", terms.join(", "))
+    }
+}
+
+fn primary_key_order_terms(table: &TableMeta, descending: bool) -> Vec<String> {
+    let direction = if descending { "DESC" } else { "ASC" };
     let names: Vec<&str> = if table.primary_key_order.is_empty() {
         table
             .columns
@@ -1899,25 +1909,27 @@ fn default_primary_key_order_sql(table: &TableMeta) -> String {
     } else {
         table.primary_key_order.iter().map(String::as_str).collect()
     };
-    let terms = names
+    names
         .iter()
         .map(|name| {
             format!(
-                "`{}`.`{}` ASC",
+                "`{}`.`{}` {direction}",
                 escape_ident(&table.table_name),
                 escape_ident(name)
             )
         })
-        .collect::<Vec<_>>();
-    if terms.is_empty() {
-        String::new()
-    } else {
-        format!(" ORDER BY {}", terms.join(", "))
-    }
+        .collect()
 }
 
 fn page_order_sql(table: &TableMeta, sort: Option<&TablePageSort>) -> String {
     match sort.filter(|sort| !sort.column_name.trim().is_empty()) {
+        Some(sort) if sort.stable => {
+            // The key follows the sort's direction, so an index on the sorted
+            // column still answers the whole order.
+            let mut terms = vec![requested_sort_order_sql(table, sort)];
+            terms.extend(primary_key_order_terms(table, sort.descending));
+            terms.join(", ")
+        }
         Some(sort) => requested_sort_order_sql(table, sort),
         None => default_primary_key_order_sql(table),
     }
@@ -2318,6 +2330,7 @@ mod tests {
         request.sort = Some(TablePageSort {
             column_name: "id".into(),
             descending: true,
+            stable: false,
         });
         assert_eq!(page_seek(&table, &request, Some(&anchor)), None);
         request.sort = None;
@@ -2487,6 +2500,7 @@ mod tests {
         let sort = TablePageSort {
             column_name: "name".into(),
             descending: true,
+            stable: false,
         };
 
         let sql = build_search_scan_sql("game", &table, 256, 128, Some(&sort));
@@ -2514,6 +2528,7 @@ mod tests {
         let sort = TablePageSort {
             column_name: "id".into(),
             descending: true,
+            stable: false,
         };
 
         let sql = build_search_scan_sql("game", &table, 256, 128, Some(&sort));

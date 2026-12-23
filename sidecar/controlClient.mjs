@@ -143,6 +143,13 @@ export class ControlClient {
     this.pending = new Map();
     this.connecting = null;
     this.authenticated = false;
+    this.capabilities = new Set();
+  }
+
+  /** Whether the running desktop announced an additive protocol capability. */
+  async supports(capability) {
+    await this.connect();
+    return this.capabilities.has(capability);
   }
 
   async request(op, payload = {}) {
@@ -215,6 +222,7 @@ export class ControlClient {
     if (Number(hello.protocolVersion) !== CONTROL_PROTOCOL_VERSION) {
       throw new Error("黑猫控制协议版本不兼容");
     }
+    this.capabilities = new Set(Array.isArray(hello.capabilities) ? hello.capabilities : []);
     this.authenticated = true;
   }
 

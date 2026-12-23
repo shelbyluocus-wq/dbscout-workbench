@@ -70,6 +70,10 @@ function assertCuratedTools(tools) {
   const pageTool = tools.find((tool) => tool.name === "read_table_page");
   assert.equal(pageTool?.inputSchema?.properties?.limit?.maximum, 1000);
   assert.equal(pageTool?.inputSchema?.properties?.offset?.minimum, 0);
+  for (const name of ["filters", "sort", "columns"]) {
+    assert.ok(pageTool.inputSchema.properties[name], name);
+    assert.ok(!pageTool.inputSchema.required?.includes(name), name);
+  }
 }
 
 test("external MCP remains compatible with a 2025-era client", async () => {
@@ -118,6 +122,75 @@ test("external MCP is selected as modern during automatic protocol negotiation",
   } finally {
     await client.close();
   }
+});
+
+async function withDesktop(hello, run) {
+  const requests = [];
+  const sockets = new Set();
+  const listener = net.createServer((socket) => {
+    sockets.add(socket);
+    createInterface({ input: socket }).on("line", (line) => {
+      const request = JSON.parse(line);
+      if (request.op !== "hello") requests.push(request);
+      const reply = request.op === "hello"
+        ? { ok: true, protocolVersion: 1, ...hello }
+        : { id: request.id, ok: true, data: { columns: ["id"], rows: [["1"]] } };
+      socket.write(`${JSON.stringify(reply)}\n`);
+    });
+  });
+  await new Promise((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const temp = await mkdtemp(path.join(os.tmpdir(), "blackcat-mcp-read-test-"));
+  const discovery = path.join(temp, "endpoint.json");
+  await writeFile(discovery, JSON.stringify({
+    port: listener.address().port, token: "test", pid: process.pid, protocolVersion: 1,
+  }));
+  const client = new Client({ name: "read-test", version: "1.0.0" });
+  try {
+    await client.connect(new StdioClientTransport({
+      ...serverOptions, env: { ...process.env, DBSCOUT_CONTROL_ENDPOINT: discovery },
+    }));
+    await run(client, requests);
+  } finally {
+    await client.close();
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => listener.close(resolve));
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+const filteredRead = {
+  table: "player",
+  columns: ["name"],
+  filters: [{ column: "level", op: "gte", value: 10 }, { column: "name", op: "in", values: ["", null] }],
+  sort: { column: "level", descending: true },
+};
+
+test("row tools ask for the compact layout and answer without padding", async () => {
+  await withDesktop({ capabilities: ["table_query"] }, async (client, requests) => {
+    const page = await client.callTool({ name: "read_table_page", arguments: filteredRead });
+    assert.equal(page.content[0].text, '{"columns":["id"],"rows":[["1"]]}');
+    assert.deepEqual(requests.at(-1).args, { ...filteredRead, offset: 0, limit: 200, layout: "compact" });
+    for (const [name, args] of [["list_tables", {}], ["sample_rows", { table: "player" }], ["search_values", { keyword: "a" }], ["run_read_query", { sql: "SELECT 1" }]]) {
+      await client.callTool({ name, arguments: args });
+      assert.equal(requests.at(-1).func, name);
+      assert.equal(requests.at(-1).args.layout, "compact");
+    }
+    const sent = requests.length;
+    const unknown = { ...filteredRead, filters: [{ column: "level", op: "like", value: "1" }] };
+    assert.equal((await client.callTool({ name: "read_table_page", arguments: unknown })).isError, true);
+    assert.equal(requests.length, sent);
+  });
+});
+
+test("an older desktop is never asked for a filter it would ignore", async () => {
+  await withDesktop({}, async (client, requests) => {
+    const refused = await client.callTool({ name: "read_table_page", arguments: filteredRead });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /请更新黑猫/);
+    assert.equal(requests.length, 0);
+    const plain = await client.callTool({ name: "read_table_page", arguments: { table: "player" } });
+    assert.notEqual(plain.isError, true);
+  });
 });
 
 for (const transport of ["stdio", "http"]) {

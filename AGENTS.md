@@ -60,6 +60,10 @@ targets. Context reads fetch fresh viewport/selection state without revealing th
 window. `scroll_table` browses actual grids; complete-primary-key focus can open a
 separate exact-key tab without clearing the original filters. Batch actions default
 to compact results and fast execution; optional demo mode labels/pauses steps.
+MCP row reads use a compact layout (columns once, rows as arrays) with filters,
+sort and column choice (`agent/table_read.rs`); every condition is checked, since
+one silently skipped returns wrong rows. MySQL cells of ad-hoc queries are decoded
+only by `mysql_value.rs`: JSON null means SQL NULL, nothing else.
 See `docs/local-control-connections.md` for limits and verification commands.
 
 Release scope (2026-11-10): database and client preparation only. GM connections,

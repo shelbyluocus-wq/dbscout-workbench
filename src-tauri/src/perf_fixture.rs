@@ -525,6 +525,7 @@ mod tests {
             Some(&crate::types::TablePageSort {
                 column_name: "id".into(),
                 descending: true,
+                stable: false,
             }),
         );
 
