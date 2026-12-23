@@ -519,7 +519,7 @@ function detectTargetDefaultLineEnding(svnDir) {
 }
 
 function readSvnMetadata(svnDir, svnBin = "svn") {
-  const infoRes = runCommand(svnBin, ["info", svnDir], { allowFailure: true });
+  const infoRes = runCommand(svnBin, ["info", "."], { cwd: svnDir, allowFailure: true });
   if (!infoRes.ok) {
     return {
       available: false,

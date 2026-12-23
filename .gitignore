@@ -27,3 +27,4 @@ output/
 terminals/
 /tmp/
 /agent-runtime-v*-*.zip
+scripts/sync-source-to-svn.mjs
