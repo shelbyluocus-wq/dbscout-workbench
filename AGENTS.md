@@ -64,6 +64,13 @@ MCP row reads use a compact layout (columns once, rows as arrays) with filters,
 sort and column choice (`agent/table_read.rs`); every condition is checked, since
 one silently skipped returns wrong rows. MySQL cells of ad-hoc queries are decoded
 only by `mysql_value.rs`: JSON null means SQL NULL, nothing else.
+AI writes go through `preview_write_query` (runs, shows the rows, always rolls back)
+and `run_write_query` with `expectedRows`: another count rolls back before audit and
+commit (`agent/write_check.rs`). Control requests run in lanes (`control_lanes.rs`):
+reads side by side, writes and interface actions each in order. Applying a design or
+new table takes the `previewId` kept by the sidecar (`previewStore.mjs`), not the draft.
+Keep the catalogue small: prefer an argument on an existing tool to a new tool, and
+put workflow advice in the server `INSTRUCTIONS` (a test bounds count and size).
 See `docs/local-control-connections.md` for limits and verification commands.
 
 Release scope (2026-11-10): database and client preparation only. GM connections,

@@ -821,6 +821,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn tortoise_svn_path_is_under_program_files() {
         assert_eq!(
             tortoise_svn_from_program_files(Path::new(r"C:\Program Files")),

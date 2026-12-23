@@ -14,6 +14,7 @@ use crate::agent::table_read::{
     matches_value, query_value, sample_value, tables_value, unique_names, RowLayout, TableRead,
     MAX_PAGE_SIZE,
 };
+use crate::agent::write_check;
 use crate::audit;
 use crate::clickhouse;
 use crate::db::{
@@ -84,7 +85,7 @@ pub async fn handle_db_request(
 
     let rt = state.runtime.lock().await;
     let connection = rt.connections.get(connection_id).cloned();
-    if func == "run_write_query" {
+    if matches!(func, "run_write_query" | "preview_write_query") {
         if context.read_only {
             return Err("当前上下文为只读，不能修改数据".into());
         }
@@ -326,10 +327,10 @@ async fn handle_real_request(
                 &sql,
                 ReadOnlyLimit::Inject(requested_limit.saturating_add(1)),
             )?;
-            let rows = sqlx::query(&limited)
+            let rows = sqlx::query(&with_time_limit(&limited))
                 .fetch_all(pool)
                 .await
-                .map_err(|error| format!("query failed: {}", error))?;
+                .map_err(read_query_error)?;
             let columns = rows
                 .first()
                 .map(|row| unique_names(row.columns().iter().map(|column| column.name().into())))
@@ -351,7 +352,19 @@ async fn handle_real_request(
         }
         "run_write_query" => {
             let sql = arg_str(&args, "sql")?;
-            run_write_query(pool, connection_id, database, &sql, state, app).await
+            let expected = write_check::expected_rows(&args)?;
+            if expected.is_some() {
+                if let Some(reason) = write_check::cannot_undo(pool, database, &sql).await? {
+                    return Err(format!(
+                        "{reason}，因此无法核对行数，未执行。向用户说明风险并取得同意后，可传 expectedRows=null 执行"
+                    ));
+                }
+            }
+            run_write_query(pool, connection_id, database, &sql, expected, state, app).await
+        }
+        "preview_write_query" => {
+            let sql = arg_str(&args, "sql")?;
+            preview_write_query(pool, database, &sql).await
         }
         _ => Err(format!("unknown db function: {}", func)),
     }
@@ -531,11 +544,66 @@ async fn handle_clickhouse_request(
                 requested_limit,
             ))
         }
-        "run_write_query" => {
+        "run_write_query" | "preview_write_query" => {
             Err("ClickHouse connections are read-only; run_write_query is unavailable".to_string())
         }
         _ => Err(format!("unknown db function: {}", func)),
     }
+}
+
+/// The MCP stops waiting after 90 seconds; a query left behind would keep one of
+/// the few database connections busy.
+const READ_QUERY_SECONDS: u32 = 60;
+const MYSQL_QUERY_TIMEOUT: u16 = 3024;
+
+fn with_time_limit(select: &str) -> String {
+    // The guard only lets statements through whose first word is SELECT.
+    let rest = &select["SELECT".len()..];
+    if rest.trim_start().starts_with("/*+") {
+        return select.to_string();
+    }
+    let limit = READ_QUERY_SECONDS * 1_000;
+    format!("SELECT /*+ MAX_EXECUTION_TIME({limit}) */{rest}")
+}
+
+fn read_query_error(error: sqlx::Error) -> String {
+    let timed_out = error
+        .as_database_error()
+        .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
+        .is_some_and(|error| error.number() == MYSQL_QUERY_TIMEOUT);
+    if timed_out {
+        format!("查询超过 {READ_QUERY_SECONDS} 秒，已停止。请缩小范围，或用有索引的字段作条件")
+    } else {
+        format!("query failed: {error}")
+    }
+}
+
+/// Runs the statement to see what it would do, then undoes it.
+async fn preview_write_query(
+    pool: &sqlx::MySqlPool,
+    database: &str,
+    sql: &str,
+) -> Result<Value, String> {
+    let trimmed = sql.trim();
+    let validated = crate::agent::write_audit::validate_single_dml(trimmed)?;
+    if let Some(reason) = write_check::cannot_undo(pool, database, trimmed).await? {
+        return Ok(serde_json::json!({ "previewed": false, "reason": reason }));
+    }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| format!("failed to begin transaction: {error}"))?;
+    let outcome = crate::agent::write_audit::execute_and_capture_write(
+        pool, &mut tx, database, trimmed, &validated,
+    )
+    .await;
+    // A connection lost here takes the open transaction with it.
+    tx.rollback()
+        .await
+        .map_err(|error| format!("预览后撤销失败，连接断开后数据库会自行撤销: {error}"))?;
+    let mut value = write_check::describe(&outcome?);
+    value["previewed"] = Value::Bool(true);
+    Ok(value)
 }
 
 async fn run_write_query(
@@ -543,6 +611,7 @@ async fn run_write_query(
     connection_id: &str,
     database: &str,
     sql: &str,
+    expected_rows: Option<u64>,
     state: &State<'_, AppState>,
     app: &AppHandle,
 ) -> Result<Value, String> {
@@ -569,6 +638,8 @@ async fn run_write_query(
             return Err(error);
         }
     };
+
+    let tx = write_check::undo_unless_expected(tx, expected_rows, outcome.affected_rows).await?;
 
     let mut all_audit_ids: Vec<i64> = Vec::new();
     let mut audit_pool_opt: Option<sqlx::SqlitePool> = None;
@@ -679,20 +750,47 @@ async fn run_write_query(
         .await;
     }
 
-    let mut payload = serde_json::json!({
-        "affectedRows": outcome.affected_rows,
-        "lastInsertId": outcome.last_insert_id,
-        "auditMode": outcome.mode.as_str(),
-        "auditedRows": all_audit_ids.len(),
-    });
-    if let Some(note) = outcome.note {
-        payload["auditNote"] = Value::String(note);
-    }
+    let mut payload = write_check::describe(&outcome);
+    payload["lastInsertId"] = outcome.last_insert_id.into();
+    payload["auditedRows"] = all_audit_ids.len().into();
+    payload["rowsChecked"] = expected_rows.is_some().into();
     Ok(payload)
 }
 
 #[cfg(test)]
 mod table_count_invalidation_tests {
+    #[test]
+    fn read_queries_carry_a_time_limit_unless_they_bring_their_own_hint() {
+        assert_eq!(
+            super::with_time_limit("select 1"),
+            "SELECT /*+ MAX_EXECUTION_TIME(60000) */ 1"
+        );
+        let hinted = "SELECT /*+ MAX_EXECUTION_TIME(10) */ 1";
+        assert_eq!(super::with_time_limit(hinted), hinted);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DBSCOUT_TEST_MYSQL_URL pointing at an isolated MySQL fixture"]
+    async fn mysql_stops_a_query_at_its_limit_and_the_error_says_so() {
+        let url = std::env::var("DBSCOUT_TEST_MYSQL_URL").unwrap();
+        let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        sqlx::query(&super::with_time_limit("SELECT 1 LIMIT 2"))
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap();
+        // MySQL answers an optimizer hint it cannot read with a warning only.
+        let warnings = sqlx::raw_sql("SHOW WARNINGS").fetch_all(&mut *connection).await.unwrap();
+        assert!(warnings.is_empty());
+        let heavy = "/*+ MAX_EXECUTION_TIME(50) */ COUNT(*) FROM information_schema.COLUMNS a, \
+                     information_schema.COLUMNS b, information_schema.COLUMNS c";
+        let error = sqlx::query(&super::with_time_limit(&format!("SELECT {heavy}")))
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(super::read_query_error(error).contains("已停止"));
+    }
+
     #[test]
     fn successful_agent_writes_invalidate_the_database_count_generation() {
         let source = include_str!("db_bridge.rs").replace("\r\n", "\n");
@@ -890,7 +988,7 @@ async fn handle_demo_request(
             drop(rt);
             Err("run_read_query is not supported in demo mode".to_string())
         }
-        "run_write_query" => {
+        "run_write_query" | "preview_write_query" => {
             drop(rt);
             Err("run_write_query is not supported in demo mode".to_string())
         }

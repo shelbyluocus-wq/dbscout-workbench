@@ -15,6 +15,7 @@ mod cocos_build;
 mod commands;
 mod connection_lifecycle;
 mod config_relations;
+mod control_lanes;
 mod control_server;
 mod database_manage;
 mod database_sync_jobs;

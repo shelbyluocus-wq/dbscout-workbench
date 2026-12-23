@@ -159,7 +159,7 @@ export class ControlClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`黑猫控制请求超时：${op}`));
+        reject(new Error(`黑猫控制请求超时：${op}。黑猫可能仍在处理；如果是修改，先核对数据再决定是否重试，不要直接重发`));
       }, this.options.requestTimeoutMs || REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.write(`${JSON.stringify(message)}\n`, (error) => {

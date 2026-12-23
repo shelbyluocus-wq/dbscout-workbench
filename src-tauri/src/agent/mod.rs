@@ -6,6 +6,7 @@ mod protocol;
 pub(crate) mod sql_guard;
 mod table_read;
 pub(crate) mod write_audit;
+mod write_check;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

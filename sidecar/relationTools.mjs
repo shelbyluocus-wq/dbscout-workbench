@@ -19,7 +19,7 @@ export function registerRelationTools(register, control) {
     evidence: z.string().min(1).max(4000), codePaths: z.array(z.string().min(1).max(2048)).max(8).default([]), enabled: z.boolean().default(true),
   });
   function tool(name, description, schema, write = false) {
-    register(name, { title: name, description, inputSchema: z.object(schema), annotations: {
+    register(name, { description, inputSchema: z.object(schema), annotations: {
       readOnlyHint: !write, destructiveHint: false, idempotentHint: !write, openWorldHint: false,
     } }, (args) => control.request("db_tool", { func: name, args }));
   }
@@ -38,7 +38,15 @@ export function registerRelationTools(register, control) {
   tool("start_reference_scan", "后台逐表逐页搜索某记录字段值的完整字面值及编码数字（如 G1001_5），查找已知关联之外的漏项候选。需后台扫描权限；默认全库，可选 tables。命中不等于引用，不执行函数。返回任务 ID 后轮询进度，翻页和表浏览优先。", { ...target, column: z.string().min(1), tables: z.array(z.string().min(1)).min(1).max(2000).optional() }, true);
   tool("get_reference_scan", "读取扫描进度、已查/未查/失败表及候选结果。after 使用 nextCursor。最多缓冲 5000 行或 8MB 后暂停；结果取走后可继续。单行单元格和预览有明确截断标记，按主键重读。任务仅当前进程内有效，完整遍历不证明动态引用齐全。", { ...scope, scanId: z.string().uuid(), after: z.number().int().nonnegative().safe().optional(), limit: z.number().int().min(1).max(200).default(100) });
   tool("control_reference_scan", "暂停、继续、取消或删除扫描。resume 可传 discardThrough 清理已取走结果；不要丢弃尚未读取的结果。暂停/取消无需扫描权限，继续需要。", { ...scope, scanId: z.string().uuid(), action: z.enum(["pause", "resume", "cancel", "forget"]), discardThrough: z.number().int().nonnegative().safe().optional() }, true);
-  tool("preview_relation_rule", "验证 AI 提出的本地关联规则：检查表字段，解析 sampleOffset 开始的 200 行，返回提取值和未解析数、旧规则、15 分钟有效预览。需扫描权限；codePaths 另需项目只读权限。仅样本验证，不代表全表、目标存在或语义已证明；必须展示依据和风险给用户。只支持指向单列主键；parser=null 为标量；enabled=false 停用本地规则并恢复自动识别。仅指定代码文件变化可追踪。", { ...scope, draft, sampleOffset: z.number().int().nonnegative().safe().default(0) });
+  register("preview_relation_rule", {
+    description: "验证本地关联规则草稿，不保存。默认检查表字段并解析 sampleOffset 起的 200 行，返回提取值、未解析数、旧规则和 15 分钟有效的 previewId。传 testPage 则改为分页解析源表，逐行返回提取的 ID、是否适用和无法解析状态，用 nextOffset 遍历，不产生 previewId。样本正确不代表全表、目标存在或语义已证明，须向用户展示依据和风险。需扫描权限，codePaths 另需项目只读权限。只支持指向单列主键；parser=null 为标量；enabled=false 停用本地规则并恢复自动识别。",
+    inputSchema: z.object({
+      ...scope, draft, sampleOffset: z.number().int().nonnegative().safe().default(0),
+      testPage: z.object({ offset: z.number().int().nonnegative().safe().default(0), limit: z.number().int().min(1).max(200).default(50) }).optional(),
+    }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, ({ testPage, sampleOffset, ...args }) => control.request("db_tool", testPage
+    ? { func: "test_relation_rule_page", args: { ...args, ...testPage } }
+    : { func: "preview_relation_rule", args: { ...args, sampleOffset } }));
   tool("apply_relation_rule", "确认已预览的关联规则，需修改本地关联规则权限和用户明确授权。校验结构/样本/代码/规则版本未变化，保留历史，更新软件关系图；不写业务库，不覆盖人工审核结论。", { ...scope, previewId: z.string().uuid(), confirmed: z.literal(true) }, true);
-  tool("test_relation_rule_page", "用候选规则分页解析真实源表，不保存规则，不执行配置函数。返回每行提取的 ID、是否适用、无法解析状态。用 nextOffset 遍历，不能把样本正确当语义已验证；需后台扫描权限。", { ...scope, draft, offset: z.number().int().nonnegative().safe().default(0), limit: z.number().int().min(1).max(200).default(50) });
 }

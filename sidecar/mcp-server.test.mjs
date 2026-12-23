@@ -31,7 +31,7 @@ function assertCuratedTools(tools) {
     assert.ok(names.includes(name), `${name} must be discoverable`);
   }
   const batch = tools.find((tool) => tool.name === "run_ui_actions");
-  for (const name of ["get_relation_overview", "get_table_relations", "get_record_relations", "read_reference_rows", "get_relation_rules", "read_relation_code", "search_relation_code", "start_reference_scan", "get_reference_scan", "control_reference_scan", "preview_relation_rule", "test_relation_rule_page", "apply_relation_rule"]) {
+  for (const name of ["get_relation_overview", "get_table_relations", "get_record_relations", "read_reference_rows", "get_relation_rules", "read_relation_code", "search_relation_code", "start_reference_scan", "get_reference_scan", "control_reference_scan", "preview_relation_rule", "apply_relation_rule"]) {
     const relationTool = tools.find((tool) => tool.name === name);
     assert.ok(relationTool, name);
     assert.ok(relationTool.inputSchema.required.includes("connectionId"), name);
@@ -57,11 +57,22 @@ function assertCuratedTools(tools) {
   for (const name of ["get_table_design", "preview_table_design_change", "preview_create_table"]) {
     assert.equal(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true);
   }
-  for (const name of ["preview_table_design_change", "apply_table_design_change"]) {
-    const column = tools.find((tool) => tool.name === name).inputSchema.properties.draft.properties.columns.items;
-    assert.equal(column.properties.unsigned.type, "boolean");
-    assert.ok(!column.required.includes("unsigned"));
+  const column = tools.find((tool) => tool.name === "preview_table_design_change").inputSchema.properties.draft.properties.columns.items;
+  assert.equal(column.properties.unsigned.type, "boolean");
+  assert.ok(!column.required.includes("unsigned"));
+  for (const name of ["create_table", "apply_table_design_change"]) {
+    const { properties, required } = tools.find((tool) => tool.name === name).inputSchema;
+    assert.ok(required.includes("previewId"), name);
+    assert.equal(properties.draft, undefined, `${name} must not ask for the draft again`);
   }
+  assert.ok(tools.find((tool) => tool.name === "run_write_query").inputSchema.required.includes("expectedRows"));
+  // Folded into the tools that already did the same.
+  for (const name of ["sample_rows", "find_related_tables", "refresh_database_profile", "search_database_profile", "focus_row", "focus_column", "reveal_workbench", "test_relation_rule_page"]) {
+    assert.ok(!names.includes(name), name);
+  }
+  // Every AI client reads the whole catalogue before it does anything.
+  assert.ok(tools.length <= 44, `${tools.length} tools`);
+  assert.ok(JSON.stringify(tools).length < 36_000, `${JSON.stringify(tools).length} characters`);
   assert.ok(names.includes("refresh_table"));
   assert.equal(
     tools.find((tool) => tool.name === "import_table_xlsx")?.annotations?.destructiveHint,
@@ -124,7 +135,7 @@ test("external MCP is selected as modern during automatic protocol negotiation",
   }
 });
 
-async function withDesktop(hello, run) {
+async function withDesktop(hello, run, answer = () => ({ columns: ["id"], rows: [["1"]] })) {
   const requests = [];
   const sockets = new Set();
   const listener = net.createServer((socket) => {
@@ -134,7 +145,7 @@ async function withDesktop(hello, run) {
       if (request.op !== "hello") requests.push(request);
       const reply = request.op === "hello"
         ? { ok: true, protocolVersion: 1, ...hello }
-        : { id: request.id, ok: true, data: { columns: ["id"], rows: [["1"]] } };
+        : { id: request.id, ok: true, data: answer(request) };
       socket.write(`${JSON.stringify(reply)}\n`);
     });
   });
@@ -170,7 +181,7 @@ test("row tools ask for the compact layout and answer without padding", async ()
     const page = await client.callTool({ name: "read_table_page", arguments: filteredRead });
     assert.equal(page.content[0].text, '{"columns":["id"],"rows":[["1"]]}');
     assert.deepEqual(requests.at(-1).args, { ...filteredRead, offset: 0, limit: 200, layout: "compact" });
-    for (const [name, args] of [["list_tables", {}], ["sample_rows", { table: "player" }], ["search_values", { keyword: "a" }], ["run_read_query", { sql: "SELECT 1" }]]) {
+    for (const [name, args] of [["list_tables", {}], ["search_values", { keyword: "a" }], ["run_read_query", { sql: "SELECT 1" }]]) {
       await client.callTool({ name, arguments: args });
       assert.equal(requests.at(-1).func, name);
       assert.equal(requests.at(-1).args.layout, "compact");
@@ -193,6 +204,58 @@ test("an older desktop is never asked for a filter it would ignore", async () =>
   });
 });
 
+const write = { connectionId: "c", database: "db", sql: "DELETE FROM items WHERE level < 5" };
+
+test("writes state the rows they expect, and an older desktop is not trusted with it", async () => {
+  await withDesktop({ capabilities: ["write_check"] }, async (client, requests) => {
+    const call = (name, args) => client.callTool({ name, arguments: args });
+    assert.notEqual((await call("preview_write_query", write)).isError, true);
+    assert.equal(requests.at(-1).func, "preview_write_query");
+    const sent = requests.length;
+    for (const expectedRows of [undefined, -1, 1.5, "3"]) {
+      assert.equal((await call("run_write_query", { ...write, expectedRows, confirmed: true })).isError, true);
+    }
+    assert.equal(requests.length, sent);
+    for (const expectedRows of [0, 12, null]) {
+      await call("run_write_query", { ...write, expectedRows, confirmed: true });
+      assert.deepEqual(requests.at(-1).args, { ...write, expectedRows, confirmed: true });
+    }
+  });
+  await withDesktop({}, async (client, requests) => {
+    for (const [name, args] of [["preview_write_query", write], ["run_write_query", { ...write, expectedRows: 12, confirmed: true }]]) {
+      const refused = await client.callTool({ name, arguments: args });
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /请更新黑猫/);
+    }
+    assert.equal(requests.length, 0);
+  });
+});
+
+test("merged tools reach the desktop under its own operation names", async () => {
+  await withDesktop({}, async (client, requests) => {
+    const sent = async (name, args) => {
+      const before = requests.length;
+      assert.notEqual((await client.callTool({ name, arguments: args })).isError, true);
+      return requests.slice(before).map((request) => request.func || request.action);
+    };
+    assert.deepEqual(await sent("focus_cell", { table: "t", column: "name" }), ["focus_column"]);
+    assert.deepEqual(await sent("focus_cell", { table: "t", rowIdentity: { id: "1" } }), ["focus_row"]);
+    assert.deepEqual(await sent("focus_cell", { table: "t", column: "name", rowKey: "id=1" }), ["focus_cell"]);
+    assert.equal((await client.callTool({ name: "focus_cell", arguments: { table: "t" } })).isError, true);
+    assert.deepEqual(await sent("get_database_profile", {}), ["get_database_profile"]);
+    assert.deepEqual(await sent("get_database_profile", { table: "t" }), ["get_database_profile"]);
+    assert.equal(requests.at(-1).args.table, "t");
+    assert.deepEqual(await sent("get_database_profile", { keyword: "抽卡" }), ["search_database_profile"]);
+    assert.deepEqual(await sent("get_database_profile", { refresh: true }), ["refresh_database_profile"]);
+    assert.deepEqual(await sent("get_database_profile", { refresh: true, keyword: "抽卡" }), ["refresh_database_profile", "search_database_profile"]);
+    const capabilities = await client.callTool({ name: "get_mcp_capabilities", arguments: { tools: ["no_such_tool"] } });
+    assert.equal(capabilities.isError, true);
+    assert.match(client.getInstructions(), /expectedRows/);
+  });
+});
+
+const SIGNED = { statements: ["SQL"], warnings: [], signature: "all", schemaSignature: "schema", sourceSignature: "source", previewSignature: "preview" };
+
 for (const transport of ["stdio", "http"]) {
 test(`${transport} mutation calls preserve explicit targets and reject missing confirmation before dispatch`, async () => {
   const requests = [];
@@ -209,10 +272,11 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
         const request = JSON.parse(buffer.slice(0, newline));
         buffer = buffer.slice(newline + 1);
         if (request.op === "hello") {
-          socket.write(`${JSON.stringify({ ok: true, protocolVersion: 1 })}\n`);
+          socket.write(`${JSON.stringify({ ok: true, protocolVersion: 1, capabilities: ["write_check"] })}\n`);
         } else {
           requests.push(request);
-          socket.write(`${JSON.stringify({ id: request.id, ok: true, data: { accepted: true } })}\n`);
+          const data = /^preview_/.test(request.func) ? SIGNED : { accepted: true };
+          socket.write(`${JSON.stringify({ id: request.id, ok: true, data })}\n`);
         }
       }
     });
@@ -254,7 +318,7 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
     }));
     }
     const context = { connectionId: "mysql-explicit", database: "explicit_db" };
-    const capabilities = await client.callTool({ name: "get_mcp_capabilities", arguments: {} });
+    const capabilities = await client.callTool({ name: "get_mcp_capabilities", arguments: { tools: ["scroll_table"] } });
     assert.notEqual(capabilities.isError, true);
     const capabilityCatalog = JSON.parse(capabilities.content[0].text);
     assert.ok(capabilityCatalog.tools.some((tool) => tool.name === "scroll_table" && tool.inputSchema.properties.direction));
@@ -265,24 +329,12 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
     assert.equal(requests.at(-1).action, "scroll_table");
     assert.equal(requests.at(-1).args.screens, 1);
     const calls = [
-      ["create_table", {
-        ...context, table: "new_items", previewSignature: "create-preview",
-        draft: { tableComment: "empty table", columns: [{ originalName: "", name: "id", type: "int", nullable: false, primaryKey: true, defaultMode: "none", comment: "" }] },
-      }],
-      ["run_write_query", { ...context, sql: "UPDATE items SET label='new' WHERE id=1" }],
+      ["run_write_query", { ...context, sql: "UPDATE items SET label='new' WHERE id=1", expectedRows: 1 }],
       ["rename_table", { ...context, table: "items", newName: "items_old" }],
       ["drop_tables", { ...context, tables: ["items"] }],
       ["copy_tables", {
         sourceConnectionId: "source", sourceDatabase: "source_db", tables: ["items"],
         targetConnectionId: "target", targetDatabase: "target_db", mode: "overwrite",
-      }],
-      ["apply_table_design_change", {
-        ...context, table: "items", schemaSignature: "schema", sourceSignature: "source",
-        previewSignature: "preview",
-        draft: { tableComment: "", columns: [{
-          originalName: "id", name: "id", type: "int", nullable: false,
-          primaryKey: true, defaultMode: "none", comment: "", unsigned: true,
-        }] },
       }],
     ];
     for (const [name, args] of calls) {
@@ -299,29 +351,60 @@ test(`${transport} mutation calls preserve explicit targets and reject missing c
       assert.equal(requests.at(-1).func, name);
       assert.deepEqual(requests.at(-1).args, { ...args, confirmed: true });
     }
-    const designArgs = calls.find(([name]) => name === "apply_table_design_change")[1];
-    const createArgs = calls.find(([name]) => name === "create_table")[1];
-    const countBeforeInvalid = requests.length;
+    const createArgs = {
+      ...context, table: "new_items",
+      draft: { tableComment: "empty table", columns: [{ originalName: "", name: "id", type: "int", nullable: false, primaryKey: true, defaultMode: "none", comment: "" }] },
+    };
+    const designArgs = {
+      ...context, table: "items",
+      draft: { tableComment: "", columns: [{ originalName: "id", name: "id", type: "int", nullable: false, primaryKey: true, defaultMode: "none", comment: "", unsigned: true }] },
+    };
+    const call = (name, args) => client.callTool({ name, arguments: args });
+    let before = requests.length;
     for (const args of [
-      { ...createArgs, previewSignature: undefined },
       { ...createArgs, connectionId: undefined },
       { ...createArgs, table: "bad;DROP" },
       { ...createArgs, draft: { ...createArgs.draft, columns: [{ ...createArgs.draft.columns[0], originalName: "id" }] } },
       { ...createArgs, draft: { ...createArgs.draft, columns: [{ ...createArgs.draft.columns[0], autoIncrement: true }] } },
     ]) {
-      assert.equal((await client.callTool({ name: "create_table", arguments: { ...args, confirmed: true } })).isError, true);
+      assert.equal((await call("preview_create_table", args)).isError, true);
     }
-    assert.equal(requests.length, countBeforeInvalid);
-    assert.notEqual((await client.callTool({ name: "preview_create_table", arguments: createArgs })).isError, true);
-    assert.equal(requests.at(-1).func, "preview_create_table");
-    for (const unsigned of [true, false]) {
-      const args = structuredClone(designArgs);
-      args.draft.columns[0].unsigned = unsigned;
-      for (const name of ["preview_table_design_change", "apply_table_design_change"]) {
-        const result = await client.callTool({ name, arguments: { ...args, confirmed: true } });
-        assert.notEqual(result.isError, true);
-        assert.equal(requests.at(-1).args.draft.columns[0].unsigned, unsigned);
+    assert.equal(requests.length, before);
+    const signedDesign = structuredClone(designArgs);
+    signedDesign.draft.columns[0].unsigned = false;
+    for (const [preview, apply, args, signatures] of [
+      ["preview_create_table", "create_table", createArgs, ["previewSignature"]],
+      ["preview_table_design_change", "apply_table_design_change", designArgs, ["schemaSignature", "sourceSignature", "previewSignature"]],
+      ["preview_table_design_change", "apply_table_design_change", signedDesign, ["schemaSignature", "sourceSignature", "previewSignature"]],
+    ]) {
+      const previewed = await call(preview, args);
+      assert.notEqual(previewed.isError, true);
+      assert.deepEqual(requests.at(-1).args, args);
+      const { previewId, ...shown } = JSON.parse(previewed.content[0].text);
+      assert.deepEqual(shown, { statements: ["SQL"], warnings: [] });
+      const target = { ...context, table: args.table, previewId };
+      before = requests.length;
+      for (const wrong of [
+        target,
+        { ...target, confirmed: false },
+        { ...target, confirmed: "true" },
+        { ...target, confirmed: true, previewId: undefined },
+        { ...target, confirmed: true, previewId: "made-up" },
+        { ...target, confirmed: true, database: "other_db" },
+        { ...target, confirmed: true, table: "other_table" },
+      ]) {
+        assert.equal((await call(apply, wrong)).isError, true);
       }
+      assert.equal(requests.length, before);
+      assert.notEqual((await call(apply, { ...target, confirmed: true })).isError, true);
+      // The desktop gets the whole previewed draft and its signatures, as before.
+      assert.equal(requests.at(-1).func, apply);
+      assert.deepEqual(requests.at(-1).args, {
+        ...args, ...Object.fromEntries(signatures.map((field) => [field, SIGNED[field]])), confirmed: true,
+      });
+      before = requests.length;
+      assert.equal((await call(apply, { ...target, confirmed: true })).isError, true);
+      assert.equal(requests.length, before);
     }
   } finally {
     await client.close();

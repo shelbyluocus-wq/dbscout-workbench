@@ -25,16 +25,17 @@ that every occurrence of a number is a foreign key.
    Follow indirect chains explicitly with a visited set; keep them separate
    from direct references. Use existing `focus_cell` with the returned complete
    `rowIdentity` to show a result in the workbench.
-7. Propose a parser and source-row constraints. `test_relation_rule_page` can
-   traverse the source data without saving. Check every `hasMore`, unknown
+7. Propose a parser and source-row constraints. `preview_relation_rule` with
+   `testPage` traverses the source data without saving. Check every `hasMore`, unknown
    parse, conditional branch and missing target rather than just the first page.
 8. `preview_relation_rule` checks a 200-row window, optionally starting at
    `sampleOffset` for rare branches. Show the evidence, parser, old rule,
    extracted keys, unknowns, scope and limits to the user. Only after explicit
    authorization call `apply_relation_rule` with `confirmed=true`.
 
-These tools currently require a real MySQL connection. Existing generic
-`find_related_tables` remains a name-based hint, not the evidence-backed engine.
+These tools currently require a real MySQL connection. The related
+tables in `get_database_profile` remain a name-based hint, not the evidence-backed
+engine.
 
 ## Permissions
 
