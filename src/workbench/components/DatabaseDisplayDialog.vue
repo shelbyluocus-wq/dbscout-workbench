@@ -8,6 +8,7 @@ import {
 } from "../composables/databaseDecorationStore.js";
 import { useEscClose } from "../composables/useEscClose.js";
 import DatabaseColorPicker from "./DatabaseColorPicker.vue";
+import DialogHeader from "./DialogHeader.vue";
 import { databaseDecorationIconComponent, databaseTableIconComponent } from "./databaseDecorationIcons.js";
 
 const props = defineProps({
@@ -69,39 +70,37 @@ function submit() {
   <div v-if="open" class="wb-dialog-overlay">
     <form
       ref="dialogRef"
-      class="wb-dialog wb-database-display-dialog"
+      class="wb-dialog is-stacked wb-database-display-dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wb-database-display-title"
       tabindex="-1"
       @submit.prevent="submit"
     >
-      <header class="wb-dialog-header wb-database-display-header">
-        <div class="wb-database-display-heading">
-          <strong id="wb-database-display-title">{{ t('m_26405be9f416') }}</strong>
-          <small>
-            <span class="wb-database-display-realname">{{ realName }}</span> {{ t('m_95f3f880f33d') }} </small>
-        </div>
-        <button type="button" class="wb-dialog-close" :aria-label="t('m_c16631543b43')" @click="emit('close')">×</button>
-      </header>
+      <DialogHeader
+        title-id="wb-database-display-title"
+        :title="t('m_26405be9f416')"
+        :caption="`${realName} ${t('m_95f3f880f33d')}`"
+        :close-label="t('m_c16631543b43')"
+        @close="emit('close')"
+      />
 
-      <div class="wb-database-display-body">
-        <section class="wb-database-display-section">
-          <label class="wb-database-display-label" for="wb-database-alias-input">{{ t('m_2871d4fba1f4') }}</label>
+      <div class="wb-dialog-body wb-database-display-body">
+        <label class="wb-dialog-field is-above">
+          <span>{{ t('m_2871d4fba1f4') }}</span>
           <input
             id="wb-database-alias-input"
             v-model="aliasDraft"
-            class="wb-database-display-alias"
             type="text"
             :placeholder="t('m_61b7d536f5fa')"
             maxlength="60"
             autocomplete="off"
             autofocus
           />
-        </section>
+        </label>
 
-        <section class="wb-database-display-section">
-          <span class="wb-database-display-label">{{ t('m_f57efbef3c73') }}</span>
+        <section>
+          <span class="wb-dialog-label">{{ t('m_f57efbef3c73') }}</span>
           <div class="wb-database-marker-preview" aria-hidden="true">
             <div class="wb-database-marker-row">
               <span class="wb-database-marker-chevron"></span>
@@ -115,8 +114,8 @@ function submit() {
           </div>
         </section>
 
-        <section class="wb-database-display-section">
-          <span class="wb-database-display-label">{{ t('m_0d720eeea264') }}</span>
+        <section>
+          <span class="wb-dialog-label">{{ t('m_0d720eeea264') }}</span>
           <div class="wb-database-icon-options" role="radiogroup" :aria-label="t('m_e6f2f2ac73f2')">
             <button
               v-for="option in DATABASE_DECORATION_ICONS"
@@ -134,21 +133,18 @@ function submit() {
           </div>
         </section>
 
-        <section class="wb-database-display-section wb-database-display-colors">
-          <DatabaseColorPicker v-model="colorDraft" :label="t('m_52c15454e268')" :hint="t('m_5b07d5e4ac53')" />
-          <DatabaseColorPicker
-            v-model="textColorDraft"
-            :label="t('m_248e3cd3006a')"
-            :hint="t('m_5b07d5e4ac53')"
-            :presets="DATABASE_TEXT_COLOR_PRESETS"
-            :custom-warning="t('m_265fd6b4d8e9')"
-          />
-        </section>
+        <DatabaseColorPicker v-model="colorDraft" :label="t('m_52c15454e268')" :hint="t('m_5b07d5e4ac53')" />
+        <DatabaseColorPicker
+          v-model="textColorDraft"
+          :label="t('m_248e3cd3006a')"
+          :hint="t('m_5b07d5e4ac53')"
+          :presets="DATABASE_TEXT_COLOR_PRESETS"
+          :custom-warning="t('m_265fd6b4d8e9')"
+        />
       </div>
 
-      <footer class="wb-dialog-actions wb-database-display-actions">
-        <button type="button" class="wb-database-display-reset" @click="resetMarker">{{ t('m_30ff0944adcf') }}</button>
-        <span class="wb-database-display-actions-spacer"></span>
+      <footer class="wb-dialog-actions">
+        <button type="button" class="wb-dialog-aside-action" @click="resetMarker">{{ t('m_30ff0944adcf') }}</button>
         <button type="button" @click="emit('close')">{{ t('m_2cd0f3be8738') }}</button>
         <button type="submit" class="wb-dialog-primary">{{ t('m_a3030bf8f16d') }}</button>
       </footer>

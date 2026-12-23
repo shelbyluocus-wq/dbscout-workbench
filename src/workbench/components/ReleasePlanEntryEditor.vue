@@ -15,6 +15,7 @@ import {
 } from "../utils/releasePlanCandidates.js";
 import { formatPlanDate, parsePlanNote } from "../utils/releasePlanNotes.js";
 import { localDateIso } from "../releaseFlowState.js";
+import DialogHeader from "./DialogHeader.vue";
 import ReleaseCombobox from "./ReleaseCombobox.vue";
 
 const props = defineProps({
@@ -120,18 +121,19 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector("input")?.foc
 
 <template>
   <div class="wb-rf-modal-backdrop">
-    <form ref="dialogRef" class="wb-rf-modal is-wide" role="dialog" aria-modal="true" aria-labelledby="wb-rf-plan-editor-title" tabindex="-1" @submit.prevent="save">
-      <header class="wb-rf-modal-head">
-        <h3 id="wb-rf-plan-editor-title">{{ t(mode === 'edit' ? 'releaseFlow.plan.editor.editTitle' : 'releaseFlow.plan.editor.addTitle') }}</h3>
-        <p>{{ t('releaseFlow.plan.editor.description') }}</p>
-      </header>
+    <form ref="dialogRef" class="wb-dialog is-stacked wb-rf-plan-editor" role="dialog" aria-modal="true" aria-labelledby="wb-rf-plan-editor-title" tabindex="-1" @submit.prevent="save">
+      <DialogHeader
+        title-id="wb-rf-plan-editor-title"
+        :title="t(mode === 'edit' ? 'releaseFlow.plan.editor.editTitle' : 'releaseFlow.plan.editor.addTitle')"
+        :caption="t('releaseFlow.plan.editor.description')"
+        @close="emit('close')"
+      />
       <div class="wb-rf-plan-editor-fields">
-        <div class="wb-rf-field">
+        <div class="wb-dialog-field is-above">
           <span>{{ t('releaseFlow.plan.editor.name') }}</span>
           <ReleaseCombobox
             v-model="draft.name"
             :options="nameOptions"
-            :code="false"
             :open-on-focus="false"
             :submit-when-closed="true"
             :maxlength="PLAN_LIMITS.name"
@@ -142,15 +144,15 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector("input")?.foc
             :limit="160"
             @pick="onPickName"
           />
-          <span v-if="touched && nameMissing" class="wb-rf-field-error">{{ t('releaseFlow.plan.editor.nameRequired') }}</span>
+          <p v-if="touched && nameMissing" class="wb-dialog-hint is-problem" role="alert">{{ t('releaseFlow.plan.editor.nameRequired') }}</p>
         </div>
-        <label class="wb-rf-field">
-          {{ t('releaseFlow.plan.editor.category') }}
+        <label class="wb-dialog-field is-above">
+          <span>{{ t('releaseFlow.plan.editor.category') }}</span>
           <select v-model="draft.category" data-plan-category-select>
             <option v-for="entry in PLAN_MEMO_CATEGORIES" :key="entry" :value="entry">{{ t(`releaseFlow.plan.category.${entry}`) }}</option>
           </select>
         </label>
-        <div class="wb-rf-field">
+        <div class="wb-dialog-field is-above">
           <span>{{ t('releaseFlow.plan.editor.ref') }}</span>
           <ReleaseCombobox
             v-model="draft.ref"
@@ -167,153 +169,143 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector("input")?.foc
           />
         </div>
       </div>
-      <p class="wb-rf-hint" :class="{ 'is-warning': !writable }">
+      <p class="wb-dialog-hint" :class="{ 'is-warning': !writable }">
         {{ writable
           ? t('releaseFlow.plan.editor.writes', { table: tableCategory.table, flag: tableCategory.flagColumn })
           : t(draft.category === 'other' ? 'releaseFlow.plan.editor.otherOnly' : 'releaseFlow.plan.editor.needsRef', { key: tableCategory?.keyColumns.join(' · ') || '' }) }}
       </p>
 
-      <table class="wb-rf-table wb-rf-plan-editor-table">
-        <thead>
-          <tr>
-            <th scope="col">{{ t('releaseFlow.plan.editor.platform') }}</th>
-            <th scope="col">{{ t('releaseFlow.plan.editor.date') }}</th>
-            <th scope="col">
-              <div class="wb-rf-plan-editor-note-head">
-                <span>{{ t('releaseFlow.plan.editor.note') }}</span>
-                <select
-                  class="wb-rf-plan-preset-select"
-                  :value="''"
-                  :aria-label="t('releaseFlow.plan.editor.presetAll')"
-                  data-plan-preset-all
-                  @change="applyPresetAll"
-                >
-                  <option value="">{{ t('releaseFlow.plan.editor.presetAll') }}</option>
-                  <option v-for="preset in notePresets" :key="preset.id" :value="preset.value">{{ preset.label }}</option>
-                  <option value="__clear__">{{ t('releaseFlow.plan.editor.clearNote') }}</option>
-                </select>
-              </div>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="platform in platforms" :key="platform.id">
-            <th scope="row">{{ platform.name }}</th>
-            <td>
-              <div class="wb-rf-plan-editor-date">
-                <input
-                  type="date"
-                  class="wb-rf-input"
-                  :value="dateOf(draft.notes[platform.id])"
-                  :aria-label="t('releaseFlow.plan.editor.dateLabel', { platform: platform.name })"
-                  @change="setDate(platform.id, 'open', $event.target.value)"
-                />
-                <button
-                  type="button"
-                  class="wb-rf-btn is-quiet is-small"
-                  :disabled="!dateOf(draft.notes[platform.id])"
-                  @click="setDate(platform.id, 'close', dateOf(draft.notes[platform.id]))"
-                >{{ t('releaseFlow.plan.editor.asClose') }}</button>
-              </div>
-            </td>
-            <td>
-              <div class="wb-rf-plan-editor-note-cell">
-                <select
-                  class="wb-rf-plan-preset-select is-compact"
-                  :value="''"
-                  :aria-label="t('releaseFlow.plan.editor.presetPlaceholder')"
-                  @change="applyPreset(platform.id, $event)"
-                >
-                  <option value="">{{ t('releaseFlow.plan.editor.presetPlaceholder') }}</option>
-                  <option v-for="preset in notePresets" :key="preset.id" :value="preset.value">{{ preset.label }}</option>
-                  <option value="__clear__">{{ t('releaseFlow.plan.editor.clearNote') }}</option>
-                </select>
-                <input
-                  v-model="draft.notes[platform.id]"
-                  class="wb-rf-input"
-                  :maxlength="PLAN_LIMITS.note"
-                  :placeholder="t('releaseFlow.plan.notePlaceholder')"
-                  :aria-label="t('releaseFlow.plan.noteLabel', { item: draft.name || t('releaseFlow.plan.editor.name'), platform: platform.name })"
-                />
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="wb-dialog-list">
+        <table class="wb-dialog-table wb-rf-plan-editor-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('releaseFlow.plan.editor.platform') }}</th>
+              <th scope="col">{{ t('releaseFlow.plan.editor.date') }}</th>
+              <th scope="col">
+                <div class="wb-rf-plan-editor-cell">
+                  <span>{{ t('releaseFlow.plan.editor.note') }}</span>
+                  <select
+                    :value="''"
+                    :aria-label="t('releaseFlow.plan.editor.presetAll')"
+                    data-plan-preset-all
+                    @change="applyPresetAll"
+                  >
+                    <option value="">{{ t('releaseFlow.plan.editor.presetAll') }}</option>
+                    <option v-for="preset in notePresets" :key="preset.id" :value="preset.value">{{ preset.label }}</option>
+                    <option value="__clear__">{{ t('releaseFlow.plan.editor.clearNote') }}</option>
+                  </select>
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="platform in platforms" :key="platform.id">
+              <th scope="row">{{ platform.name }}</th>
+              <td>
+                <div class="wb-rf-plan-editor-cell">
+                  <input
+                    type="date"
+                    class="wb-rf-input"
+                    :value="dateOf(draft.notes[platform.id])"
+                    :aria-label="t('releaseFlow.plan.editor.dateLabel', { platform: platform.name })"
+                    @change="setDate(platform.id, 'open', $event.target.value)"
+                  />
+                  <button
+                    type="button"
+                    class="wb-dialog-text-button"
+                    :disabled="!dateOf(draft.notes[platform.id])"
+                    @click="setDate(platform.id, 'close', dateOf(draft.notes[platform.id]))"
+                  >{{ t('releaseFlow.plan.editor.asClose') }}</button>
+                </div>
+              </td>
+              <td>
+                <div class="wb-rf-plan-editor-cell">
+                  <input
+                    v-model="draft.notes[platform.id]"
+                    class="wb-rf-input"
+                    :maxlength="PLAN_LIMITS.note"
+                    :placeholder="t('releaseFlow.plan.notePlaceholder')"
+                    :aria-label="t('releaseFlow.plan.noteLabel', { item: draft.name || t('releaseFlow.plan.editor.name'), platform: platform.name })"
+                  />
+                  <select
+                    :value="''"
+                    :aria-label="t('releaseFlow.plan.editor.presetPlaceholder')"
+                    @change="applyPreset(platform.id, $event)"
+                  >
+                    <option value="">{{ t('releaseFlow.plan.editor.presetPlaceholder') }}</option>
+                    <option v-for="preset in notePresets" :key="preset.id" :value="preset.value">{{ preset.label }}</option>
+                    <option value="__clear__">{{ t('releaseFlow.plan.editor.clearNote') }}</option>
+                  </select>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-      <footer class="wb-rf-modal-foot">
-        <button v-if="mode === 'edit'" type="button" class="wb-rf-btn wb-rf-danger-text wb-rf-modal-left" @click="emit('close'); emit('delete', item)">
+      <footer class="wb-dialog-actions">
+        <button v-if="mode === 'edit'" type="button" class="wb-dialog-aside-action" @click="emit('close'); emit('delete', item)">
           {{ t('releaseFlow.plan.delete.action') }}
         </button>
-        <button type="button" class="wb-rf-btn is-quiet" @click="emit('close')">{{ t('releaseFlow.cancel') }}</button>
-        <button type="submit" class="wb-rf-btn is-primary" data-plan-save>{{ t('releaseFlow.plan.editor.save') }}</button>
+        <button type="button" @click="emit('close')">{{ t('releaseFlow.cancel') }}</button>
+        <button type="submit" class="wb-dialog-primary" data-plan-save>{{ t('releaseFlow.plan.editor.save') }}</button>
       </footer>
     </form>
   </div>
 </template>
 
 <style scoped>
+.wb-rf-plan-editor {
+  width: min(760px, 100%);
+  max-height: 100%;
+}
+
 .wb-rf-plan-editor-fields {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px 14px;
+  align-items: start;
+  gap: 12px;
 }
 
 .wb-rf-plan-editor-table {
   table-layout: fixed;
 }
 
+.wb-rf-plan-editor-table :is(th, td) {
+  height: 38px;
+}
+
+.wb-rf-plan-editor-table tbody th {
+  position: static;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: var(--wb-fs-body);
+}
+
 .wb-rf-plan-editor-table th:first-child {
-  width: 90px;
+  width: 96px;
 }
 
 .wb-rf-plan-editor-table th:nth-child(2) {
-  width: 240px;
+  width: 232px;
 }
 
-.wb-rf-plan-editor-note-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.wb-rf-plan-editor-date {
+.wb-rf-plan-editor-cell {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.wb-rf-plan-editor-date input {
-  width: 146px;
+.wb-rf-plan-editor-cell > :is(input:not([type="date"]), span) {
+  flex: 1 1 auto;
 }
 
-.wb-rf-plan-editor-note-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.wb-rf-plan-preset-select {
+.wb-rf-plan-editor-cell > select {
   flex: none;
-  height: 30px;
-  max-width: 148px;
-  padding: 0 8px;
-  border: 1px solid var(--wb-border);
-  border-radius: 7px;
-  background: var(--wb-control-surface);
+  width: 116px;
+  height: 28px;
+  padding-left: 8px;
   color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
-  font-weight: 500;
-}
-
-.wb-rf-plan-preset-select.is-compact {
-  width: 98px;
-}
-
-.wb-rf-plan-editor-note-cell .wb-rf-input {
-  flex: 1 1 auto;
-  width: 0;
-  min-width: 0;
 }
 </style>

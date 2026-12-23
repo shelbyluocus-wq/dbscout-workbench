@@ -2,7 +2,7 @@
 // The end of the guide: what this release did, phase by phase, and a
 // plain-text record to paste into a chat or a ticket.
 import { computed, onBeforeUnmount, ref } from "vue";
-import { Check, Copy, PartyPopper } from "lucide-vue-next";
+import { Check, CircleCheck, Copy } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { RELEASE_PAGE_BY_ID, RELEASE_PHASES, RELEASE_TASKS, RELEASE_TASK_BY_ID, TASK_STATUS, applicableTasks } from "../releaseFlowState.js";
 import {
@@ -82,40 +82,40 @@ async function copyReport() {
 </script>
 
 <template>
-  <header v-if="complete" class="wb-rf-summary-hero">
-    <span class="wb-rf-summary-mark" aria-hidden="true"><PartyPopper :size="22" /></span>
-    <div>
+  <header v-if="complete" class="wb-rf-page-head wb-rf-summary-hero">
+    <div class="wb-rf-page-title">
+      <CircleCheck :size="18" aria-hidden="true" />
       <h3 tabindex="-1">{{ t('releaseFlow.summary.title') }}</h3>
-      <p>{{ briefLine }}<template v-if="totalTime"> · {{ t('releaseFlow.summary.total', { time: totalTime }) }}</template></p>
+      <button type="button" class="wb-rf-btn wb-dialog-toolbar-end" @click="copyReport">
+        <Check v-if="copied" :size="14" aria-hidden="true" />
+        <Copy v-else :size="14" aria-hidden="true" />
+        {{ t(copied ? 'releaseFlow.summary.copied' : 'releaseFlow.summary.copy') }}
+      </button>
     </div>
-    <button type="button" class="wb-rf-btn" @click="copyReport">
-      <Check v-if="copied" :size="14" aria-hidden="true" />
-      <Copy v-else :size="14" aria-hidden="true" />
-      {{ t(copied ? 'releaseFlow.summary.copied' : 'releaseFlow.summary.copy') }}
-    </button>
+    <p>{{ briefLine }}<template v-if="totalTime"> · {{ t('releaseFlow.summary.total', { time: totalTime }) }}</template></p>
   </header>
   <header v-else class="wb-rf-page-head">
-    <h3 tabindex="-1">{{ t('releaseFlow.summary.pendingTitle') }}</h3>
+    <div class="wb-rf-page-title"><h3 tabindex="-1">{{ t('releaseFlow.summary.pendingTitle') }}</h3></div>
     <p>{{ t('releaseFlow.summary.pendingDescription', { count: remaining.length }) }}</p>
   </header>
 
-  <ul v-if="!complete" class="wb-rf-list wb-rf-remaining">
-    <li v-for="definition in remaining" :key="definition.id">
+  <ul v-if="!complete" class="wb-dialog-list">
+    <li v-for="definition in remaining" :key="definition.id" class="wb-dialog-row">
       <ReleaseStatusIcon :status="state.tasks[definition.id].status === 'idle' ? 'pending' : state.tasks[definition.id].status" :size="14" />
-      <span>{{ taskTitle(definition.id) }}</span>
-      <button type="button" class="wb-rf-link" @click="emit('navigate', RELEASE_TASK_BY_ID.get(definition.id).page)">{{ t('releaseFlow.summary.goTo') }}</button>
+      <span class="wb-dialog-row-name">{{ taskTitle(definition.id) }}</span>
+      <button type="button" class="wb-dialog-link" @click="emit('navigate', RELEASE_TASK_BY_ID.get(definition.id).page)">{{ t('releaseFlow.summary.goTo') }}</button>
     </li>
   </ul>
 
-  <div class="wb-rf-summary-grid">
-    <section v-for="phase in phases" :key="phase.id" class="wb-rf-card" :aria-labelledby="`wb-rf-summary-${phase.id}`">
-      <h4 :id="`wb-rf-summary-${phase.id}`" class="wb-rf-summary-phase">{{ phaseTitle(phase.id) }}</h4>
+  <div class="wb-rf-columns">
+    <section v-for="phase in phases" :key="phase.id" class="wb-rf-group" :aria-labelledby="`wb-rf-summary-${phase.id}`">
+      <div class="wb-dialog-section-head"><h4 :id="`wb-rf-summary-${phase.id}`">{{ phaseTitle(phase.id) }}</h4></div>
       <ul class="wb-rf-list wb-rf-summary-tasks">
         <li v-for="task in phase.tasks" :key="task.id">
           <ReleaseStatusIcon :status="task.status === 'idle' ? 'pending' : task.status" :size="15" />
           <div>
-            <strong>{{ taskTitle(task.id) }}</strong>
-            <span v-if="task.status === 'done' || task.status === 'skipped'">{{ resultLine(task.id) }}</span>
+            <span>{{ taskTitle(task.id) }}</span>
+            <p v-if="task.status === 'done' || task.status === 'skipped'" class="wb-dialog-hint">{{ resultLine(task.id) }}</p>
           </div>
         </li>
       </ul>
@@ -124,107 +124,27 @@ async function copyReport() {
 </template>
 
 <style scoped>
-.wb-rf-summary-hero {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px 24px;
-  border: 1px solid var(--wb-success-border);
-  border-radius: 14px;
-  background: var(--wb-success-surface);
-}
-
-.wb-rf-summary-hero h3 {
-  margin: 0;
-  font-size: var(--wb-fs-display);
-  font-weight: 650;
-  outline: none;
-}
-
-.wb-rf-summary-hero p {
-  margin: 4px 0 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-summary-hero .wb-rf-btn {
-  margin-left: auto;
-}
-
-.wb-rf-summary-mark {
-  display: grid;
+.wb-rf-summary-hero svg {
   flex: none;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  background: var(--wb-table-surface);
+}
+
+.wb-rf-page-title > svg {
   color: var(--wb-success-text);
-}
-
-.wb-rf-remaining {
-  display: grid;
-  gap: 6px;
-}
-
-.wb-rf-remaining li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  padding: 0 14px;
-  border-radius: 10px;
-  background: var(--wb-rf-sunken);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-remaining .wb-rf-link {
-  margin-left: auto;
-}
-
-.wb-rf-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
-.wb-rf-summary-phase {
-  margin: 0;
-  font-size: var(--wb-fs-body);
-  font-weight: 650;
 }
 
 .wb-rf-summary-tasks {
   display: grid;
-  gap: 12px;
+  gap: 10px;
+  font-size: var(--wb-fs-body);
 }
 
-.wb-rf-summary-tasks li {
+.wb-rf-summary-tasks > li {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
 }
 
-.wb-rf-summary-tasks li > .wb-rf-status {
-  margin-top: 1px;
-}
-
-.wb-rf-summary-tasks div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.wb-rf-summary-tasks strong {
-  font-size: var(--wb-fs-body);
-  font-weight: 600;
-}
-
-.wb-rf-summary-tasks div > span {
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+.wb-rf-summary-tasks > li > .wb-rf-status {
+  margin-top: 2px;
 }
 </style>

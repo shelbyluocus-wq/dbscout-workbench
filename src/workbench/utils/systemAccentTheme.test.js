@@ -12,10 +12,12 @@ import {
 
 const ACCENTS = ["#007AFF", "#953D96", "#F74F9E", "#E0383E", "#F7821B", "#FFC600", "#62BA46", "#8C8C8C"];
 
+// The least favourable surfaces accent text is drawn on: a selected row, and in
+// the light appearance the deepest frame shade when that is darker still.
 function strongReferenceBg(mode, accent) {
-  if (mode === "dark") return mixHex(accent, "#0F0F11", 0.72);
-  const tinted = mixHex(accent, "#F9F9F7", 0.8);
-  return relativeLuminance(tinted) < relativeLuminance("#E3E7EB") ? tinted : "#E3E7EB";
+  if (mode === "dark") return mixHex(accent, "#0D1111", 0.72);
+  const tinted = mixHex(accent, "#FBFCFB", 0.8);
+  return relativeLuminance(tinted) < relativeLuminance("#E2E9E8") ? tinted : "#E2E9E8";
 }
 
 test("mixHex blends toward white and black", () => {
@@ -48,13 +50,13 @@ test("systemAccentTokens dark mode lifts the accent toward white", () => {
 });
 
 test("yellow accent gets dark control text for contrast", () => {
-  assert.equal(accentControlText("#FFC600"), "#1a1c20");
+  assert.equal(accentControlText("#FFC600"), "#17201f");
   assert.equal(accentControlText("#007AFF"), "#ffffff");
   assert.equal(accentControlText("#F7821B"), "#ffffff");
   assert.equal(accentControlText("#62BA46"), "#ffffff");
   assert.ok(relativeLuminance("#FFC600") > relativeLuminance("#007AFF"));
   const tokens = systemAccentTokens("light", "#FFC600");
-  assert.equal(tokens["--wb-accent-control-text"], "#1a1c20");
+  assert.equal(tokens["--wb-accent-control-text"], "#17201f");
 });
 
 test("control, hover, busy and strong stay at 4.5:1 for every system accent", () => {

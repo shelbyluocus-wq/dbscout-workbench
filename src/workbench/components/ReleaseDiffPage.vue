@@ -4,7 +4,6 @@
 // here. Uses the real SVN working copy in desktop mode and the simulated
 // working copy in demo / browser preview mode.
 import { computed, onMounted, watch } from "vue";
-import { ArrowRight, FolderGit2 } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { createSvnBackendSource, useSvnWorkspace } from "../composables/useSvnWorkspace.js";
 import { RELEASE_SPEEDS } from "../releaseWorkspaceState.js";
@@ -82,9 +81,7 @@ function openRealWorkingCopy() {
 <template>
   <ReleasePageHead page-id="clientDiff">
     <template #tag>
-      <button type="button" class="wb-rf-link wb-rf-head-link" data-release-real-svn @click="openRealWorkingCopy">
-        {{ t(isReal ? 'releaseFlow.diff.openSvnTool' : 'releaseFlow.diff.openReal') }}<ArrowRight :size="13" aria-hidden="true" />
-      </button>
+      <button type="button" class="wb-dialog-text-button wb-dialog-toolbar-end" data-release-real-svn @click="openRealWorkingCopy">{{ t(isReal ? 'releaseFlow.diff.openSvnTool' : 'releaseFlow.diff.openReal') }}</button>
     </template>
   </ReleasePageHead>
 
@@ -93,11 +90,8 @@ function openRealWorkingCopy() {
     :platform="platform"
     field-key="targetClient"
     :label="t('releaseFlow.svn.target', { platform: platform.name })"
-    target
     :disabled="locked"
-  >
-    <template #icon><FolderGit2 :size="13" aria-hidden="true" /></template>
-  </ReleaseRoutePathNode>
+  />
 
   <ReleaseSvnWorkspace :svn="svn" :simulated="!isReal" />
 

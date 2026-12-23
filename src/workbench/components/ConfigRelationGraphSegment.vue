@@ -13,7 +13,7 @@ const emit = defineEmits(["select"]);
 </script>
 
 <template>
-  <div class="wb-relation-graph-segment" role="group" :aria-label="label">
+  <div class="wb-segment wb-relation-graph-segment" role="group" :aria-label="label">
     <button
       v-for="option in options"
       :key="option.value"
@@ -26,42 +26,17 @@ const emit = defineEmits(["select"]);
 </template>
 
 <style scoped>
+/* The switch of the windows, low enough for the tool strip of the graph. */
 .wb-relation-graph-segment {
-  display: inline-flex;
-  flex: none;
   gap: 1px;
-  padding: 2px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--wb-text) 7%, transparent);
 }
 
 .wb-relation-graph-segment button {
   height: 20px;
   min-height: 20px;
   padding: 0 8px;
-  border: none;
   border-radius: 5px;
-  background: transparent;
-  color: var(--wb-secondary-text);
   font-size: var(--wb-fs-caption);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.wb-relation-graph-segment button:hover:not(:disabled):not(.is-active) {
-  background: transparent;
-  color: var(--wb-text);
-}
-
-.wb-relation-graph-segment button.is-active {
-  background: var(--wb-control-hover);
-  color: var(--wb-text);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--wb-border);
-}
-
-.wb-relation-graph-segment button:focus-visible {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 0;
 }
 </style>

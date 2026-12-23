@@ -8,6 +8,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { ChevronDown, ChevronUp } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { diffRows, diffStats } from "../utils/unifiedDiff.js";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   file: { type: Object, default: null },
@@ -21,6 +22,7 @@ const emit = defineEmits(["update:layout"]);
 const MAX_ROWS = 4000;
 const scrollRef = ref(null);
 const changeIndex = ref(-1);
+const layouts = computed(() => ["split", "unified"].map((value) => ({ value, label: t(`releaseFlow.diff.${value}`) })));
 
 const allRows = computed(() => (props.file ? diffRows(props.file, props.layout) : []));
 const rows = computed(() => allRows.value.slice(0, MAX_ROWS));
@@ -68,33 +70,30 @@ function onKeydown(event) {
 <template>
   <div class="wb-rf-split-diff">
     <div class="wb-rf-split-toolbar">
-      <span class="wb-rf-code wb-rf-split-path" :title="file?.path">{{ file?.path || '' }}</span>
+      <span class="wb-dialog-row-name" :title="file?.path">{{ file?.path || '' }}</span>
       <span v-if="file && !file.binary" class="wb-rf-diff-delta">
         <span v-if="stats.added" class="is-add">+{{ stats.added }}</span>
         <span v-if="stats.removed" class="is-remove">−{{ stats.removed }}</span>
       </span>
       <div class="wb-rf-split-tools">
-        <button type="button" class="wb-rf-icon-btn" :disabled="!changeStarts.length" :title="t('releaseFlow.diff.previous')" :aria-label="t('releaseFlow.diff.previous')" @click="jump(-1)">
-          <ChevronUp :size="15" aria-hidden="true" />
+        <button type="button" class="wb-dialog-icon-button" :disabled="!changeStarts.length" :title="t('releaseFlow.diff.previous')" :aria-label="t('releaseFlow.diff.previous')" @click="jump(-1)">
+          <ChevronUp :size="14" aria-hidden="true" />
         </button>
-        <button type="button" class="wb-rf-icon-btn" :disabled="!changeStarts.length" :title="t('releaseFlow.diff.next')" :aria-label="t('releaseFlow.diff.next')" @click="jump(1)">
-          <ChevronDown :size="15" aria-hidden="true" />
+        <button type="button" class="wb-dialog-icon-button" :disabled="!changeStarts.length" :title="t('releaseFlow.diff.next')" :aria-label="t('releaseFlow.diff.next')" @click="jump(1)">
+          <ChevronDown :size="14" aria-hidden="true" />
         </button>
-        <span v-if="changeStarts.length" class="wb-rf-count">{{ t('releaseFlow.diff.changeCount', { current: Math.max(0, changeIndex) + (changeIndex >= 0 ? 1 : 0), total: changeStarts.length }) }}</span>
-        <div class="wb-rf-segmented" role="radiogroup" :aria-label="t('releaseFlow.diff.layout')">
-          <button type="button" role="radio" :aria-checked="layout === 'split'" @click="emit('update:layout', 'split')">{{ t('releaseFlow.diff.split') }}</button>
-          <button type="button" role="radio" :aria-checked="layout === 'unified'" @click="emit('update:layout', 'unified')">{{ t('releaseFlow.diff.unified') }}</button>
-        </div>
+        <span v-if="changeStarts.length" class="wb-rf-mark">{{ t('releaseFlow.diff.changeCount', { current: Math.max(0, changeIndex) + (changeIndex >= 0 ? 1 : 0), total: changeStarts.length }) }}</span>
+        <SegmentedControl :model-value="layout" :options="layouts" :label="t('releaseFlow.diff.layout')" @update:model-value="emit('update:layout', $event)" />
       </div>
     </div>
 
-    <p v-if="loading" class="wb-rf-empty">{{ t('releaseFlow.diff.loading') }}</p>
+    <p v-if="loading" class="wb-dialog-empty">{{ t('releaseFlow.diff.loading') }}</p>
     <p v-else-if="error" class="wb-rf-notice is-danger">{{ error }}</p>
-    <p v-else-if="!file" class="wb-rf-empty">{{ t('releaseFlow.diff.pick') }}</p>
-    <p v-else-if="file.folder" class="wb-rf-empty">{{ t('releaseFlow.diff.folder') }}</p>
-    <p v-else-if="file.binary" class="wb-rf-empty">{{ t('releaseFlow.diff.binary') }}</p>
-    <p v-else-if="file.tooLarge" class="wb-rf-empty">{{ t('releaseFlow.diff.tooLarge') }}</p>
-    <p v-else-if="empty" class="wb-rf-empty">{{ t('releaseFlow.diff.noText') }}</p>
+    <p v-else-if="!file" class="wb-dialog-empty">{{ t('releaseFlow.diff.pick') }}</p>
+    <p v-else-if="file.folder" class="wb-dialog-empty">{{ t('releaseFlow.diff.folder') }}</p>
+    <p v-else-if="file.binary" class="wb-dialog-empty">{{ t('releaseFlow.diff.binary') }}</p>
+    <p v-else-if="file.tooLarge" class="wb-dialog-empty">{{ t('releaseFlow.diff.tooLarge') }}</p>
+    <p v-else-if="empty" class="wb-dialog-empty">{{ t('releaseFlow.diff.noText') }}</p>
     <div
       v-else
       ref="scrollRef"

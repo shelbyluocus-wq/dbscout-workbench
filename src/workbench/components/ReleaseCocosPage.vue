@@ -46,12 +46,12 @@ function failureText(result, error) {
 <template>
   <ReleasePageHead page-id="build">
     <template #tag>
-      <span class="wb-rf-chip" :class="preview ? 'is-quiet' : 'is-accent'">{{ t(preview ? 'releaseFlow.build.preview' : 'releaseFlow.real') }}</span>
+      <span class="wb-rf-mark">{{ t(preview ? 'releaseFlow.build.preview' : 'releaseFlow.real') }}</span>
     </template>
   </ReleasePageHead>
 
-  <section class="wb-rf-card" aria-labelledby="wb-rf-cocos-settings">
-    <div class="wb-rf-group-head"><h4 id="wb-rf-cocos-settings">{{ t('releaseFlow.build.settings') }}</h4></div>
+  <section class="wb-rf-group" aria-labelledby="wb-rf-cocos-settings">
+    <div class="wb-dialog-section-head"><h4 id="wb-rf-cocos-settings">{{ t('releaseFlow.build.settings') }}</h4></div>
     <ReleaseBuildPanel :tool="tool" :disabled="locked" />
   </section>
 
@@ -60,7 +60,7 @@ function failureText(result, error) {
       <strong>{{ t('releaseFlow.cocos.done', { code: result.exitCode }) }}</strong>
       <span v-if="result.qa?.status === 'passed'">{{ t('releaseFlow.cocos.qaPassed', { count: formatReleaseCount(result.qa.checked) }) }}</span>
       <span v-else-if="result.qa?.status">{{ t(`releaseFlow.build.qa.${result.qa.status}`, { count: result.qa.findings?.length || 0 }) }}</span>
-      <span v-if="result.simulated" class="wb-rf-chip is-quiet">{{ t('releaseFlow.build.simulatedResult') }}</span>
+      <span v-if="result.simulated">{{ t('releaseFlow.build.simulatedResult') }}</span>
     </template>
     <template #failed="{ result, error }">
       <span>{{ failureText(result, error) }}</span>

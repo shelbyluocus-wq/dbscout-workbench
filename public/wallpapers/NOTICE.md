@@ -13,6 +13,13 @@ Eight unmodified decorative WebP originals and their thumbnails come from
 - Files are reproduced unchanged; their Git blob hashes were checked against
   the upstream tree at the revision above.
 
+## Drawn by Blackcat
+
+snow-coat and night-coat (and their `thumbnails/`) are drawn by
+`scripts/build-coat-wallpapers.mjs` in this repository: procedural fur along one
+flow field, combed strands for the night and painted tufts for the snow. No image
+model, photograph or third-party artwork is involved.
+
 ## Made for Blackcat
 
 Four pictures (and their `thumbnails/`) were produced for Blackcat with an AI

@@ -2,6 +2,7 @@
 import { t } from "../i18n/index.js";
 import { computed, ref } from "vue";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -30,30 +31,18 @@ const focusCancel = computed(() => props.danger && Boolean(props.cancelText));
   <div v-if="open" class="wb-dialog-overlay wb-confirm-dialog-overlay">
     <section
       ref="dialogRef"
-      class="wb-dialog wb-confirm-dialog"
+      class="wb-dialog is-stacked wb-confirm-dialog"
       role="alertdialog"
       aria-modal="true"
       :aria-label="title"
       tabindex="-1"
     >
-      <header class="wb-dialog-header">
-        <strong>{{ title }}</strong>
-        <button
-          type="button"
-          class="wb-dialog-close"
-          :aria-label="t('m_3fd47edce45b')"
-          @click="emit('cancel')"
-        >
-          ×
-        </button>
-      </header>
-      <div class="wb-confirm-body">
-        <p v-if="message" class="wb-confirm-message">{{ message }}</p>
-        <ul v-if="items.length" class="wb-confirm-item-list" :aria-label="t('m_6c8b6da2e9f5')">
-          <li v-for="item in items" :key="item" :title="item">{{ item }}</li>
-        </ul>
-        <p v-if="note" class="wb-confirm-note">{{ note }}</p>
-      </div>
+      <DialogHeader :title="title" @close="emit('cancel')" />
+      <p v-if="message" class="wb-confirm-message">{{ message }}</p>
+      <ul v-if="items.length" class="wb-dialog-list wb-confirm-item-list" :aria-label="t('m_6c8b6da2e9f5')">
+        <li v-for="item in items" :key="item" :title="item">{{ item }}</li>
+      </ul>
+      <p v-if="note" class="wb-confirm-message is-note">{{ note }}</p>
       <footer class="wb-dialog-actions">
         <button v-if="cancelText" type="button" :autofocus="focusCancel" @click="emit('cancel')">
           {{ cancelText }}

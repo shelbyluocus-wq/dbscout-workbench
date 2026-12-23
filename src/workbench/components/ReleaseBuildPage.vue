@@ -80,69 +80,70 @@ function outcomeText() {
 <template>
   <ReleaseSectionHead :workspace="workspace" :title="t('releaseFlow.build.title')" :description="t('releaseFlow.build.description')">
     <template #tag>
-      <span class="wb-rf-chip" :class="preview ? 'is-quiet' : 'is-accent'">{{ t(preview ? 'releaseFlow.build.preview' : 'releaseFlow.real') }}</span>
+      <span class="wb-rf-mark">{{ t(preview ? 'releaseFlow.build.preview' : 'releaseFlow.real') }}</span>
     </template>
   </ReleaseSectionHead>
 
-  <div class="wb-rf-segmented" role="radiogroup" :aria-label="t('releaseFlow.build.target')">
+  <div class="wb-segment" role="radiogroup" :aria-label="t('releaseFlow.build.target')">
     <button
       v-for="platform in platforms"
       :key="platform.id"
       type="button"
       role="radio"
+      :class="{ 'is-active': targetId === platform.id }"
       :aria-checked="targetId === platform.id"
       :disabled="running"
       :data-build-target="platform.id"
       @click="workspace.setBuildTarget(platform.id)"
     >{{ platform.name }}</button>
-    <button type="button" role="radio" :aria-checked="targetId === 'custom'" :disabled="running" data-build-target="custom" @click="workspace.setBuildTarget('custom')">
+    <button type="button" role="radio" :class="{ 'is-active': targetId === 'custom' }" :aria-checked="targetId === 'custom'" :disabled="running" data-build-target="custom" @click="workspace.setBuildTarget('custom')">
       {{ t('releaseFlow.build.custom') }}
     </button>
   </div>
 
-  <section class="wb-rf-card" aria-labelledby="wb-rf-build-settings">
-    <div class="wb-rf-group-head"><h4 id="wb-rf-build-settings">{{ t('releaseFlow.build.settings') }}</h4></div>
+  <section class="wb-rf-group" aria-labelledby="wb-rf-build-settings">
+    <div class="wb-dialog-section-head"><h4 id="wb-rf-build-settings">{{ t('releaseFlow.build.settings') }}</h4></div>
     <ReleaseBuildPanel :tool="tool" :disabled="running" />
   </section>
 
-  <section class="wb-rf-card" aria-labelledby="wb-rf-build-run">
-    <div class="wb-rf-group-head">
+  <section class="wb-rf-group" aria-labelledby="wb-rf-build-run">
+    <div class="wb-dialog-section-head">
       <h4 id="wb-rf-build-run">{{ t('releaseFlow.build.run') }}</h4>
       <div class="wb-rf-group-tools">
         <button v-if="running" type="button" class="wb-rf-btn" data-build-stop @click="tool.cancel()">
-          <Square :size="13" aria-hidden="true" />{{ t('releaseFlow.footer.stop') }}
+          <Square :size="14" aria-hidden="true" />{{ t('releaseFlow.footer.stop') }}
         </button>
-        <button v-else type="button" class="wb-rf-btn is-primary" data-build-start :disabled="tool.blocked.value || state.inspecting" @click="start">
+        <button v-else type="button" class="wb-rf-btn wb-dialog-primary" data-build-start :disabled="tool.blocked.value || state.inspecting" @click="start">
           <Package :size="14" aria-hidden="true" />{{ t('releaseFlow.build.start') }}
         </button>
       </div>
     </div>
-    <p v-if="preview && !running && !result && !state.error" class="wb-rf-hint">{{ t('releaseFlow.build.previewHint') }}</p>
-    <div v-if="running" class="wb-rf-task-running" role="status" aria-live="polite">
-      <div class="wb-rf-task-line"><strong>{{ t('releaseFlow.build.running') }}</strong></div>
-      <div class="wb-rf-progress is-indeterminate"><span /></div>
+    <p v-if="preview && !running && !result && !state.error" class="wb-dialog-hint">{{ t('releaseFlow.build.previewHint') }}</p>
+    <div v-if="running" class="wb-dialog-progress wb-rf-task-running" role="status" aria-live="polite">
+      <p><strong>{{ t('releaseFlow.build.running') }}</strong></p>
+      <div class="wb-dialog-progress-line is-indeterminate"><span /></div>
     </div>
-    <div v-else-if="state.status === 'done'" class="wb-rf-task-line is-success" role="status">
-      <CircleCheck :size="16" aria-hidden="true" />
+    <div v-else-if="state.status === 'done'" class="wb-rf-notice is-success" role="status">
+      <CircleCheck :size="14" aria-hidden="true" />
       <div class="wb-rf-task-outcome">
         <strong>{{ t('releaseFlow.build.done', { code: result.exitCode }) }}</strong>
         <span v-if="result.qa?.status === 'passed'">{{ t('releaseFlow.cocos.qaPassed', { count: result.qa.checked }) }}</span>
         <span v-else-if="result.qa?.status">{{ t(`releaseFlow.build.qa.${result.qa.status}`, { count: result.qa.findings?.length || 0 }) }}</span>
-        <span v-if="result.simulated" class="wb-rf-chip is-quiet">{{ t('releaseFlow.build.simulatedResult') }}</span>
+        <span v-if="result.simulated">{{ t('releaseFlow.build.simulatedResult') }}</span>
       </div>
-      <span class="wb-rf-task-duration">{{ formatReleaseDuration(state.finishedAt - state.startedAt) }}</span>
+      <span class="wb-rf-mark">{{ formatReleaseDuration(state.finishedAt - state.startedAt) }}</span>
     </div>
     <div v-else-if="state.status === 'failed' || state.status === 'cancelled'" class="wb-rf-notice" :class="state.status === 'failed' ? 'is-danger' : 'is-warning'" role="alert">
-      <CircleX :size="15" aria-hidden="true" />
+      <CircleX :size="14" aria-hidden="true" />
       <div class="wb-rf-task-outcome">
         <span>{{ outcomeText() }}</span>
         <span v-for="hint in hints(state.lines)" :key="hint">{{ t(`releaseFlow.build.hint.${hint}`) }}</span>
       </div>
     </div>
-    <div v-if="result?.outputDir && state.status === 'done'" class="wb-rf-build-result">
-      <span class="wb-rf-code">{{ result.outputDir }}</span>
-      <button v-if="!result.simulated" type="button" class="wb-rf-btn is-small" @click="reveal">
-        <FolderOpen :size="13" aria-hidden="true" />{{ tPlatform('releaseFlow.build.openOutput') }}
+    <div v-if="result?.outputDir && state.status === 'done'" class="wb-rf-tools">
+      <span class="wb-rf-path">{{ result.outputDir }}</span>
+      <button v-if="!result.simulated" type="button" class="wb-rf-btn" @click="reveal">
+        <FolderOpen :size="14" aria-hidden="true" />{{ tPlatform('releaseFlow.build.openOutput') }}
       </button>
     </div>
     <ReleaseTaskLog v-if="state.lines.length" :lines="state.lines" />

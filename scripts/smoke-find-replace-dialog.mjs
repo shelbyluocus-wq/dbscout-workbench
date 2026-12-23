@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
 try {
@@ -52,7 +53,7 @@ try {
 
   // 5) 替换当前（当前命中 = user_0003）
   await dialog.locator('input').nth(1).fill('列表替换');
-  await dialog.locator('button', { hasText: /^替换$/ }).click();
+  await dialog.getByRole('button', { name: '替换', exact: true }).click();
   await page.waitForTimeout(800);
   // 整格命中被整段替换：user_0003 → 列表替换
   const replacedCell = (await page.locator('.wb-grid td[data-column-name="username"]').nth(2).innerText()).trim();
@@ -92,7 +93,7 @@ try {
   await page.waitForTimeout(1500);
   // 工作区会恢复已打开的 player 页签；不在主页时无需再双击打开。
   const playerRow = page.locator('.wb-dbhome-object-row[data-table-name="player"] .wb-dbhome-object-name-button');
-  if (await playerRow.count()) {
+  if (await playerRow.isVisible()) {
     await playerRow.dblclick();
     await page.waitForTimeout(800);
   }

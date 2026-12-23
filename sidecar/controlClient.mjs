@@ -143,6 +143,13 @@ export class ControlClient {
     this.pending = new Map();
     this.connecting = null;
     this.authenticated = false;
+    this.capabilities = new Set();
+  }
+
+  /** Whether the running desktop announced an additive protocol capability. */
+  async supports(capability) {
+    await this.connect();
+    return this.capabilities.has(capability);
   }
 
   async request(op, payload = {}) {
@@ -152,7 +159,7 @@ export class ControlClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`黑猫控制请求超时：${op}`));
+        reject(new Error(`黑猫控制请求超时：${op}。黑猫可能仍在处理；如果是修改，先核对数据再决定是否重试，不要直接重发`));
       }, this.options.requestTimeoutMs || REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.write(`${JSON.stringify(message)}\n`, (error) => {
@@ -215,6 +222,7 @@ export class ControlClient {
     if (Number(hello.protocolVersion) !== CONTROL_PROTOCOL_VERSION) {
       throw new Error("黑猫控制协议版本不兼容");
     }
+    this.capabilities = new Set(Array.isArray(hello.capabilities) ? hello.capabilities : []);
     this.authenticated = true;
   }
 

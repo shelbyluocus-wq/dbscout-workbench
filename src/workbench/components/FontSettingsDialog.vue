@@ -1,6 +1,7 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, nextTick, ref, watch } from "vue";
+import DialogHeader from "./DialogHeader.vue";
 import SystemFontPicker from "./SystemFontPicker.vue";
 import {
   DEFAULT_FONT_WEIGHT,
@@ -76,59 +77,91 @@ watch(
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="open"
-      class="wb-shortcut-dialog-overlay wb-font-dialog-overlay wb-floating-themed"
-      :data-theme="theme"
-    >
+    <div v-if="open" class="wb-dialog-overlay wb-floating-themed" :data-theme="theme">
       <section
         ref="dialogRef"
-        class="wb-shortcut-dialog wb-font-dialog"
+        class="wb-dialog is-stacked wb-font-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="wb-font-dialog-title"
         tabindex="-1"
         @keydown="onKeydown"
       >
-        <header class="wb-shortcut-dialog-header">
-          <strong id="wb-font-dialog-title">{{ t('m_8076f0292e22') }}</strong>
-          <button type="button" class="wb-shortcut-dialog-close" :aria-label="t('m_3fd47edce45b')" @click="close">✕</button>
-        </header>
+        <DialogHeader title-id="wb-font-dialog-title" :title="t('m_8076f0292e22')" @close="close" />
 
-        <div class="wb-font-dialog-body">
-          <div class="wb-font-controls">
-            <div class="wb-font-field">
-              <span>{{ t('m_384f33f60cf6') }}</span>
-              <SystemFontPicker
-                ref="fontPickerRef"
-                v-model="draftPreference"
-                v-model:weight="draftWeight"
-                :fonts="systemFonts.fonts.value"
-                :loading="systemFonts.loading.value"
-                :error="systemFonts.error.value"
-                @retry="systemFonts.refresh().catch(() => {})"
-              />
-            </div>
-          </div>
-
-          <div class="wb-font-preview" :style="previewStyle" :aria-label="t('m_c977f732b279')">
-            <span class="wb-font-preview-label">{{ t('m_e8bd157d8b8e') }}</span>
-            <div class="wb-font-preview-sample">
+        <div class="wb-dialog-columns wb-font-columns">
+          <SystemFontPicker
+            ref="fontPickerRef"
+            v-model="draftPreference"
+            v-model:weight="draftWeight"
+            :fonts="systemFonts.fonts.value"
+            :loading="systemFonts.loading.value"
+            :error="systemFonts.error.value"
+            @retry="systemFonts.refresh().catch(() => {})"
+          />
+          <section class="wb-dialog-column" :aria-label="t('m_c977f732b279')">
+            <div class="wb-dialog-section-head"><strong>{{ t('m_e8bd157d8b8e') }}</strong></div>
+            <div class="wb-font-preview" :style="previewStyle">
               <strong>{{ t('m_42e209190475') }}</strong>
               <span>{{ t('m_70101f5d12c5') }}</span>
               <span>Inventory 2026 · 0123456789</span>
             </div>
-          </div>
+          </section>
         </div>
 
-        <footer class="wb-shortcut-dialog-footer wb-font-dialog-footer">
-          <button type="button" class="wb-font-reset" @click="restoreDefault">{{ t('m_ba2e93e73037') }}</button>
-          <span class="wb-font-dialog-footer-actions">
-            <button type="button" @click="close">{{ t('m_2cd0f3be8738') }}</button>
-            <button type="button" class="wb-shortcut-dialog-primary" @click="apply">{{ t('m_63c73c4730f4') }}</button>
-          </span>
+        <footer class="wb-dialog-actions">
+          <button type="button" class="wb-dialog-aside-action" @click="restoreDefault">{{ t('m_ba2e93e73037') }}</button>
+          <button type="button" @click="close">{{ t('m_2cd0f3be8738') }}</button>
+          <button type="button" class="wb-dialog-primary" @click="apply">{{ t('m_63c73c4730f4') }}</button>
         </footer>
       </section>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.wb-font-dialog {
+  width: min(640px, calc(100vw - 32px));
+  height: min(440px, calc(100vh - 48px));
+}
+
+.wb-font-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The preview is set in the font being tried, whatever its shapes need. */
+.wb-font-preview {
+  display: grid;
+  flex: 1 1 auto;
+  align-content: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  color: var(--wb-text);
+  overflow-wrap: anywhere;
+}
+
+.wb-font-preview strong {
+  font-size: var(--wb-fs-heading);
+  font-weight: inherit;
+}
+
+.wb-font-preview span {
+  color: var(--wb-secondary-text);
+  font-size: var(--wb-fs-body);
+  line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .wb-font-dialog {
+    height: calc(100vh - 32px);
+  }
+
+  .wb-font-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

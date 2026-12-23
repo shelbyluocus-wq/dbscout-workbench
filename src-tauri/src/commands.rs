@@ -92,7 +92,7 @@ pub fn spawn_table_session_janitor(app: AppHandle) {
     });
 }
 const TABLE_COUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
-const TABLE_SEARCH_SCAN_PAGE_SIZE: u32 = 128;
+const TABLE_SEARCH_SCAN_PAGE_SIZE: u32 = crate::table_search::FIRST_SCAN_ROWS;
 const TABLE_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FOREGROUND_DB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const BACKGROUND_SCHEMA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -4097,6 +4097,7 @@ pub async fn close_table_session(
 pub async fn fetch_table_page(
     session_id: String,
     request: Option<TablePageRequest>,
+    after_primary_key: Option<crate::db::PageAnchor>,
     perf_context: PerfContext,
     state: State<'_, AppState>,
 ) -> Result<PerfResponse<TableSessionPage>, String> {
@@ -4163,14 +4164,14 @@ pub async fn fetch_table_page(
             &page_pool_key,
             WorkClass::Foreground,
             FOREGROUND_DB_TIMEOUT,
-            read_db_page_with_perf_in_database(
+            crate::db::read_db_page_inner(
                 &pool,
-                &session.database,
                 table,
                 &session_id,
                 &request,
-                &state.perf,
-                &perf_context,
+                Some(&session.database),
+                after_primary_key.as_ref(),
+                Some((&state.perf, &perf_context)),
             ),
         )
         .await
@@ -4369,7 +4370,15 @@ async fn run_table_search_page(
         state.table_search.cancel(&job.id);
         return Err("表结构已变化，请重新搜索".into());
     }
-    let source_start = job.cursor.lock().await.next_source_index();
+    let (source_start, scan_rows) = {
+        let cursor = job.cursor.lock().await;
+        let scan_rows = if pool.is_some() && session.kind == DatabaseKind::MySql {
+            cursor.mysql_scan_rows()
+        } else {
+            TABLE_SEARCH_SCAN_PAGE_SIZE
+        };
+        (cursor.next_source_index(), scan_rows)
+    };
     let worker_pool_key = PoolKey::new(&session.connection_id, &session.database);
     let app_state: &AppState = state;
     let rows = app_state
@@ -4386,7 +4395,7 @@ async fn run_table_search_page(
                         &session.database,
                         &table,
                         source_start,
-                        TABLE_SEARCH_SCAN_PAGE_SIZE,
+                        scan_rows,
                         job.spec.sort.as_ref(),
                         &app_state.perf,
                         &perf_context,
@@ -4402,7 +4411,7 @@ async fn run_table_search_page(
                         &session.database,
                         &table,
                         source_start,
-                        TABLE_SEARCH_SCAN_PAGE_SIZE,
+                        scan_rows,
                         job.spec.sort.as_ref(),
                         &app_state.perf,
                         &perf_context,
@@ -4414,7 +4423,7 @@ async fn run_table_search_page(
                         &session.database,
                         &table,
                         source_start,
-                        TABLE_SEARCH_SCAN_PAGE_SIZE,
+                        scan_rows,
                         job.spec.sort.as_ref(),
                         &app_state.perf,
                         &perf_context,
@@ -4427,7 +4436,7 @@ async fn run_table_search_page(
                         &selection,
                         &table,
                         source_start,
-                        TABLE_SEARCH_SCAN_PAGE_SIZE,
+                        scan_rows,
                         job.spec.sort.as_ref(),
                     ))
                 } else if matches!(demo_profile, Some(DemoProfile::Stress)) {
@@ -4435,7 +4444,7 @@ async fn run_table_search_page(
                         materialized_rows.as_ref(),
                         &table,
                         source_start,
-                        TABLE_SEARCH_SCAN_PAGE_SIZE,
+                        scan_rows,
                         job.spec.sort.as_ref(),
                     ))
                 } else {
@@ -4452,7 +4461,7 @@ async fn run_table_search_page(
     if job.cancellation.is_cancelled() {
         return Err("搜索已取消".into());
     }
-    let source_complete = rows.len() < TABLE_SEARCH_SCAN_PAGE_SIZE as usize;
+    let source_complete = rows.len() < scan_rows as usize;
     let mut cursor = job.cursor.lock().await;
     let batch = cursor.scan_batch(source_start, &rows, source_complete);
     let scanned_rows = cursor.next_source_index();

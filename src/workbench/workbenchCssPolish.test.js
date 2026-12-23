@@ -3,11 +3,14 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { WINDOW_ROW_HEIGHT } from "./constants.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const css = readLocalizedContractSource(join(__dirname, "workbench.css"), "utf8");
+// Windows have a stylesheet of their own; both count, in the order main.js loads them.
+const css = ["windows.css", "workbench.css"]
+  .map((file) => readLocalizedContractSource(join(__dirname, file), "utf8"))
+  .join("\n");
 const releaseFlowCss = readLocalizedContractSource(join(__dirname, "releaseFlow.css"), "utf8");
-const releaseWorkspaceCss = readLocalizedContractSource(join(__dirname, "releaseWorkspace.css"), "utf8");
 const orchestratorVue = readLocalizedContractSource(join(__dirname, "MySqlWorkbench.vue"), "utf8");
 const paneVue = readLocalizedContractSource(join(__dirname, "components", "WorkbenchPane.vue"), "utf8");
 const splitLayoutVue = readLocalizedContractSource(join(__dirname, "components", "WorkbenchSplitLayout.vue"), "utf8");
@@ -20,7 +23,6 @@ const sidebarSearchPanelVue = readLocalizedContractSource(join(__dirname, "compo
 const confirmDialogVue = readLocalizedContractSource(join(__dirname, "components", "ConfirmDialog.vue"), "utf8");
 const tableCopyDialogVue = readLocalizedContractSource(join(__dirname, "components", "TableCopyDialog.vue"), "utf8");
 const databaseSyncDialogVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseSyncDialog.vue"), "utf8");
-const tableCopySelectionPanelVue = readLocalizedContractSource(join(__dirname, "components", "TableCopySelectionPanel.vue"), "utf8");
 const batchExportDialogVue = readLocalizedContractSource(join(__dirname, "components", "BatchExportDialog.vue"), "utf8");
 const databaseDisplayDialogVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseDisplayDialog.vue"), "utf8");
 const databaseColorPickerVue = readLocalizedContractSource(join(__dirname, "components", "DatabaseColorPicker.vue"), "utf8");
@@ -44,21 +46,31 @@ function ruleBody(selector) {
   return ruleBodies(selector).join("\n");
 }
 
-test("workspace frame is chrome while panes and inspector form the canvas", () => {
+test("the workspace paints the frame once and one sheet carries panes and inspector", () => {
+  const workspaceRule = ruleBody(".wb-workspace");
+  const sheetRule = ruleBody(".wb-sheet");
   const mainRule = ruleBody(".wb-main");
-  // wb-main 自身即外框：与侧栏同一 chrome 调，不再描边/投影
-  assert.match(mainRule, /background:\s*var\(--wb-chrome-surface\)/);
+  assert.match(workspaceRule, /background:\s*var\(--wb-chrome-surface\)/);
+  // The rail and sidebar are part of that frame and never tint it.
+  assert.doesNotMatch(ruleBody(".wb-activity-rail"), /background:/);
+  assert.match(ruleBody(".wb-sidebar"), /background:\s*transparent/);
+  // Surface, hairline and shadow of the content belong to the sheet alone.
+  assert.match(orchestratorVue, /<section[^>]*wb-workspace[\s\S]*?<div class="wb-sheet" aria-hidden="true"><\/div>/);
+  assert.match(sheetRule, /background:\s*var\(--wb-workspace-mist\)/);
+  assert.match(sheetRule, /border-radius:\s*var\(--wb-workspace-corner-radius\)/);
+  assert.match(sheetRule, /box-shadow:\s*0 0 0 1px var\(--wb-workspace-mist-border\), var\(--wb-main-sheet-shadow\)/);
+  assert.match(sheetRule, /pointer-events:\s*none/);
+  assert.match(mainRule, /background:\s*transparent/);
   assert.match(mainRule, /border:\s*none/);
-  assert.match(mainRule, /border-radius:\s*0/);
   assert.match(mainRule, /box-shadow:\s*none/);
   assert.match(ruleBody(".wb-titlebar-inspector-controls"), /background:\s*var\(--wb-chrome-surface\)/);
   // 页签条属外框：chrome 底，活动页签以画布色向下流入内容区
   assert.match(ruleBody(".wb-pane-tabbar"), /background:\s*var\(--wb-chrome-surface\)/);
-  // 检查器属区域 2（画布）
+  // The inspector lies on the same sheet and follows its right corners.
   const inspectorRule = ruleBody(".wb-inspector");
-  assert.match(inspectorRule, /background:\s*var\(--wb-workspace-mist\)/);
+  assert.match(inspectorRule, /background:\s*transparent/);
   assert.match(inspectorRule, /border:\s*none/);
-  assert.match(inspectorRule, /border-radius:\s*0/);
+  assert.match(inspectorRule, /border-radius:\s*0 var\(--wb-workspace-corner-radius\) var\(--wb-workspace-corner-radius\) 0/);
   assert.match(inspectorRule, /box-shadow:\s*none/);
 });
 
@@ -85,28 +97,36 @@ test("titlebar action icons are larger while their controls stay vertically cent
   assert.match(ruleBody(".wb-update-dot"), /height\s*:\s*10px/);
 });
 
-test("canvas outline masks darker pane content outside its smooth top-left corner", () => {
+test("the sheet floats in the frame with four round corners that clip every pane", () => {
   const rootRule = ruleBody(":root");
   const titlebarTabsRule = ruleBody(".wb-titlebar-tabs");
   const mainRule = ruleBody(".wb-main");
-  const cornerMaskRule = ruleBody(".wb-main::before");
-  const outlineRule = ruleBody(".wb-main::after");
+  const workspaceRule = ruleBody(".wb-workspace");
+  const sheetRule = ruleBody(".wb-sheet");
   const topEdgeTabbarRule = ruleBody(".wb-pane-tabbar.is-top-edge-pane");
 
   assert.match(rootRule, /--wb-workspace-corner-radius\s*:\s*12px/);
   assert.match(titlebarTabsRule, /background\s*:\s*var\(--wb-chrome-surface\)/);
   assert.match(mainRule, /position:\s*relative/);
-  assert.match(cornerMaskRule, /top:\s*calc\(var\(--wb-titlebar-height\) - 1px\)/);
-  assert.match(cornerMaskRule, /width:\s*var\(--wb-workspace-corner-radius\)/);
-  assert.match(cornerMaskRule, /height:\s*var\(--wb-workspace-corner-radius\)/);
-  assert.match(cornerMaskRule, /radial-gradient\(/);
-  assert.match(cornerMaskRule, /var\(--wb-chrome-surface\)/);
-  assert.match(cornerMaskRule, /pointer-events:\s*none/);
-  assert.match(outlineRule, /inset:\s*calc\(var\(--wb-titlebar-height\) - 1px\) 0 0/);
-  assert.match(outlineRule, /border-top:\s*1px solid var\(--wb-workspace-mist-border\)/);
-  assert.match(outlineRule, /border-left:\s*1px solid var\(--wb-workspace-mist-border\)/);
-  assert.match(outlineRule, /border-top-left-radius:\s*var\(--wb-workspace-corner-radius\)/);
-  assert.match(outlineRule, /pointer-events:\s*none/);
+  assert.match(rootRule, /--wb-frame-gutter\s*:\s*8px/);
+  // The panes' padding and the sheet's inset must describe the same rectangle.
+  assert.match(workspaceRule, /padding:\s*var\(--wb-titlebar-height\) var\(--wb-frame-gutter\) var\(--wb-frame-gutter\) 0/);
+  assert.match(sheetRule, /inset:\s*var\(--wb-titlebar-height\) var\(--wb-frame-gutter\) var\(--wb-frame-gutter\)\s*calc\(var\(--wb-activity-rail-width\) \+ var\(--wb-sidebar-slot-width\) \* 1px\)/);
+  // It travels with the sidebar, except while the divider is being dragged.
+  assert.match(sheetRule, /transition:\s*left var\(--wb-pane-collapse-duration\) var\(--wb-pane-collapse-ease\)/);
+  assert.match(ruleBody(".wb-workspace.is-dragging .wb-sheet"), /transition:\s*none/);
+  for (const edge of ["top", "bottom"]) assert.match(ruleBody(`.wb-pane-tabbar.is-${edge}-edge-pane ~ *`), /overflow:\s*clip/);
+  // Each part of a pane rounds the corners it reaches. A rounded clip around
+  // them as well would be combined with theirs for every scrolled step.
+  for (const [edge, inspector, part] of [["top", "", ".wb-cell-detail"], ["bottom", "", ".wb-table-panel"],
+    ["top", ".mysql-workbench.is-inspector-collapsed ", ".wb-cell-detail"], ["bottom", ".mysql-workbench.is-inspector-collapsed ", ".wb-table-panel"]]) {
+    const side = inspector ? "right" : "left";
+    assert.match(
+      ruleBody(`${inspector}.wb-pane-tabbar.is-${edge}-edge-pane.is-${side}-edge-pane ~ :not(${part})`),
+      new RegExp(`border-${edge}-${side}-radius:\\s*var\\(--wb-workspace-corner-radius\\)`),
+    );
+  }
+  assert.doesNotMatch(mainRule, /border-radius/);
   assert.match(topEdgeTabbarRule, /border-bottom-color:\s*transparent/);
   assert.doesNotMatch(css, /\.wb-workbench-pane:has\([^}]*radial-gradient\(/s);
   // Top-edge metadata keeps split-pane borders from adding another line beneath
@@ -115,6 +135,8 @@ test("canvas outline masks darker pane content outside its smooth top-left corne
   assert.match(paneVue, /'is-top-edge-pane':\s*topEdge/);
   assert.match(splitLayoutVue, /:top-edge="topEdge"/);
   assert.match(splitLayoutVue, /:top-edge="layout\.direction === 'vertical' \? false : topEdge"/);
+  assert.match(paneVue, /'is-bottom-edge-pane':\s*bottomEdge/);
+  assert.match(splitLayoutVue, /:bottom-edge="layout\.direction === 'vertical' \? false : bottomEdge"/);
 });
 
 test("split panes keep the active tab outline visible without adding shadows", () => {
@@ -211,7 +233,9 @@ test("Quick Open presents schema search as a distinct primary field", () => {
 
   const focusRule = ruleBody(".wb-quick-open-search-field:focus-within");
   assert.match(focusRule, /border-color:\s*var\(--wb-accent\)/);
-  assert.match(focusRule, /outline:\s*2px solid var\(--wb-accent\)/);
+  assert.match(focusRule, /box-shadow:\s*var\(--wb-field-ring\)/);
+  // Shows up where forced colours drop the shadow.
+  assert.match(focusRule, /outline:\s*2px solid transparent/);
 });
 
 test("Quick Open value search reads as a complete secondary action", () => {
@@ -225,7 +249,8 @@ test("Quick Open value search reads as a complete secondary action", () => {
   assert.match(fieldRule, /background:\s*var\(--wb-field-surface\)/);
 
   const focusRule = ruleBody(".wb-quick-open-value-field:focus-within");
-  assert.match(focusRule, /outline:\s*2px solid var\(--wb-accent\)/);
+  assert.match(focusRule, /border-color:\s*var\(--wb-accent\)/);
+  assert.match(focusRule, /box-shadow:\s*var\(--wb-field-ring\)/);
 
   const submitRule = ruleBody(".wb-quick-open-value-submit");
   assert.match(submitRule, /background:\s*var\(--wb-accent-control\)/);
@@ -291,7 +316,7 @@ test("database homepage batch actions use a clear quiet grouped treatment", () =
   const activeRule = ruleBody(".wb-toolbar-action-group > .wb-toolbar-action-button:active:not(:disabled)");
 
   assert.match(groupRule, /background\s*:\s*var\(--wb-control\)/);
-  assert.match(groupRule, /border-radius\s*:\s*6px/);
+  assert.match(groupRule, /border-radius\s*:\s*8px/);
   assert.doesNotMatch(groupRule, /background\s*:\s*var\(--wb-accent-control\)/);
   assert.match(buttonRule, /transition\s*:/);
   assert.match(buttonRule, /min-width 0\.22s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
@@ -308,7 +333,6 @@ test("database homepage batch actions use a clear quiet grouped treatment", () =
 });
 
 test("open table tabs use a colored outline in the top tab strip", () => {
-  const mainOutlineRule = ruleBody(".wb-main::after");
   const objectTabsRule = ruleBody(".wb-object-tabs");
   const paneObjectTabsRule = ruleBody(".wb-pane-tabbar .wb-object-tabs");
   const topEdgeTabbarRule = ruleBody(".wb-pane-tabbar.is-top-edge-pane");
@@ -323,9 +347,6 @@ test("open table tabs use a colored outline in the top tab strip", () => {
   const activeAfterRule = ruleBody(".wb-tab[data-tab-tone].active::after");
   const titleRule = ruleBody(".wb-tab-title");
 
-  assert.match(mainOutlineRule, /z-index\s*:\s*31/);
-  assert.match(mainOutlineRule, /border-top\s*:\s*1px solid var\(--wb-workspace-mist-border\)/);
-  assert.match(mainOutlineRule, /border-top-left-radius\s*:\s*var\(--wb-workspace-corner-radius\)/);
   assert.match(objectTabsRule, /align-items\s*:\s*center/);
   assert.match(paneObjectTabsRule, /align-items\s*:\s*center/);
   assert.match(topEdgeTabbarRule, /z-index\s*:\s*32/);
@@ -500,7 +521,6 @@ test("dialog close button centers its glyph within the hit target", () => {
   assert.match(closeRule, /width\s*:\s*28px/);
   assert.match(closeRule, /height\s*:\s*28px/);
   assert.match(closeRule, /min-height\s*:\s*28px/);
-  assert.match(closeRule, /line-height\s*:\s*1/);
   assert.match(closeRule, /padding\s*:\s*0/);
 });
 
@@ -511,7 +531,7 @@ test("dialog action labels stay horizontal and readable", () => {
 });
 
 test("import wizard preview field headers are left aligned", () => {
-  const importPreviewHeaderRule = ruleBody(".wb-import-preview th");
+  const importPreviewHeaderRule = `${ruleBody(".wb-import-preview th")}\n${ruleBody(".wb-import-preview td")}`;
 
   assert.match(importPreviewHeaderRule, /text-align\s*:\s*left/);
 });
@@ -527,26 +547,20 @@ test("import wizard preview table remains horizontally scrollable", () => {
   assert.match(importPreviewCellRule, /white-space\s*:\s*nowrap/);
 });
 
-test("table copy dialog rows are flat and the viewport fills dialog space", () => {
-  const contentRule = ruleBody(".wb-table-copy-content");
-  const viewportRule = css.match(/(?:^|\r?\n)\.wb-table-copy-viewport\s*\{([^}]*)\}/s)?.[1] || "";
-  const rowRule = css.match(/(?:^|\r?\n)\.wb-table-copy-row\s*\{([^}]*)\}/s)?.[1] || "";
-  const selectionListRule = ruleBody(".wb-table-copy-selection-list");
-  const selectionRowRule = ruleBody(".wb-table-copy-selection-row");
+test("table lists in windows are flat, evenly spaced and fill the window", () => {
+  const rowRule = ruleBody(".wb-dialog-row");
 
-  assert.ok(viewportRule, "Expected .wb-table-copy-viewport rule to exist");
-  assert.ok(rowRule, "Expected .wb-table-copy-row rule to exist");
-  assert.match(contentRule, /grid-template-columns\s*:\s*minmax\(0, 1fr\) 264px/);
-  assert.match(viewportRule, /flex\s*:\s*1 1 auto/);
-  assert.doesNotMatch(viewportRule, /max-height\s*:\s*380px/);
-  assert.match(rowRule, /padding\s*:\s*0 18px/);
-  assert.doesNotMatch(rowRule, /padding\s*:\s*0 18px 0 36px/);
-  assert.match(selectionListRule, /flex\s*:\s*1 1 auto/);
-  assert.match(selectionListRule, /overflow-y\s*:\s*auto/);
-  assert.match(selectionRowRule, /height\s*:\s*30px/);
-  assert.match(tableCopySelectionPanelVue, /visibleRows/);
-  assert.match(tableCopySelectionPanelVue, /@scroll\.passive="onScroll"/);
-  assert.doesNotMatch(css, /\.wb-table-copy-group-header|\.wb-table-copy-chevron|\.wb-table-copy-group-checkbox/);
+  // The rows are drawn from their number and this height alone.
+  assert.match(rowRule, new RegExp(`(?:^|\\n)\\s*height\\s*:\\s*${WINDOW_ROW_HEIGHT}px`));
+  assert.match(rowRule, /padding\s*:\s*0 10px/);
+  assert.match(ruleBody(".wb-dialog-list"), /overflow(?:-y)?\s*:\s*auto/);
+  assert.match(ruleBody(".wb-dialog-columns"), /grid-template-columns\s*:\s*minmax\(0, 1fr\) \d+px/);
+  for (const list of ["TablePickList.vue", "ChosenTableList.vue"]) {
+    const source = readLocalizedContractSource(join(__dirname, "components", list), "utf8");
+    assert.match(source, /rowHeight: WINDOW_ROW_HEIGHT/, list);
+    assert.match(source, /visibleRows/, list);
+    assert.match(source, /@scroll\.passive="onScroll"/, list);
+  }
 });
 
 test("database homepage uses a compact resizable table surface with selection canvas", () => {
@@ -655,14 +669,17 @@ test("sidebar table search remains visible while scrolling table lists", () => {
   assert.match(tableSearchInputRule, /line-height\s*:\s*1\.45/);
   assert.match(tableSearchInputRule, /height\s*:\s*28px/);
   assert.match(tableSearchInputRule, /padding\s*:\s*0 9px 0 30px/);
-  assert.match(tableSearchInputRule, /border-color\s*:\s*color-mix\(in srgb,\s*var\(--wb-accent\)\s*24%,\s*var\(--wb-border-strong\)\)/);
-  assert.match(tableSearchInputRule, /background\s*:\s*color-mix\(in srgb,\s*var\(--wb-field-surface\)\s*54%,\s*var\(--wb-control-hover\)\)/);
+  // At rest a field is neutral; the accent marks the one being typed in.
+  assert.match(tableSearchInputRule, /border-color\s*:\s*var\(--wb-border\)/);
+  assert.match(tableSearchInputRule, /background\s*:\s*var\(--wb-field-surface\)/);
   assert.match(tableSearchRule, /display\s*:\s*grid/);
   assert.match(tableSearchHasQueryRule, /padding-right\s*:\s*28px/);
   assert.match(tableSearchIconRule, /grid-area\s*:\s*1\s*\/\s*1/);
   assert.match(tableSearchIconRule, /pointer-events\s*:\s*none/);
   assert.match(tableSearchFocusRule, /border-color\s*:\s*var\(--wb-accent\)/);
-  assert.match(tableSearchFilledRule, /background\s*:\s*var\(--wb-control-hover\)/);
+  // A field holding a query shows it by its icon and clear button, not a grey fill.
+  assert.doesNotMatch(tableSearchFilledRule, /background\s*:/);
+  assert.match(css, /\.wb-table-search\.has-query \.wb-table-search-icon \{\s*color:\s*var\(--wb-accent-strong\)/);
   assert.match(tableSearchClearRule, /width\s*:\s*16px/);
   assert.match(tableSearchClearRule, /height\s*:\s*16px/);
   assert.match(tableSearchClearRule, /min-height\s*:\s*16px/);
@@ -807,8 +824,8 @@ test("data grid hierarchy keeps header, hover, selection, editing, and insert st
 
   assert.match(rootRule, /--wb-row-hover:\s*color-mix\(in srgb, var\(--wb-accent\) 12%, var\(--wb-grid-row\)\)/);
   assert.match(rootRule, /--wb-row-selected:\s*color-mix\(in srgb, var\(--wb-accent\) 20%, var\(--wb-grid-row\)\)/);
-  assert.match(darkRule, /--wb-row-hover:\s*color-mix\(in srgb, var\(--wb-accent\) 16%, var\(--wb-grid-row\)\)/);
-  assert.match(darkRule, /--wb-row-selected:\s*color-mix\(in srgb, var\(--wb-accent\) 28%, var\(--wb-grid-row\)\)/);
+  assert.match(darkRule, /--wb-row-hover:\s*color-mix\(in srgb, var\(--wb-accent\) 12%, var\(--wb-grid-row\)\)/);
+  assert.match(darkRule, /--wb-row-selected:\s*color-mix\(in srgb, var\(--wb-accent\) 24%, var\(--wb-grid-row\)\)/);
   assert.match(thRule, /background\s*:\s*var\(--wb-grid-header\)/);
   assert.match(thRule, /border-bottom-color\s*:\s*var\(--wb-border-strong\)/);
   assert.match(thRule, /font-weight\s*:\s*650/);
@@ -841,8 +858,8 @@ test("custom row and column highlight color overrides both theme defaults", () =
   const rootRule = ruleBody(":root");
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
 
-  assert.match(rootRule, /--wb-cell-highlight:\s*var\(--wb-cell-highlight-custom,\s*#3b82f6\)/);
-  assert.match(darkRule, /--wb-cell-highlight:\s*var\(--wb-cell-highlight-custom,\s*#60a5fa\)/);
+  assert.match(rootRule, /--wb-cell-highlight:\s*var\(--wb-cell-highlight-custom,\s*#14a090\)/);
+  assert.match(darkRule, /--wb-cell-highlight:\s*var\(--wb-cell-highlight-custom,\s*#45d3b8\)/);
 });
 
 test("titlebar icon controls expose visible tokenized tooltips", () => {
@@ -919,11 +936,10 @@ test("pane table tabs stay above each pane toolbar", () => {
   }
   assert.match(workspaceRule, /grid-column\s*:\s*1/);
   assert.match(workspaceRule, /grid-row\s*:\s*1/);
-  assert.match(workspaceRule, /padding-top\s*:\s*var\(--wb-titlebar-height\)/);
+  assert.match(workspaceRule, /padding\s*:\s*var\(--wb-titlebar-height\) /);
   assert.match(workspaceRule, /pointer-events\s*:\s*none/);
   assert.match(mainRule, /margin-top\s*:\s*calc\(-1 \* var\(--wb-titlebar-height\)\)/);
-  assert.match(mainRule, /margin-bottom\s*:\s*6px/);
-  assert.doesNotMatch(mainRule, /margin-right\s*:\s*6px/);
+  assert.doesNotMatch(mainRule, /margin-(?:bottom|right)\s*:/);
   assert.match(mainRule, /pointer-events\s*:\s*auto/);
   assert.match(sidebarRule, /pointer-events\s*:\s*auto/);
   assert.match(inspectorRule, /pointer-events\s*:\s*auto/);
@@ -986,7 +1002,6 @@ test("collapsed sidebar titlebar shows only the expand toggle and clears pane ta
   assert.match(workbenchRule, /--wb-sidebar-tab-offset:\s*max\(0px, calc\(var\(--wb-sidebar-tab-clearance\) - var\(--wb-activity-rail-width\) - var\(--wb-sidebar-slot-width\) \* 1px\)\)/);
   assert.doesNotMatch(workbenchRule, /transition\s*:[^;]*--wb-sidebar-slot-width/);
   assert.doesNotMatch(ruleBody(".wb-tree-row"), /transform\s*:\s*translateZ\(0\)/);
-  assert.match(css, /\.wb-sidebar\.is-pane-animating \.wb-current-db-halo-head\s*\{[^}]*animation-play-state:\s*paused/s);
 });
 
 test("registered custom properties never hold lengths, so page zoom applies once", () => {
@@ -1045,25 +1060,22 @@ test("readability tokens keep metadata and disabled text legible in both themes"
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
   const disabledDangerRule = ruleBody(".wb-dialog-primary.danger:disabled");
 
-  assert.match(rootRule, /--wb-disabled:\s*#6f7782/);
-  assert.match(rootRule, /--wb-field-placeholder:\s*#5f6670/);
-  assert.match(rootRule, /--wb-quiet-text:\s*#4f5661/);
-  assert.match(rootRule, /--wb-remark-text:\s*#3f4650/);
-  assert.match(darkRule, /--wb-disabled:\s*#868c95/);
-  assert.match(darkRule, /--wb-field-placeholder:\s*#a9b0ba/);
-  assert.match(darkRule, /--wb-quiet-text:\s*#a2a9b3/);
-  assert.match(darkRule, /--wb-remark-text:\s*#c2c8d0/);
+  assert.match(rootRule, /--wb-disabled:\s*#6c7675/);
+  assert.match(rootRule, /--wb-field-placeholder:\s*#5d6867/);
+  assert.match(rootRule, /--wb-quiet-text:\s*#4d5857/);
+  assert.match(rootRule, /--wb-remark-text:\s*#3b4746/);
+  assert.match(darkRule, /--wb-disabled:\s*#838b86/);
+  assert.match(darkRule, /--wb-field-placeholder:\s*#a5aca6/);
+  assert.match(darkRule, /--wb-quiet-text:\s*#a5aca6/);
+  assert.match(darkRule, /--wb-remark-text:\s*#c9c6ba/);
   assert.match(disabledDangerRule, /background:\s*var\(--wb-danger-surface\)/);
   assert.match(disabledDangerRule, /color:\s*var\(--wb-danger-text\)/);
-  // 覆盖同步是危险操作，主按钮用统一的 .wb-dialog-primary.danger 配方。
-  assert.match(databaseSyncDialogVue, /class="wb-dialog-primary danger"/);
-  assert.doesNotMatch(databaseSyncDialogVue, /wb-database-sync-danger"/);
-  // 发送表对话框主按钮保持 accent 主色；覆盖模式的破坏性由确认框的 danger 样式承担。
-  assert.match(
-    tableCopyDialogVue,
-    /class="wb-dialog-primary"\s*:disabled="!copy\.canExecute\.value \|\| isBusy"/,
-  );
-  assert.doesNotMatch(tableCopyDialogVue, /wb-database-sync-danger/);
+  // Both only lead to the question that is asked first: red is kept for its
+  // confirming button, whatever the window itself is about.
+  assert.match(databaseSyncDialogVue, /class="wb-dialog-primary"\s*:disabled="!sync\.canExecute\.value \|\| isBusy"/);
+  assert.match(tableCopyDialogVue, /class="wb-dialog-primary"\s*:disabled="!copy\.canExecute\.value \|\| isBusy"/);
+  for (const source of [databaseSyncDialogVue, tableCopyDialogVue]) assert.doesNotMatch(source, /class="[^"]*\bdanger\b/);
+  assert.match(orchestratorVue, /title: "覆盖同步目标库",[\s\S]{0,300}?danger: true/);
 });
 
 test("contrast pass keeps accent text on accent-strong, danger fills on danger-control, and disabled on a flat color", () => {
@@ -1072,11 +1084,11 @@ test("contrast pass keeps accent text on accent-strong, danger fills on danger-c
   assert.match(ruleBody(".wb-grid-error-retry"), /color:\s*var\(--wb-accent-control-text\)/);
   assert.match(ruleBody(".wb-grid-error-retry:hover:not(:disabled)"), /background:\s*var\(--wb-accent-control-hover\)/);
   // Filled danger controls use the dedicated danger-control tokens in both themes.
-  for (const selector of [".wb-dialog-primary.danger", ".wb-activity-rail-badge", ".wb-design-danger"]) {
+  for (const selector of [".wb-dialog-primary.danger", ".wb-activity-rail-badge"]) {
     assert.match(ruleBody(selector), /background:\s*var\(--wb-danger-control\)/, selector);
     assert.match(ruleBody(selector), /color:\s*var\(--wb-danger-control-text\)/, selector);
   }
-  assert.match(ruleBody(".wb-design-danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
+  assert.match(ruleBody(".wb-dialog-primary.danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
   // Disabled state is a flat --wb-disabled color, never an opacity dim on top.
   const globalDisabled = ruleBody("button:disabled");
   assert.match(globalDisabled, /color:\s*var\(--wb-disabled\)/);
@@ -1096,8 +1108,9 @@ test("contrast pass keeps accent text on accent-strong, danger fills on danger-c
     [".wb-toolbar-action-menu-item:disabled", css],
     [".wb-grid-boundary-pill:disabled", css],
     [".wb-tab-overflow-item:disabled", css],
-    [".wb-rf-rail-item:disabled", releaseWorkspaceCss],
-    [".wb-rf-btn.is-primary:disabled", releaseFlowCss],
+    [".wb-rf-rail-item:disabled", releaseFlowCss],
+    [".wb-dialog-primary:disabled", css],
+    [".wb-dialog-text-button:disabled", css],
   ]) {
     const body = bodyIn(source, selector);
     assert.ok(body, `missing ${selector} rule`);
@@ -1179,10 +1192,26 @@ test("table design primary keys use a distinct numbered key treatment", () => {
 
   assert.match(toggleRule, /background\s*:\s*transparent/);
   assert.match(addRule, /opacity\s*:\s*0\.72/);
-  assert.match(activeRule, /var\(--wb-warning-surface\)/);
-  assert.match(activeRule, /var\(--wb-warning-text\)/);
+  // Teal like every setting; amber means something found or in need of a look.
+  assert.match(activeRule, /color\s*:\s*var\(--wb-accent-strong\)/);
+  assert.doesNotMatch(activeRule + numberRule, /--wb-warning/);
   assert.match(numberRule, /font-variant-numeric\s*:\s*tabular-nums/);
   assert.match(numberRule, /position\s*:\s*absolute/);
+});
+
+test("keys and favorites are teal like every setting", () => {
+  for (const selector of [".wb-schema-type-icon.is-key", ".wb-thv-pk-icon", ".wb-dbhome-favorite-button.is-favorite", ".wb-folder-item > .wb-folder-star"]) {
+    assert.match(ruleBody(selector), /color\s*:\s*var\(--wb-accent-strong\)/, selector);
+  }
+});
+
+test("code has a code face on every platform and empty fields a readable hint", () => {
+  const face = ruleBody(":root").match(/--wb-font-mono\s*:\s*([^;]+);/)?.[1] || "";
+  assert.match(face, /^"Cascadia Mono".*Consolas.*Menlo.*monospace$/s);
+  // Chinese in code must not fall to the bitmap Song behind `monospace` on Windows.
+  assert.ok(face.indexOf("Microsoft YaHei") < face.lastIndexOf("monospace"));
+  assert.doesNotMatch(css, /var\(--wb-font-sans\)/);
+  assert.match(css, /:where\(input, textarea\)::placeholder\s*\{[^}]*color:\s*var\(--wb-field-placeholder\)[^}]*opacity:\s*1/);
 });
 
 test("table design comment edit hover stays restrained in light mode", () => {
@@ -1198,7 +1227,7 @@ test("dark grid canvas blends with row surfaces instead of reading as a black ho
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
 
   // 深色下空画布（最后一列右侧/末行下方）与行表面统一为同一画布色，不再黑成“破洞”
-  assert.match(darkRule, /--wb-workspace-mist-canvas:\s*#0f0f11/);
+  assert.match(darkRule, /--wb-workspace-mist-canvas:\s*#0d1111/);
   assert.match(ruleBody(".wb-grid-shell"), /background:\s*var\(--wb-workspace-mist-canvas\)/);
   assert.match(ruleBody(".wb-grid-wrap"), /background:\s*var\(--wb-workspace-mist-canvas\)/);
 });
@@ -1220,18 +1249,22 @@ test("NULL cell tint is tokenized and strengthened in dark theme", () => {
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
   const nullRule = ruleBody(".wb-grid td.is-null");
 
-  assert.match(rootRule, /--wb-null-cell-tint:\s*color-mix\(in srgb, var\(--wb-quiet-text\) 7%, transparent\)/);
-  assert.match(darkRule, /--wb-null-cell-tint:\s*color-mix\(in srgb, var\(--wb-quiet-text\) 16%, transparent\)/);
+  assert.match(rootRule, /--wb-null-cell-tint:\s*color-mix\(in srgb, var\(--wb-quiet-text\) 6%, transparent\)/);
+  assert.match(darkRule, /--wb-null-cell-tint:\s*color-mix\(in srgb, var\(--wb-quiet-text\) 9%, transparent\)/);
+  // Odd and even rows both show it: a stripe must not reset the image.
+  assert.match(ruleBody(".wb-grid-row.row-even td:not(.wb-row-index)"), /background-color:\s*var\(--wb-grid-row-alt\)/);
+  // The mark is a word in the quiet colour; a column of nulls draws no boxes.
+  assert.doesNotMatch(ruleBody(".wb-null-badge"), /border:|background/);
   assert.match(nullRule, /background-image:\s*linear-gradient\(\s*var\(--wb-null-cell-tint\),\s*var\(--wb-null-cell-tint\)\s*\)/);
-  assert.doesNotMatch(nullRule, /7%, transparent/);
+  assert.doesNotMatch(nullRule, /%, transparent/);
 });
 
-test("context menus use a near-opaque tokenized menu surface in both themes", () => {
+test("context menus use one opaque menu surface in both themes", () => {
   const rootRule = ruleBody(":root");
   const darkRule = ruleBody('.mysql-workbench[data-theme="dark"]');
 
-  assert.match(rootRule, /--wb-menu-surface:\s*rgba\(255, 255, 255, 0\.98\)/);
-  assert.match(darkRule, /--wb-menu-surface:\s*rgba\(18, 18, 20, 0\.96\)/);
+  assert.match(rootRule, /--wb-menu-surface:\s*rgb\(253, 254, 253\)/);
+  assert.match(darkRule, /--wb-menu-surface:\s*rgb\(20, 25, 25\)/);
   assert.match(ruleBody(".wb-context-menu"), /background:\s*var\(--wb-menu-surface\)/);
 });
 
@@ -1325,15 +1358,9 @@ test("confirm dialog danger button binds the class the stylesheet actually style
   assert.match(ruleBody(".wb-dialog-primary.danger:hover:not(:disabled)"), /background:\s*var\(--wb-danger-control-hover\)/);
 });
 
-test("batch export keeps its pending cancel action legible while preventing duplicate requests", () => {
-  const busyRule = ruleBody(".wb-batch-transfer-actions .wb-dialog-primary.is-busy:disabled");
-
-  assert.match(batchExportDialogVue, /:class="\{ 'is-busy': batch\.cancelRequested \}"/);
-  assert.match(batchExportDialogVue, /:aria-busy="batch\.cancelRequested"/);
-  assert.match(busyRule, /background:\s*var\(--wb-accent-control-busy\)/);
-  assert.match(busyRule, /color:\s*var\(--wb-accent-control-text\)/);
-  assert.match(busyRule, /cursor:\s*wait/);
-  assert.match(busyRule, /opacity:\s*1/);
+test("batch export says that it is cancelling and takes no second request", () => {
+  assert.match(batchExportDialogVue, /:disabled="batch\.cancelRequested"\s*:aria-busy="batch\.cancelRequested"/);
+  assert.match(batchExportDialogVue, /batch\.cancelRequested \? '正在取消…' : '取消导出'/);
 });
 
 test("batch export exposes a reversible homepage-selection focus and an export-location action", () => {
@@ -1343,8 +1370,8 @@ test("batch export exposes a reversible homepage-selection focus and an export-l
   assert.match(batchExportDialogVue, /transfer\.visibleExportTables\.value/);
   assert.match(batchExportDialogVue, /transfer\.openBatchExportSavedPath/);
   assert.match(batchExportDialogVue, /打开位置/);
-  assert.match(ruleBody(".wb-batch-selection-focus"), /background:\s*color-mix/);
-  assert.match(ruleBody(".wb-batch-result-summary > .wb-batch-result-path"), /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
+  assert.match(batchExportDialogVue, /class="wb-dialog-link" :disabled="isBusy" @click="cancelHomepageSelection"/);
+  assert.match(ruleBody(".wb-dialog-outcome"), /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
 });
 
 test("database display separates icon and name colors with theme-following defaults", () => {
@@ -1480,7 +1507,7 @@ test("SQL workspace keeps canvas, chrome bands, and editor content on distinct l
   assert.match(ruleBody(".wb-sql-resize"), /background:\s*var\(--wb-chrome-surface\)/);
   assert.match(ruleBody(".wb-sql-output-tabs"), /background:\s*var\(--wb-chrome-surface\)/);
   assert.match(ruleBody(".wb-sql-library-header"), /background:\s*var\(--wb-workspace-mist-raised\)/);
-  assert.match(ruleBody('.mysql-workbench[data-theme="dark"]'), /--wb-empty-text:\s*#9299a3/);
+  assert.match(ruleBody('.mysql-workbench[data-theme="dark"]'), /--wb-empty-text:\s*#9aa29c/);
 });
 
 test("fill handle uses accent tokens and sits outside clipped cells", () => {
@@ -1523,14 +1550,17 @@ test("top-edge pane tabbar still overlaps the titlebar below the chrome controls
 test("opaque inspector and table toolbar skip the invisible backdrop blur", () => {
   const inspectorRule = ruleBody(".wb-inspector");
   const toolbarRule = ruleBody(".wb-table-toolbar");
-  // Opaque canvas tokens make a backdrop blur invisible but still costly on repaint.
-  assert.match(inspectorRule, /background:\s*var\(--wb-workspace-mist\)/);
+  // A backdrop blur over the sheet would be invisible but still costly on repaint.
+  assert.match(inspectorRule, /background:\s*transparent/);
   assert.match(toolbarRule, /background:\s*var\(--wb-workspace-mist-raised\)/);
   assert.doesNotMatch(inspectorRule, /backdrop-filter/);
   assert.doesNotMatch(toolbarRule, /backdrop-filter/);
   assert.match(inspectorRule, /isolation:\s*isolate/);
   assert.match(toolbarRule, /isolation:\s*isolate/);
-  assert.match(ruleBody(".wb-context-menu"), /backdrop-filter:\s*blur\(18px\)/);
+  // Nor does anything that floats: its surface is opaque.
+  for (const selector of [".wb-context-menu", ".wb-dialog", ".wb-dialog-overlay", ".wb-select-popover"]) {
+    assert.doesNotMatch(ruleBody(selector), /backdrop-filter:\s*blur/, selector);
+  }
 });
 
 test("collapsed sidebar toggle does not pick up macOS vibrancy titlebar tint when wallpaper is off", () => {

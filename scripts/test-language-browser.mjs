@@ -28,19 +28,19 @@ try {
   const cellText = await firstCell.innerText();
   await page.evaluate(() => { window.languageSwitchSentinel = "same-document"; });
   await page.locator("#wb-topbar-sidebar-actions .wb-topbar-collapse-btn").click();
-  await page.locator(".wb-activity-rail-bottom .wb-activity-rail-btn").first().click();
+  await page.locator('[data-wb-rail-id="settings"]').click();
   const settings = page.locator(".wb-sidebar-settings-sheet");
   const language = settings.locator("[data-language-selector]");
-  await language.getByRole("button", { name: "简体中文", exact: true }).click();
+  await language.getByRole("radio", { name: "简体中文", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.lang === "zh-CN");
-  assert.equal(await language.getByRole("button", { name: "简体中文", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await language.getByRole("radio", { name: "简体中文", exact: true }).getAttribute("aria-checked"), "true");
   assert.deepEqual(await readDataCells(), dataCells, "database content must not be translated");
   assert.equal(await firstCell.innerText(), cellText);
   await page.screenshot({ path: `${output}/chinese.png` });
-  const traditional = language.getByRole("button", { name: "繁體中文（台灣）", exact: true });
+  const traditional = language.getByRole("radio", { name: "繁體中文", exact: true });
   await traditional.click();
   await page.waitForFunction(() => document.documentElement.lang === "zh-TW");
-  assert.equal(await traditional.getAttribute("aria-pressed"), "true");
+  assert.equal(await traditional.getAttribute("aria-checked"), "true");
   assert.equal(await page.evaluate(() => localStorage.getItem("dbscout_language")), "zh-TW");
   assert.equal(await page.evaluate(() => window.languageSwitchSentinel), "same-document");
   assert.deepEqual(await readDataCells(), dataCells, "Taiwan locale must not convert database values");
@@ -48,7 +48,7 @@ try {
   assert.equal(await settings.getByText("欄位備註", { exact: true }).count(), 1);
   const checkLanguageLayout = async () => {
     const groupBox = await language.boundingBox();
-    const buttons = language.getByRole("button");
+    const buttons = language.getByRole("radio");
     assert.equal(await buttons.count(), 3);
     for (const button of await buttons.all()) {
       const box = await button.boundingBox();
@@ -62,7 +62,7 @@ try {
   await checkLanguageLayout();
   await page.screenshot({ path: `${output}/traditional-taiwan-compact.png` });
   await page.setViewportSize({ width: 1440, height: 960 });
-  await language.getByRole("button", { name: "English", exact: true }).click();
+  await language.getByRole("radio", { name: "English", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.lang === "en");
   assert.equal(await page.evaluate(() => window.languageSwitchSentinel), "same-document");
   assert.equal(await page.evaluate(() => localStorage.getItem("dbscout_language")), "en");
@@ -83,16 +83,16 @@ try {
   assert.equal(await restored.locator("html").getAttribute("lang"), "zh-CN");
   assert.equal(await restored.evaluate(() => localStorage.getItem("dbscout_language")), "zh-CN");
   await restored.locator("#wb-topbar-sidebar-actions .wb-topbar-collapse-btn").click();
-  await restored.locator(".wb-activity-rail-bottom .wb-activity-rail-btn").first().click();
-  await restored.locator(".wb-sidebar-settings-sheet").getByRole("button", { name: "English", exact: true }).click();
+  await restored.locator('[data-wb-rail-id="settings"]').click();
+  await restored.locator(".wb-sidebar-settings-sheet").getByRole("radio", { name: "English", exact: true }).click();
   await restored.reload();
   await restored.locator(".mysql-workbench").waitFor();
   assert.equal(await restored.locator("html").getAttribute("lang"), "en", "explicit choice overrides legacy preferences");
-  if (!await restored.locator(".wb-activity-rail-bottom .wb-activity-rail-btn").first().isVisible()) {
+  if (!await restored.locator('[data-wb-rail-id="settings"]').isVisible()) {
     await restored.locator("#wb-topbar-sidebar-actions .wb-topbar-collapse-btn").click();
   }
-  await restored.locator(".wb-activity-rail-bottom .wb-activity-rail-btn").first().click();
-  const twButton = restored.locator("[data-language-selector]").getByRole("button", { name: "繁體中文（台灣）", exact: true });
+  await restored.locator('[data-wb-rail-id="settings"]').click();
+  const twButton = restored.locator("[data-language-selector]").getByRole("radio", { name: "繁體中文", exact: true });
   await twButton.focus();
   await restored.keyboard.press("Enter");
   await restored.waitForFunction(() => document.documentElement.lang === "zh-TW");

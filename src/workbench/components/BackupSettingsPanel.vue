@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { FolderOpen, HardDrive, History, Trash2, UserRound } from "lucide-vue-next";
+import { FolderOpen, Trash2 } from "lucide-vue-next";
 
 import BackupNumberInput from "./BackupNumberInput.vue";
 import { t } from "../i18n/index.js";
@@ -203,11 +203,8 @@ async function onLogout() {
     <div class="wb-backup-settings-scroll">
       <section class="wb-backup-settings-section" aria-labelledby="wb-backup-settings-storage">
         <header class="wb-backup-settings-head">
-          <span class="wb-backup-settings-icon"><HardDrive :size="16" aria-hidden="true" /></span>
-          <div>
-            <h3 id="wb-backup-settings-storage">{{ t('m_6d8627b2f68e') }}</h3>
-            <p>{{ t('m_0d76d263a7c9') }}</p>
-          </div>
+          <h3 id="wb-backup-settings-storage">{{ t('m_6d8627b2f68e') }}</h3>
+          <p>{{ t('m_0d76d263a7c9') }}</p>
         </header>
         <div class="wb-backup-storage-control">
           <code class="wb-backup-storage-path" :title="storageDirDisplay">{{ storageDirDisplay }}</code>
@@ -220,11 +217,8 @@ async function onLogout() {
 
       <section class="wb-backup-settings-section" aria-labelledby="wb-backup-settings-history">
         <header class="wb-backup-settings-head">
-          <span class="wb-backup-settings-icon"><History :size="16" aria-hidden="true" /></span>
-          <div>
-            <h3 id="wb-backup-settings-history">{{ t('m_7bf9d4a5d756') }}</h3>
-            <p>{{ t('backup.settings.historyDescription') }}</p>
-          </div>
+          <h3 id="wb-backup-settings-history">{{ t('m_7bf9d4a5d756') }}</h3>
+          <p>{{ t('backup.settings.historyDescription') }}</p>
         </header>
         <div class="wb-backup-config-fields">
           <label class="wb-backup-config-field">
@@ -245,7 +239,7 @@ async function onLogout() {
             <span class="wb-backup-config-input">
               <button
                 type="button"
-                class="wb-backup-action-danger wb-backup-icon-text"
+                class="wb-backup-icon-text"
                 :disabled="busy.listing || busy.deleting"
                 :title="t('m_492827885e5c')"
                 @click="onClearAuditLogs"
@@ -258,11 +252,8 @@ async function onLogout() {
 
       <section class="wb-backup-settings-section wb-account-section" aria-labelledby="wb-backup-settings-account">
         <header class="wb-backup-settings-head">
-          <span class="wb-backup-settings-icon"><UserRound :size="16" aria-hidden="true" /></span>
-          <div>
-            <h3 id="wb-backup-settings-account">{{ t('m_082edb693d65') }}</h3>
-            <p>{{ t('m_a7ef24167da2') }} {{ t('backup.settings.accountImmediate') }}</p>
-          </div>
+          <h3 id="wb-backup-settings-account">{{ t('m_082edb693d65') }}</h3>
+          <p>{{ t('m_a7ef24167da2') }} {{ t('backup.settings.accountImmediate') }}</p>
         </header>
 
         <div class="wb-backup-config-fields">
@@ -291,7 +282,6 @@ async function onLogout() {
             </div>
             <button
               type="button"
-              class="wb-backup-action-danger"
               :disabled="accountBusy.loggingOut"
               @click="onLogout"
             >{{ accountBusy.loggingOut ? t('m_4803e2da0873') : t('m_3ab8cc15939f') }}</button>
@@ -318,13 +308,13 @@ async function onLogout() {
                 :aria-label="t('m_7a1e2b964b67')"
               />
             </label>
-            <p v-if="accountError" class="wb-dialog-error">{{ accountError }}</p>
+            <p v-if="accountError" class="wb-dialog-hint is-problem" role="alert">{{ accountError }}</p>
             <div class="wb-account-actions">
               <p class="wb-account-hint">{{ t('m_e7c4c138ba05') }}</p>
               <button type="button" :disabled="accountBusy.registering" @click="onRegister">
                 {{ accountBusy.registering ? t('m_0debc065262a') : t('m_c4fb62202bad') }}
               </button>
-              <button type="button" class="wb-dialog-primary" :disabled="accountBusy.loggingIn" @click="onLogin">
+              <button type="button" :disabled="accountBusy.loggingIn" @click="onLogin">
                 {{ accountBusy.loggingIn ? t('m_3f06ed8f8c38') : t('m_1e2df9c3075a') }}
               </button>
             </div>
@@ -333,8 +323,8 @@ async function onLogout() {
       </section>
     </div>
 
-    <footer class="wb-backup-settings-footer" :data-dirty="isDirty">
-      <span class="wb-backup-settings-state" role="status">
+    <footer class="wb-dialog-actions">
+      <span class="wb-dialog-summary" role="status">
         {{ isDirty ? t('backup.settings.unsaved') : t('backup.settings.upToDate') }}
       </span>
       <button type="button" :disabled="!isDirty || busy.savingConfig" @click="onDiscard">{{ t('backup.settings.discard') }}</button>

@@ -126,21 +126,13 @@ async function removeTemplate(template) {
 
 <template>
   <section class="wb-sync-templates" :aria-label="t('m_448d0a3b96e8')">
-    <header class="wb-sync-templates-head">
-      <div class="wb-database-sync-section-title">
-        <strong>{{ t('m_448d0a3b96e8') }}</strong>
-        <span v-if="templates.length">{{ templates.length }}</span>
-      </div>
-      <span class="wb-sync-templates-tip">{{ t('m_bccf3c6aea09') }}</span>
-    </header>
+    <div class="wb-dialog-section-head">
+      <strong>{{ t('m_448d0a3b96e8') }}</strong>
+      <span>{{ t('m_bccf3c6aea09') }}</span>
+    </div>
 
-    <ul v-if="templates.length" class="wb-sync-templates-list">
-      <li
-        v-for="template in templates"
-        :key="template.id"
-        class="wb-sync-template-row"
-        :class="{ 'is-enabled': isEnabled(template.id) }"
-      >
+    <ul v-if="templates.length" class="wb-dialog-list">
+      <li v-for="template in templates" :key="template.id" class="wb-dialog-row">
         <input
           v-if="renamingId === template.id"
           ref="renameInput"
@@ -162,29 +154,44 @@ async function removeTemplate(template) {
               :aria-label="`启用模板 ${template.name}`"
               @change="toggleTemplate(template.id, $event)"
             />
-            <span class="wb-sync-template-name">{{ template.name }}</span>
-            <span class="wb-sync-template-count">{{ template.tables.length }} {{ t('m_c35f80840b4b') }}</span>
+            <span class="wb-dialog-row-name">{{ template.name }}</span>
+            <span class="wb-dialog-row-note">{{ template.tables.length }} {{ t('m_c35f80840b4b') }}</span>
           </label>
           <span class="wb-sync-template-actions">
             <button
               type="button"
+              class="wb-dialog-icon-button"
               :title="t('m_ea226f8cf662')"
+              :aria-label="t('m_ea226f8cf662')"
               :disabled="busy || !effectiveCount"
               @click="updateTemplate(template)"
             >
-              <RefreshCw :size="12" />
+              <RefreshCw :size="12" aria-hidden="true" />
             </button>
-            <button type="button" :title="t('m_0d0cbac2eee5')" :disabled="busy" @click="startRename(template)">
-              <Pencil :size="12" />
+            <button
+              type="button"
+              class="wb-dialog-icon-button"
+              :title="t('m_0d0cbac2eee5')"
+              :aria-label="t('m_0d0cbac2eee5')"
+              :disabled="busy"
+              @click="startRename(template)"
+            >
+              <Pencil :size="12" aria-hidden="true" />
             </button>
-            <button type="button" class="is-danger" :title="t('m_f5a3ec56b46f')" :disabled="busy" @click="removeTemplate(template)">
-              <Trash2 :size="12" />
+            <button
+              type="button"
+              class="wb-dialog-icon-button"
+              :title="t('m_f5a3ec56b46f')"
+              :aria-label="t('m_f5a3ec56b46f')"
+              :disabled="busy"
+              @click="removeTemplate(template)"
+            >
+              <Trash2 :size="12" aria-hidden="true" />
             </button>
           </span>
         </template>
       </li>
     </ul>
-    <p v-else class="wb-sync-templates-empty">{{ t('m_c7b0c455d999') }}</p>
 
     <form class="wb-sync-template-save" @submit.prevent="saveTemplate">
       <input
@@ -197,6 +204,7 @@ async function removeTemplate(template) {
       />
       <button type="submit" :disabled="!canSave" :title="saveButtonTitle">{{ t('m_741b2a592561') }}</button>
     </form>
-    <p v-if="feedback" class="wb-sync-template-feedback" :class="{ 'is-error': feedbackIsError }">{{ feedback }}</p>
+    <p v-if="feedback" class="wb-dialog-hint" :class="{ 'is-problem': feedbackIsError }" role="status">{{ feedback }}</p>
+    <p v-else-if="!templates.length" class="wb-dialog-hint">{{ t('m_c7b0c455d999') }}</p>
   </section>
 </template>

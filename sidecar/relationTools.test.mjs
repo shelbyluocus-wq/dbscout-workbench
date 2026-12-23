@@ -52,3 +52,16 @@ test("history is opt-in, rare-branch preview offsets are bounded and code cursor
   assert.equal(preview.safeParse({ ...scope, draft, sampleOffset: -1 }).success, false);
   assert.equal(preview.safeParse({ ...scope, draft: { ...draft, parser: { type: "keys", delimiter: ";" } } }).success, false);
 });
+
+test("a rule preview can page through the source without saving", async () => {
+  const { registrations, requests } = tools();
+  const { config, handler } = registrations.get("preview_relation_rule");
+  const input = { connectionId: "c", database: "db", draft: { sourceTable: "rewards", sourceColumn: "items", targetTable: "goods", targetColumn: "id", evidence: "source" } };
+  await handler(config.inputSchema.parse(input));
+  await handler(config.inputSchema.parse({ ...input, testPage: { offset: 200 } }));
+  assert.deepEqual(requests.map(({ func }) => func), ["preview_relation_rule", "test_relation_rule_page"]);
+  assert.equal(requests[0].args.sampleOffset, 0);
+  assert.equal(requests[1].args.offset, 200);
+  assert.equal(requests[1].args.limit, 50);
+  assert.equal("testPage" in requests[1].args, false);
+});

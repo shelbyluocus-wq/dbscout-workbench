@@ -192,7 +192,7 @@ test("homepage table favorites use aligned accessible star controls", () => {
   assert.match(tableList, /@click\.stop="toggleFavorite\(table\)"/);
   assert.match(styles, /\.wb-dbhome-object-name\s*\{[^}]*gap:\s*4px/s);
   assert.match(styles, /\.wb-dbhome-favorite-button\s*\{[^}]*flex:\s*0 0 26px[^}]*height:\s*28px[^}]*place-items:\s*center/s);
-  assert.match(styles, /\.wb-dbhome-favorite-button\.is-favorite\s*\{[^}]*color:\s*var\(--wb-warning-text\)/s);
+  assert.match(styles, /\.wb-dbhome-favorite-button\.is-favorite\s*\{[^}]*color:\s*var\(--wb-accent-strong\)/s);
   // Unstarred tables reveal the star on row hover/selection; favorites always show it.
   assert.match(styles, /\.wb-dbhome-favorite-button\s*\{[^}]*opacity:\s*0;/s);
   assert.match(styles, /\.wb-dbhome-object-row:hover \.wb-dbhome-favorite-button,[\s\S]*?\.wb-dbhome-favorite-button\.is-favorite,[\s\S]*?\{\s*opacity:\s*1;/);

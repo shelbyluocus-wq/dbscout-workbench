@@ -58,6 +58,9 @@ export function useTableSession(
   const currentRequestByTab = new Map();
   const currentNextRequestByTab = new Map();
   const pendingPageRequestByTab = new Map();
+  // Only the last acknowledged append can supply a seek position. Never
+  // derive it from an arbitrary grid row (it could be an unsaved insert).
+  const continuations = new WeakMap();
   const currentTotalRequestByTab = new Map();
   const currentSearchJobByTab = new Map();
   const openingRequestsByTab = new Map();
@@ -1025,24 +1028,43 @@ export function useTableSession(
           ? REQUEST_PAGE_SIZE - loadedRowCount
           : REQUEST_PAGE_SIZE;
         const nextPage = Math.floor(loadedRowCount / REQUEST_PAGE_SIZE) + 1;
+        const request = buildPageRequest(tab, nextPage, {
+          includeFilter: usesBackendFilter(tab),
+          pageSize: nextPageSize,
+          offset: windowOffset + loadedRowCount,
+        });
+        const previous = continuations.get(tab);
+        const args = { sessionId: tab.sessionId, request };
+        if (previous && !request.sort && !request.filter
+            && previous.sessionId === tab.sessionId && previous.offset === request.offset
+            && previous.store === tab.rowStore && previous.generation === tab.rowStore.generation
+            && tab.primaryKeys?.length === 1 && tab.primaryKeys[0] === previous.key.column
+            && tabRows(tab).at(-1)?.[previous.key.column] === previous.key.value) {
+          args.afterPrimaryKey = previous.key;
+        }
         const payload = await measureAsync(
           "table.fetchMore.invoke",
-          () => invokeWorkbench("fetch_table_page", {
-            sessionId: tab.sessionId,
-            request: buildPageRequest(tab, nextPage, {
-              includeFilter: usesBackendFilter(tab),
-              pageSize: nextPageSize,
-              offset: windowOffset + loadedRowCount,
-            }),
-          }),
-          { tableName: tab.tableName, page: nextPage, offset: windowOffset + loadedRowCount },
+          () => invokeWorkbench("fetch_table_page", args),
+          { tableName: tab.tableName, page: nextPage, offset: request.offset },
         );
         if (!isCurrentTabRequest(tab.id, requestToken)) return false;
         appendTabPage(workspace, tab.id, payload);
+        continuations.delete(tab);
+        const keys = payload.primaryKeys ?? payload.primary_keys;
+        const column = keys?.length === 1 ? keys[0] : null;
+        const value = column && payload.rows?.at(-1)?.[column];
+        // Keep integer strings intact, including BIGINTs above 2^53.
+        if (!request.sort && !request.filter && payload.hasMore !== false
+            && typeof value === "string" && /^-?\d{1,20}$/.test(value)) {
+          continuations.set(tab, {
+            key: { column, value }, sessionId: tab.sessionId,
+            offset: request.offset + payload.rows.length,
+            store: tab.rowStore, generation: tab.rowStore.generation,
+          });
+        }
         if (tabRowCount(tab) >= REQUEST_PAGE_SIZE) tab.pageSize = REQUEST_PAGE_SIZE;
         markPerf("table.page.appended", { tableName: tab.tableName, rows: tabRowCount(tab), totalRows: tab.totalRows || 0 });
         sampleNextFrame("table.append-grid-frame", { tableName: tab.tableName, rows: tabRowCount(tab), columns: tab.columns?.length || 0 });
-        tab.primaryKeys = payload.primaryKeys || tab.primaryKeys || [];
         tab.loadMoreError = null;
         const msg = tableStatusLabel(tab);
         if (setStatus) setStatus(msg);

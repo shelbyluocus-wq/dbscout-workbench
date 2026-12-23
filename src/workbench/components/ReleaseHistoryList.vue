@@ -10,40 +10,37 @@ import { historyTitle } from "../utils/releaseHistoryFormat.js";
 defineProps({
   entries: { type: Array, required: true },
   selectedId: { type: String, default: "" },
-  compact: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["select"]);
 const ICONS = Object.freeze({ release: Rocket, build: Package, svn: FolderGit2 });
-const TONES = Object.freeze({ done: "is-success", failed: "is-danger", abandoned: "is-warning", cancelled: "is-quiet" });
+
+function outcome(entry) {
+  return [entry.demo ? t("releaseFlow.history.demo") : "", t(`releaseFlow.history.outcome.${entry.outcome}`)].filter(Boolean).join(" · ");
+}
 </script>
 
 <template>
-  <ul class="wb-rf-list wb-rf-history-list" :class="{ 'is-compact': compact }">
+  <ul class="wb-dialog-list wb-rf-history-list">
     <li v-for="entry in entries" :key="entry.id">
       <button
         type="button"
-        class="wb-rf-history-row"
+        class="wb-dialog-row is-two-line wb-rf-history-row"
+        :class="{ 'is-chosen': entry.id === selectedId }"
         :data-history-id="entry.id"
         :aria-current="entry.id === selectedId ? 'true' : undefined"
         @click="emit('select', entry.id)"
       >
-        <span class="wb-rf-history-icon" aria-hidden="true"><component :is="ICONS[entry.kind] || Rocket" :size="15" /></span>
-        <span class="wb-rf-history-main">
-          <span class="wb-rf-history-title">
-            <strong>{{ entry.platformName || t('releaseFlow.history.noPlatform') }}</strong>
-            <span>{{ historyTitle(entry) }}</span>
-          </span>
-          <span class="wb-rf-history-meta">
+        <span class="wb-rf-status"><component :is="ICONS[entry.kind] || Rocket" :size="15" aria-hidden="true" /></span>
+        <span class="wb-dialog-row-lines">
+          <span class="wb-dialog-row-name">{{ entry.platformName || t('releaseFlow.history.noPlatform') }} · {{ historyTitle(entry) }}</span>
+          <span class="wb-dialog-row-note">
             {{ formatDateTime(entry.finishedAt) }}
             <template v-if="entry.startedAt && entry.finishedAt > entry.startedAt"> · {{ formatReleaseDuration(entry.finishedAt - entry.startedAt) }}</template>
             <template v-if="entry.stats?.warnings"> · {{ t('releaseFlow.history.warnings', { count: entry.stats.warnings }) }}</template>
           </span>
         </span>
-        <span class="wb-rf-history-tags">
-          <span v-if="entry.demo" class="wb-rf-chip is-quiet">{{ t('releaseFlow.history.demo') }}</span>
-          <span class="wb-rf-chip" :class="TONES[entry.outcome]">{{ t(`releaseFlow.history.outcome.${entry.outcome}`) }}</span>
-        </span>
+        <span class="wb-rf-mark" :class="{ 'is-danger': entry.outcome === 'failed' }">{{ outcome(entry) }}</span>
       </button>
     </li>
   </ul>

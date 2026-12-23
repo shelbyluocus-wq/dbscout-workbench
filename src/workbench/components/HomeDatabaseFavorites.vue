@@ -1,8 +1,10 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, unref, watch } from "vue";
-import { Check, Keyboard, Pin, Plus, Search, Trash2, X } from "lucide-vue-next";
+import { Keyboard, Pin, Plus, Star, X } from "lucide-vue-next";
 import { DefaultDatabaseIcon as Database } from "./DefaultDatabaseIcon.js";
+import DialogHeader from "./DialogHeader.vue";
+import DialogSearch from "./DialogSearch.vue";
 
 import { useAliases } from "../composables/aliasStore.js";
 import { useEscClose } from "../composables/useEscClose.js";
@@ -373,10 +375,7 @@ defineExpose({ show, hide, toggle, scheduleHide });
       @focusout="scheduleHide"
       @keydown="onPanelKeydown"
     >
-      <header class="wb-home-favorites-header">
-        <span>{{ t('m_b2772946e700') }}</span>
-        <small>{{ t('m_e4f1d2269712') }}</small>
-      </header>
+      <h3 class="wb-home-favorites-header">{{ t('m_b2772946e700') }}</h3>
 
       <div v-if="favorites.length" class="wb-home-favorites-list">
         <div
@@ -393,7 +392,7 @@ defineExpose({ show, hide, toggle, scheduleHide });
             :title="`${displayedConnectionLabel(entry.connectionId)} / ${entry.database}`"
             @click="openFavorite(entry)"
           >
-            <span class="wb-home-favorite-db-icon" aria-hidden="true"><Database :size="15" /></span>
+            <Database :size="15" aria-hidden="true" />
             <span class="wb-home-favorite-copy">
               <strong>{{ displayedDatabaseLabel(entry) }}</strong>
               <small>{{ displayedConnectionLabel(entry.connectionId) }}</small>
@@ -404,29 +403,31 @@ defineExpose({ show, hide, toggle, scheduleHide });
           </button>
           <button
             type="button"
-            class="wb-home-favorite-rail"
+            class="wb-home-favorite-action wb-home-favorite-rail"
+            :class="{ 'is-set': entry.rail }"
             :aria-pressed="Boolean(entry.rail)"
             :title="t(entry.rail ? 'railDatabase.unpin' : 'railDatabase.pin')"
             :aria-label="t(entry.rail ? 'railDatabase.unpin' : 'railDatabase.pin')"
             @click="context?.setRail?.({ connectionId: entry.connectionId, database: entry.database, rail: !entry.rail })"
-          ><Pin :size="15" :fill="entry.rail ? 'currentColor' : 'none'" aria-hidden="true" /></button>
+          ><Pin :size="14" :fill="entry.rail ? 'currentColor' : 'none'" aria-hidden="true" /></button>
           <button
             type="button"
-            class="wb-home-favorite-shortcut"
+            class="wb-home-favorite-action"
+            :class="{ 'is-set': entry.shortcut }"
             :title="entry.shortcut ? `修改快捷键 ${entry.shortcut}` : t('m_cc90d49bb5ea')"
             :aria-label="entry.shortcut ? `修改 ${displayedDatabaseLabel(entry)} 的快捷键` : `设置 ${displayedDatabaseLabel(entry)} 的快捷键`"
             @click="beginShortcutCapture(entry)"
           >
             <kbd v-if="entry.shortcut">{{ entry.shortcut }}</kbd>
-            <Keyboard v-else :size="15" aria-hidden="true" />
+            <Keyboard v-else :size="14" aria-hidden="true" />
           </button>
           <button
             type="button"
-            class="wb-home-favorite-remove"
+            class="wb-home-favorite-action"
             :aria-label="`移除收藏 ${displayedDatabaseLabel(entry)}`"
             :title="t('m_179c8a7b4e98')"
             @click="removeFavorite(entry)"
-          ><Trash2 :size="14" aria-hidden="true" /></button>
+          ><X :size="14" aria-hidden="true" /></button>
 
           <div
             v-if="shortcutTargetKey === entryKey(entry)"
@@ -436,132 +437,89 @@ defineExpose({ show, hide, toggle, scheduleHide });
             data-wb-shortcut-capture="true"
             @keydown="captureShortcut(entry, $event)"
           >
-            <span><Keyboard :size="14" aria-hidden="true" />{{ t('m_2eb8242117e2') }}</span>
-            <button v-if="entry.shortcut" type="button" @click="clearShortcut(entry)">{{ t('m_bce2377283c2') }}</button>
-            <button type="button" @click="cancelShortcutCapture">{{ t('m_2cd0f3be8738') }}</button>
+            <span>{{ t('m_2eb8242117e2') }}</span>
+            <button v-if="entry.shortcut" type="button" class="wb-dialog-text-button" @click="clearShortcut(entry)">{{ t('m_bce2377283c2') }}</button>
+            <button type="button" class="wb-dialog-text-button" @click="cancelShortcutCapture">{{ t('m_2cd0f3be8738') }}</button>
             <small v-if="shortcutError">{{ shortcutError }}</small>
           </div>
         </div>
       </div>
 
       <div v-else class="wb-home-favorites-empty">
-        <span class="wb-home-favorites-empty-icon" aria-hidden="true"><Database :size="20" /></span>
         <strong>{{ t('m_6d17ac1d6abe') }}</strong>
         <small>{{ t('m_476bb2e3992e') }}</small>
       </div>
 
-      <button
-        v-if="canQuickFavoriteCurrent"
-        type="button"
-        class="wb-home-favorites-quick-add"
-        role="menuitem"
-        @click="quickFavoriteCurrent"
-      >
-        <Plus :size="15" aria-hidden="true" />
-        <span>{{ t('favorites.addCurrent', { database: currentDatabaseDisplayLabel }) }}</span>
-      </button>
-
-      <button type="button" class="wb-home-favorites-add" role="menuitem" @click="openPicker">
-        <Plus :size="15" aria-hidden="true" />
-        <span>{{ favorites.length ? t('m_4bc747d7b2ad') : t('m_a04bbc820041') }}</span>
-      </button>
+      <div class="wb-home-favorites-more">
+        <button v-if="canQuickFavoriteCurrent" type="button" class="wb-home-favorites-add wb-home-favorites-quick-add" role="menuitem" @click="quickFavoriteCurrent">
+          <Star :size="15" aria-hidden="true" />
+          <span>{{ t('favorites.addCurrent', { database: currentDatabaseDisplayLabel }) }}</span>
+        </button>
+        <button type="button" class="wb-home-favorites-add" role="menuitem" @click="openPicker">
+          <Plus :size="15" aria-hidden="true" />
+          <span>{{ favorites.length ? t('m_4bc747d7b2ad') : t('m_a04bbc820041') }}</span>
+        </button>
+      </div>
     </section>
 
-    <div
-      v-if="pickerOpen"
-      class="wb-home-favorite-picker-overlay wb-floating-themed"
-      :data-theme="theme"
-    >
-      <section ref="pickerDialogRef" class="wb-home-favorite-picker" role="dialog" aria-modal="true" aria-labelledby="wb-home-favorite-picker-title" tabindex="-1">
-        <header class="wb-home-favorite-picker-header">
-          <div>
-            <strong id="wb-home-favorite-picker-title">{{ t('m_b2772946e700') }}</strong>
-            <small>{{ t('m_448853913ebd') }}</small>
-          </div>
-          <button type="button" :aria-label="t('m_3fd47edce45b')" @click="closePicker()"><X :size="17" aria-hidden="true" /></button>
-        </header>
+    <div v-if="pickerOpen" class="wb-dialog-overlay wb-floating-themed" :data-theme="theme">
+      <section ref="pickerDialogRef" class="wb-dialog is-stacked wb-home-favorite-picker" role="dialog" aria-modal="true" aria-labelledby="wb-home-favorite-picker-title" tabindex="-1">
+        <DialogHeader title-id="wb-home-favorite-picker-title" :title="t('m_b2772946e700')" :caption="t('m_448853913ebd')" @close="closePicker()" />
 
-        <div v-if="connectedConnections.length" class="wb-home-favorite-picker-body">
-          <nav class="wb-home-favorite-connections" :aria-label="t('m_afc6c5fa1cc6')">
+        <div v-if="connectedConnections.length" class="wb-dialog-columns">
+          <nav class="wb-dialog-list" :aria-label="t('m_afc6c5fa1cc6')">
             <button
               v-for="connection in connectedConnections"
               :key="connection.id"
               type="button"
-              :class="{ 'is-selected': String(connection.id) === pickerConnectionId }"
+              class="wb-dialog-row is-two-line"
+              :class="{ 'is-chosen': String(connection.id) === pickerConnectionId }"
+              :aria-pressed="String(connection.id) === pickerConnectionId"
               @click="selectPickerConnection(connection.id)"
             >
-              <span class="wb-home-favorite-engine">{{ engineLabel(connection) }}</span>
-              <span class="wb-home-favorite-connection-copy">
-                <strong>{{ displayedConnectionLabel(connection.id) }}</strong>
-                <small>{{ connection.host }}:{{ connection.port }}</small>
+              <span class="wb-dialog-row-lines">
+                <span class="wb-dialog-row-name">{{ displayedConnectionLabel(connection.id) }}</span>
+                <span class="wb-dialog-row-note">{{ engineLabel(connection) }} · {{ connection.host }}:{{ connection.port }}</span>
               </span>
-              <span class="wb-home-favorite-count">{{ connectionDatabaseCount(connection.id) }}</span>
+              <span v-if="connectionDatabaseCount(connection.id)" class="wb-dialog-count">{{ connectionDatabaseCount(connection.id) }}</span>
             </button>
           </nav>
 
-          <section class="wb-home-favorite-databases" :aria-label="t('m_0c97af60e950')">
-            <header>
-              <div>
-                <strong>{{ displayedConnectionLabel(pickerConnectionId) }}</strong>
-                <small>{{ selectedConnection ? engineLabel(selectedConnection) : "" }}</small>
-              </div>
-              <label class="wb-home-favorite-search">
-                <Search :size="14" aria-hidden="true" />
-                <input
-                  ref="pickerSearchRef"
-                  v-model="pickerQuery"
-                  type="search"
-                  autocomplete="off"
-                  :placeholder="t('m_09c6ab25139a')"
-                  :aria-label="t('m_09c6ab25139a')"
-                />
-              </label>
-            </header>
-
-            <div v-if="pickerLoading && !pickerDatabaseRows.length" class="wb-home-favorite-picker-status">{{ t('m_ad78b6232786') }}</div>
-            <div v-else-if="databaseFetchErrors[pickerConnectionId]" class="wb-home-favorite-picker-status is-error">
-              {{ databaseFetchErrors[pickerConnectionId].message || t('m_503077568da6') }}
-            </div>
-            <div v-else-if="pickerDatabaseRows.length" class="wb-home-favorite-database-list" role="listbox" :aria-label="t('m_7d5d498a63e8')">
+          <section class="wb-dialog-column" :aria-label="t('m_0c97af60e950')">
+            <DialogSearch ref="pickerSearchRef" v-model="pickerQuery" class="wb-home-favorite-search" :placeholder="t('m_09c6ab25139a')" :aria-label="t('m_09c6ab25139a')" />
+            <div v-if="pickerDatabaseRows.length && !databaseFetchErrors[pickerConnectionId]" class="wb-dialog-list" role="listbox" :aria-label="t('m_7d5d498a63e8')">
               <button
                 v-for="row in pickerDatabaseRows"
                 :key="row.database"
                 type="button"
+                class="wb-dialog-row"
                 role="option"
                 :aria-selected="row.database === pickerDatabase ? 'true' : 'false'"
                 :disabled="row.favorite"
-                :class="{ 'is-selected': row.database === pickerDatabase, 'is-favorite': row.favorite }"
+                :class="{ 'is-chosen': row.database === pickerDatabase }"
                 @click="selectPickerDatabase(row)"
                 @dblclick="selectPickerDatabase(row); confirmPicker()"
               >
-                <Database :size="15" aria-hidden="true" />
-                <span>
-                  <strong>{{ row.label }}</strong>
-                  <small v-if="row.label !== row.database">{{ row.database }}</small>
-                </span>
-                <em v-if="row.favorite"><Check :size="13" aria-hidden="true" />{{ t('m_471dd4d7f869') }}</em>
+                <Database :size="14" aria-hidden="true" />
+                <span class="wb-dialog-row-name">{{ row.label }}</span>
+                <span v-if="row.favorite" class="wb-dialog-row-note">{{ t('m_471dd4d7f869') }}</span>
+                <span v-else-if="row.label !== row.database" class="wb-dialog-row-note">{{ row.database }}</span>
               </button>
             </div>
-            <div v-else class="wb-home-favorite-picker-status">
-              {{ pickerQuery ? t('m_de811daa9218') : t('m_5de336bcef14') }}
+            <div v-else class="wb-dialog-list">
+              <p v-if="databaseFetchErrors[pickerConnectionId]" class="wb-dialog-empty is-problem" role="alert">{{ databaseFetchErrors[pickerConnectionId].message || t('m_503077568da6') }}</p>
+              <p v-else class="wb-dialog-empty">{{ pickerLoading ? t('m_ad78b6232786') : pickerQuery ? t('m_de811daa9218') : t('m_5de336bcef14') }}</p>
             </div>
           </section>
         </div>
 
-        <div v-else class="wb-home-favorite-picker-empty">
-          <Database :size="24" aria-hidden="true" />
-          <strong>{{ t('m_5b36b9797749') }}</strong>
-          <span>{{ t('m_3bdea090f4db') }}</span>
+        <div v-else class="wb-dialog-body">
+          <p class="wb-dialog-empty">{{ t('m_5b36b9797749') }}<small>{{ t('m_3bdea090f4db') }}</small></p>
         </div>
 
-        <footer class="wb-home-favorite-picker-footer">
-          <span v-if="pickerDatabase"> {{ t('m_09f7fef95e4e') }} <strong>{{ databaseLabel(pickerConnectionId, pickerDatabase) || pickerDatabase }}</strong>
-          </span>
-          <span v-else>{{ t('m_8f92a3c01b95') }}</span>
-          <div>
-            <button type="button" @click="closePicker()">{{ t('m_2cd0f3be8738') }}</button>
-            <button type="button" class="is-primary" :disabled="!canAddSelection" @click="confirmPicker">{{ t('m_6cc691884fe7') }}</button>
-          </div>
+        <footer class="wb-dialog-actions">
+          <button type="button" @click="closePicker()">{{ t('m_2cd0f3be8738') }}</button>
+          <button type="button" class="wb-dialog-primary" :disabled="!canAddSelection" @click="confirmPicker">{{ t('m_6cc691884fe7') }}</button>
         </footer>
       </section>
     </div>

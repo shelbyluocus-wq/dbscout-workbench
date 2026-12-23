@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import {
-  createWallpaperState, decodeWallpaperFile, normalizeWallpaperSettings, validateWallpaperFile, wallpaperContentVeil,
-  WALLPAPERS, WALLPAPER_FRAME_VEIL, WALLPAPER_MIN_VEIL, WALLPAPER_APPEARANCES, WALLPAPER_DEFAULTS, WALLPAPER_LIMITS, WALLPAPER_STORAGE_KEY,
+  createWallpaperState, decodeWallpaperFile, normalizeWallpaperSettings, validateWallpaperFile, wallpaperContentVeil, wallpaperSettingsFrom,
+  WALLPAPERS, WALLPAPER_FRAME_VEIL, WALLPAPER_MIN_VEIL, WALLPAPER_APPEARANCES, WALLPAPER_DEFAULTS, WALLPAPER_LIMITS, WALLPAPER_PAIR, WALLPAPER_STORAGE_KEY,
 } from "./wallpaperState.js";
 import { createWallpaperStorage } from "./wallpaperStorage.js";
 
@@ -57,7 +57,7 @@ function storageEvent(target) {
 
 test("registry, defaults and bounded settings contract", () => {
   assert.deepEqual(WALLPAPERS.map(({ id, suits }) => `${suits}:${id}`), [
-    "light:mist-ridges", "light:frost-folds", ":dune-dawn", ":ocean-clouds",
+    "light:snow-coat", "dark:night-coat", "light:mist-ridges", "light:frost-folds", ":dune-dawn", ":ocean-clouds",
     "dark:night-ridges", "dark:indigo-folds", "dark:dune-night", ":night-launch", ":silent-orbits", ":planet-dawn",
     ":dune-sphere", ":rose-quartz",
   ]);
@@ -77,8 +77,8 @@ test("registry, defaults and bounded settings contract", () => {
   }
   assert.equal(WALLPAPERS.find(({ id }) => id === WALLPAPER_DEFAULTS.light.id).pair, WALLPAPER_DEFAULTS.dark.id);
   assert.deepEqual(WALLPAPER_DEFAULTS, {
-    light: { id: "frost-folds", visibility: 1, blur: 0 },
-    dark: { id: "indigo-folds", visibility: 0.48, blur: 0 },
+    light: { id: "snow-coat", visibility: 1, blur: 0 },
+    dark: { id: "night-coat", visibility: 1, blur: 0 },
     ...SHARED_DEFAULTS,
   });
   assert.deepEqual(normalizeWallpaperSettings(null), WALLPAPER_DEFAULTS);
@@ -109,6 +109,94 @@ test("previous per-appearance preferences are preserved on startup", async () =>
   await state.ready;
   assert.deepEqual(state.settings.value, saved);
   assert.deepEqual(storage.snapshot.metadata.settings, saved);
+  state.dispose();
+});
+
+const FORMER_PAIR = {
+  light: { id: "frost-folds", visibility: 1, blur: 0 }, dark: { id: "indigo-folds", visibility: 0.48, blur: 0 },
+};
+
+test("settings that still show the former recommended pair follow it to the new one", async () => {
+  const storage = memoryStorage();
+  const saved = { ...FORMER_PAIR, motion: true, scope: "frame", contentReveal: 0.8 };
+  storage.snapshot = { metadata: { settings: saved }, custom: null };
+  const { state } = fixture({ storage });
+  // From the first frame, and without writing anything by itself.
+  assert.equal(state.source.value, "/wallpapers/snow-coat.webp");
+  await state.ready;
+  assert.deepEqual(state.settings.value, {
+    light: WALLPAPER_DEFAULTS.light, dark: WALLPAPER_DEFAULTS.dark, motion: true, scope: "frame", contentReveal: 0.8,
+  });
+  assert.deepEqual(storage.snapshot.metadata.settings, saved);
+  state.dispose();
+});
+
+test("anything a person adjusted or chose again is theirs to keep", async () => {
+  for (const adjusted of [
+    { ...FORMER_PAIR, light: { ...FORMER_PAIR.light, visibility: 0.9 } },
+    { ...FORMER_PAIR, dark: { ...FORMER_PAIR.dark, blur: 2 } },
+    { ...FORMER_PAIR, dark: { ...FORMER_PAIR.dark, id: "none" } },
+    { ...FORMER_PAIR, light: { ...FORMER_PAIR.light, id: "custom-1" } },
+  ]) {
+    assert.deepEqual(wallpaperSettingsFrom({ settings: adjusted }), normalizeWallpaperSettings(adjusted));
+  }
+  const storage = memoryStorage();
+  const first = fixture({ storage });
+  await first.state.ready;
+  await first.state.select("frost-folds", "light");
+  await first.state.select("indigo-folds", "dark");
+  await first.state.updateSettings({ visibility: 0.48 }, "dark");
+  assert.equal(storage.snapshot.metadata.pair, WALLPAPER_PAIR);
+  first.state.dispose();
+  const second = fixture({ storage });
+  await second.state.ready;
+  assert.deepEqual([second.state.settings.value.light, second.state.settings.value.dark], [FORMER_PAIR.light, FORMER_PAIR.dark]);
+  second.state.dispose();
+});
+
+test("a change made before the last one was written carries it along instead of losing it", async () => {
+  const storage = memoryStorage();
+  const { state } = fixture({ storage });
+  await state.ready;
+  const results = await Promise.all([
+    state.select("night-launch"),
+    state.updateSettings({ visibility: 0.4 }),
+    state.select("dune-night", "dark"),
+    state.updateSettings({ scope: "frame" }),
+  ]);
+  assert.equal(results.at(-1), true);
+  const expected = {
+    light: { id: "night-launch", visibility: 0.4, blur: 0 }, dark: { ...WALLPAPER_DEFAULTS.dark, id: "dune-night" },
+    ...SHARED_DEFAULTS, scope: "frame",
+  };
+  assert.deepEqual(state.settings.value, expected);
+  assert.deepEqual(storage.snapshot.metadata.settings, expected);
+  // Nothing is replayed once it has been written.
+  await state.select("mist-ridges");
+  await state.reset();
+  assert.deepEqual(storage.snapshot.metadata.settings, WALLPAPER_DEFAULTS);
+  await state.updateSettings({ blur: 3 });
+  assert.deepEqual(storage.snapshot.metadata.settings.light, { ...WALLPAPER_DEFAULTS.light, blur: 3 });
+  state.dispose();
+});
+
+test("a change still being written survives an action that takes over and fails", async () => {
+  const { state, storage } = fixture();
+  await state.ready;
+  const settled = async () => { do await tick(); while (state.busy.value); await tick(); };
+  const broken = () => state.importFile(new Blob(["no picture"], { type: "image/png" }));
+  assert.deepEqual(await Promise.all([state.updateSettings({ visibility: 0.4 }), broken()]), [false, false]);
+  const reason = state.error.value;
+  await settled();
+  assert.equal(state.settings.value.light.visibility, 0.4);
+  assert.equal(storage.snapshot.metadata?.settings.light.visibility, 0.4);
+  assert.ok(reason && state.error.value === reason, "why the file was refused stays readable");
+  // When that cannot be written either, the saved settings come back.
+  storage.fail = true;
+  await Promise.all([state.updateSettings({ visibility: 0.7 }), broken()]);
+  await settled();
+  assert.equal(state.settings.value.light.visibility, 0.4);
+  assert.equal(state.busy.value, false);
   state.dispose();
 });
 
@@ -187,14 +275,16 @@ test("MIME, bounded header magic, empty input and exact binary size limits", asy
 test("selection, settings, import, retained reset, removal and URL cleanup", async () => {
   const { state, storage, active, revoked } = fixture();
   await state.ready;
-  assert.equal(state.source.value, "/wallpapers/frost-folds.webp");
+  assert.equal(state.source.value, "/wallpapers/snow-coat.webp");
   assert.equal(await state.select("night-launch"), true);
   assert.equal(state.source.value, "/wallpapers/night-launch.webp");
+  assert.equal(state.thumbnail.value, "/wallpapers/thumbnails/night-launch.webp");
   await state.updateSettings({ visibility: 0.6, blur: 5, motion: true, id: "custom", secret: "ignored" });
   assert.equal(state.active.value.id, "night-launch");
   assert.equal(state.settings.value.light.secret, undefined);
   assert.equal(await state.importFile(png()), true);
   assert.equal(state.customKind.value, "image");
+  assert.equal(state.thumbnail.value, "");
   const firstUrl = state.source.value;
   await state.importFile(png());
   assert.notEqual(state.source.value, firstUrl);
@@ -207,7 +297,7 @@ test("selection, settings, import, retained reset, removal and URL cleanup", asy
   assert.deepEqual(state.settings.value, WALLPAPER_DEFAULTS);
   assert.equal(state.customUrl.value, "");
   assert.equal(state.customKind.value, "");
-  assert.equal(state.source.value, "/wallpapers/frost-folds.webp");
+  assert.equal(state.source.value, "/wallpapers/snow-coat.webp");
   await state.select(firstId);
   await state.removeCustom(firstId);
   assert.equal(state.active.value.id, "none");
@@ -361,9 +451,9 @@ test("each appearance keeps its own wallpaper; the shell picks which one shows",
   const { state, storage } = fixture();
   await state.ready;
   assert.equal(state.appearance.value, "light");
-  assert.equal(state.source.value, "/wallpapers/frost-folds.webp");
+  assert.equal(state.source.value, "/wallpapers/snow-coat.webp");
   assert.equal(await state.select("dune-night", "dark"), true);
-  assert.equal(state.active.value.id, "frost-folds");
+  assert.equal(state.active.value.id, "snow-coat");
   assert.equal(state.settings.value.dark.id, "dune-night");
   await state.updateSettings({ visibility: 0.3, blur: 9, motion: true }, "dark");
   assert.deepEqual(state.settings.value.light, WALLPAPER_DEFAULTS.light);
@@ -376,7 +466,7 @@ test("each appearance keeps its own wallpaper; the shell picks which one shows",
   assert.equal(state.appearance.value, "dark");
   await state.select("none");
   assert.equal(state.source.value, "");
-  assert.equal(state.settings.value.light.id, "frost-folds");
+  assert.equal(state.settings.value.light.id, "snow-coat");
   await state.importFile(png(), "light");
   const importedId = state.settings.value.light.id;
   assert.match(importedId, /^custom-/);
@@ -402,7 +492,7 @@ test("a theme switch during a slow import keeps the change on the appearance it 
   gate.resolve();
   assert.equal(await pending, true);
   assert.match(state.settings.value.light.id, /^custom-/);
-  assert.equal(state.settings.value.dark.id, "indigo-folds");
+  assert.equal(state.settings.value.dark.id, "night-coat");
   state.dispose();
 });
 

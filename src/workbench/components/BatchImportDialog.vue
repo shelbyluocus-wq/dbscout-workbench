@@ -1,7 +1,7 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { FileSpreadsheet, FileUp, GitCompareArrows, X } from "lucide-vue-next";
+import { FileSpreadsheet, FileUp, GitCompareArrows } from "lucide-vue-next";
 import { useEscClose } from "../composables/useEscClose.js";
 import {
   dataTransferHasFiles,
@@ -18,6 +18,9 @@ import {
   saveBatchImportDialogFrame,
 } from "../utils/batchImportDialogFrame.js";
 import BatchImportComparison from "./BatchImportComparison.vue";
+import DialogHeader from "./DialogHeader.vue";
+import DialogSearch from "./DialogSearch.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   transfer: { type: Object, required: true },
@@ -28,6 +31,8 @@ const emit = defineEmits(["close", "file-selected", "files-dropped", "execute"])
 const fileInput = ref(null);
 const query = ref("");
 const viewMode = ref("scope");
+// The comparison takes the whole window: file, choices and list step aside.
+const comparing = computed(() => viewMode.value === "comparison");
 const comparisonFullscreen = ref(false);
 const dialogRef = ref(null);
 const frame = ref(null);
@@ -73,6 +78,17 @@ const replacementComparisonReady = computed(() =>
 const currentProgress = computed(() =>
   batch.value.comparison.running ? batch.value.comparison.progress : batch.value.progress
 );
+const resultCounts = computed(() => {
+  const result = batch.value.result;
+  return [
+    [t("m_0006d696d8e1"), result.inserted],
+    [t("m_3055a035f0eb"), result.updated],
+    [t("m_2f9daa828907"), result.deleted],
+    [t("m_43d477cc5ddb"), result.unchanged],
+    [t("m_fc50a99caae0"), result.skipped],
+    [t("m_28384d7afd2e"), result.errors.length],
+  ];
+});
 const importButtonLabel = computed(() => {
   if (replacementComparisonReady.value && comparisonChangeCount.value === 0) return "没有需要同步的变化";
   if (batch.value.result) return "再次同步";
@@ -437,9 +453,10 @@ onBeforeUnmount(() => {
   >
     <section
       ref="dialogRef"
-      class="wb-dialog wb-batch-transfer-dialog wb-batch-import-dialog"
+      class="wb-dialog is-stacked wb-batch-import-dialog"
       :class="{
-        'is-comparison-mode': viewMode === 'comparison',
+        'is-comparison-mode': comparing,
+        'is-covered': comparisonFullscreen,
         'is-user-sized': frame != null,
         'is-resizing': resizing,
         'is-moving': moving,
@@ -451,62 +468,48 @@ onBeforeUnmount(() => {
       aria-labelledby="wb-batch-import-title"
       tabindex="-1"
     >
-      <header class="wb-dialog-header" @pointerdown="startMove">
-        <div>
-          <strong id="wb-batch-import-title">{{ t('m_fd7719273970') }}</strong>
-          <small>{{ batch.database }}</small>
-        </div>
-        <button type="button" class="wb-dialog-close" :disabled="isBusy" :aria-label="t('m_0f5e47d36b9c')" @click="emit('close')">
-          <X :size="16" aria-hidden="true" />
-        </button>
-      </header>
+      <DialogHeader
+        title-id="wb-batch-import-title"
+        :title="t('m_fd7719273970')"
+        :caption="batch.database"
+        :close-label="t('m_0f5e47d36b9c')"
+        :busy="isBusy"
+        @pointerdown="startMove"
+        @close="emit('close')"
+      />
 
-      <div class="wb-batch-mode-switch" role="radiogroup" :aria-label="t('m_8d8a776d9ff2')">
-        <button
-          v-for="option in modeOptions"
-          :key="option.value"
-          type="button"
-          :class="{ 'is-active': batch.mode === option.value }"
-          :disabled="isBusy"
-          :aria-checked="batch.mode === option.value"
-          role="radio"
-          @click="selectMode(option.value)"
-        >
-          {{ option.label }}
-        </button>
-      </div>
+      <SegmentedControl
+        v-if="!comparing"
+        :model-value="batch.mode"
+        :options="modeOptions"
+        :label="t('m_8d8a776d9ff2')"
+        :disabled="isBusy"
+        class="wb-batch-import-mode"
+        @update:model-value="selectMode"
+      />
 
       <button
+        v-if="!comparing"
         type="button"
-        class="wb-batch-file-drop"
-        :class="{
-          'is-empty': !hasLoadedFile,
-          'has-file': hasLoadedFile,
-          'is-dragging': draggingFile && canAcceptDrop && !hasLoadedFile,
-        }"
+        class="wb-dialog-drop"
+        :class="{ 'has-file': hasLoadedFile, 'is-dragging': draggingFile && canAcceptDrop && !hasLoadedFile }"
         :disabled="isBusy"
         @click="fileInput?.click()"
       >
         <template v-if="!hasLoadedFile">
-          <span class="wb-batch-file-drop-icon" aria-hidden="true">
-            <FileUp :size="22" />
-          </span>
-          <strong class="wb-batch-file-drop-title">
-            {{ draggingFile && canAcceptDrop ? t('batchImport.dropRelease') : filePrompt }}
-          </strong>
-          <small class="wb-batch-file-drop-hint">{{ fileDropHint }}</small>
+          <FileUp :size="22" aria-hidden="true" />
+          <strong>{{ draggingFile && canAcceptDrop ? t('batchImport.dropRelease') : filePrompt }}</strong>
+          <small>{{ fileDropHint }}</small>
         </template>
         <template v-else>
-          <span class="wb-batch-file-drop-file">
-            <FileSpreadsheet :size="16" aria-hidden="true" />
-            <span class="wb-batch-file-drop-name">{{ batch.fileName }}</span>
-          </span>
-          <small class="wb-batch-file-drop-replace">{{ t('batchImport.replaceHint') }}</small>
+          <FileSpreadsheet :size="15" aria-hidden="true" />
+          <strong>{{ batch.fileName }}</strong>
+          <small>{{ t('batchImport.replaceHint') }}</small>
         </template>
       </button>
-      <p v-if="dropError" class="wb-dialog-error" role="alert">{{ dropError }}</p>
-      <p v-if="dropNotice" class="wb-import-info" role="status">{{ dropNotice }}</p>
-      <p v-if="batch.ignoredSheetCount" class="wb-import-info" role="status"> {{ t('m_d1ff9f3343ad') }} {{ batch.ignoredSheetCount }} {{ t('m_a2710571dfe3') }} </p>
+      <p v-if="dropError" class="wb-dialog-hint is-problem" role="alert">{{ dropError }}</p>
+      <p v-if="dropNotice && !comparing" class="wb-dialog-hint" role="status">{{ dropNotice }}</p>
+      <p v-if="batch.ignoredSheetCount && !comparing" class="wb-dialog-hint" role="status"> {{ t('m_d1ff9f3343ad') }} {{ batch.ignoredSheetCount }} {{ t('m_a2710571dfe3') }} </p>
       <input
         ref="fileInput"
         type="file"
@@ -517,7 +520,7 @@ onBeforeUnmount(() => {
         @change="onFileInputChange"
       />
 
-      <div v-if="comparisonAvailable" class="wb-batch-import-view-switch" role="tablist" :aria-label="t('m_31644d74d930')">
+      <div v-if="comparisonAvailable" class="wb-segment wb-batch-import-view" role="tablist" :aria-label="t('m_31644d74d930')">
         <button
           type="button"
           role="tab"
@@ -531,91 +534,95 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': viewMode === 'comparison' }"
           :aria-selected="viewMode === 'comparison'"
           @click="viewMode = 'comparison'"
-        > {{ t('m_745edd3e58e9') }} <span>{{ comparisonChangeCount }}</span>
+        > {{ t('m_745edd3e58e9') }} <span class="wb-segment-count">{{ comparisonChangeCount }}</span>
         </button>
       </div>
 
-      <div v-if="viewMode === 'scope' && hasLoadedFile" class="wb-batch-transfer-toolbar">
-        <label class="wb-batch-transfer-check">
+      <div v-if="!comparing && hasLoadedFile" class="wb-dialog-toolbar">
+        <label class="wb-dialog-check">
           <input v-model="allSelected" type="checkbox" :disabled="isBusy || !batch.sheets.length" />
           <span>{{ t('m_7ca9de237a29') }}</span>
         </label>
-        <input v-model="query" type="text" :placeholder="searchPlaceholder" :disabled="isBusy || !batch.sheets.length" />
-        <span>{{ t('m_7ecf1cde6486') }} {{ selectedCount }} {{ t('m_1263443e3785') }} {{ matchedSheets }}</span>
+        <DialogSearch
+          v-model="query"
+          :placeholder="searchPlaceholder"
+          :aria-label="searchPlaceholder"
+          :disabled="isBusy || !batch.sheets.length"
+        />
+        <span class="wb-dialog-count">{{ t('m_7ecf1cde6486') }} {{ selectedCount }} {{ t('m_1263443e3785') }} {{ matchedSheets }}</span>
       </div>
 
-      <div v-if="viewMode === 'scope' && hasLoadedFile && filteredSheets.length" class="wb-batch-transfer-list">
-        <label v-for="sheet in filteredSheets" :key="sheet.sheetName" class="wb-batch-transfer-row is-import-row">
+      <div v-if="!comparing && hasLoadedFile && filteredSheets.length" class="wb-dialog-list">
+        <label
+          v-for="sheet in filteredSheets"
+          :key="sheet.sheetName"
+          class="wb-dialog-row wb-batch-import-row"
+        >
           <input
             type="checkbox"
             :checked="batch.selectedSheetNames.has(sheet.sheetName)"
             :disabled="isBusy || !sheet.targetTableName || !sheet.headers.some((header) => String(header || '').trim())"
             @change="transfer.toggleImportSheet(sheet.sheetName)"
           />
-          <span class="wb-batch-transfer-name">
+          <span class="wb-dialog-row-name" :title="sheet.sheetName">
             {{ sheet.sheetName }}
-            <small v-if="batch.mode === 'separate' && sheet.workbookSheetName">{{ sheet.workbookSheetName }}</small>
+            <small v-if="batch.mode === 'separate' && sheet.workbookSheetName" class="wb-dialog-row-note">{{ sheet.workbookSheetName }}</small>
           </span>
           <select
             :value="sheet.targetTableName"
             :disabled="isBusy"
+            :aria-label="`${sheet.sheetName} → ${t('m_da2cccbea8ce')}`"
             @change="transfer.setImportSheetTarget(sheet.sheetName, $event.target.value)"
           >
             <option value="">{{ t('m_fc50a99caae0') }}</option>
             <option v-for="tableName in targetTables" :key="tableName" :value="tableName">{{ tableName }}</option>
           </select>
-          <span class="wb-batch-transfer-comment">{{ sheet.rowCount }} {{ t('m_4cc7b00050cb') }}</span>
-          <span class="wb-batch-transfer-state" :class="`is-${sheet.status}`" :title="sheet.message || sheet.status">{{ sheet.message || sheet.status }}</span>
+          <span class="wb-dialog-row-note">{{ sheet.rowCount }} {{ t('m_4cc7b00050cb') }}</span>
+          <span
+            class="wb-dialog-row-note wb-batch-import-state"
+            :class="{ 'is-problem': ['failed', 'partial'].includes(sheet.status) }"
+            :title="sheet.message"
+          >{{ sheet.message }}</span>
         </label>
       </div>
-      <div v-else-if="viewMode === 'scope' && hasLoadedFile && batch.status !== 'reading'" class="wb-batch-transfer-empty">
+      <p v-else-if="!comparing && hasLoadedFile && batch.status !== 'reading'" class="wb-dialog-list wb-dialog-empty">
         {{ batch.mode === "separate" ? t('m_a7ad4c5e0dd9') : t('m_30255b8d4191') }}
-      </div>
+      </p>
 
       <BatchImportComparison
-        v-else-if="viewMode === 'comparison'"
+        v-else-if="comparing"
         :comparison="batch.comparison"
         @fullscreen-change="comparisonFullscreen = $event"
       />
 
-      <div v-if="showDropCover" class="wb-batch-import-drop-overlay" aria-hidden="true">
-        <div class="wb-batch-import-drop-card">
-          <span class="wb-batch-file-drop-icon">
-            <FileUp :size="24" />
-          </span>
-          <strong>{{ t('batchImport.dropReleaseReplace') }}</strong>
-          <small>{{ t('batchImport.dropOverlayHint') }}</small>
-        </div>
+      <div v-if="showDropCover" class="wb-dialog-drop is-cover is-dragging" aria-hidden="true">
+        <FileUp :size="22" />
+        <strong>{{ t('batchImport.dropReleaseReplace') }}</strong>
+        <small>{{ t('batchImport.dropOverlayHint') }}</small>
       </div>
 
-      <section v-if="isBusy || currentProgress.total > 0" class="wb-batch-transfer-progress">
-        <div class="wb-batch-transfer-progress-line">
-          <span :style="{ width: progressPercent + '%' }"></span>
-        </div>
+      <section v-if="isBusy || (currentProgress.total > 0 && !batch.result)" class="wb-dialog-progress">
+        <div class="wb-dialog-progress-line" :style="{ '--wb-dialog-progress': progressPercent / 100 }"><span></span></div>
         <p>
           <strong v-if="currentProgress.phase">{{ currentProgress.phase }}</strong>
-          <span>{{ currentProgress.done }} / {{ currentProgress.total }}</span>
+          {{ currentProgress.done }} / {{ currentProgress.total }}
           <template v-if="currentProgress.current">· {{ currentProgress.current }}</template>
         </p>
       </section>
 
-      <section v-if="batch.result" class="wb-batch-result-summary wb-batch-import-summary" :class="`is-${batch.status}`" role="status" aria-live="polite">
-        <div><strong>{{ batch.result.inserted }}</strong><span>{{ t('m_0006d696d8e1') }}</span></div>
-        <div><strong>{{ batch.result.updated }}</strong><span>{{ t('m_3055a035f0eb') }}</span></div>
-        <div><strong>{{ batch.result.deleted }}</strong><span>{{ t('m_2f9daa828907') }}</span></div>
-        <div><strong>{{ batch.result.unchanged }}</strong><span>{{ t('m_43d477cc5ddb') }}</span></div>
-        <div><strong>{{ batch.result.skipped }}</strong><span>{{ t('m_fc50a99caae0') }}</span></div>
-        <div><strong>{{ batch.result.errors.length }}</strong><span>{{ t('m_28384d7afd2e') }}</span></div>
-      </section>
+      <p v-if="batch.result && !comparing" class="wb-dialog-counts wb-batch-import-summary" role="status" aria-live="polite">
+        <span v-for="[label, count] in resultCounts" :key="label">{{ label }} <b>{{ count }}</b></span>
+      </p>
 
-      <p v-if="batch.status === 'failed'" class="wb-dialog-error">{{ batch.errorMessage }}</p>
-      <p v-if="batch.progress.errors.length" class="wb-batch-transfer-warning">
+      <p v-if="batch.status === 'failed'" class="wb-dialog-hint is-problem" role="alert">{{ batch.errorMessage }}</p>
+      <p v-if="batch.progress.errors.length" class="wb-dialog-hint is-problem">
         {{ batch.progress.errors.length }} {{ t('m_31a024a6af1d') }} </p>
 
-      <footer class="wb-dialog-actions wb-batch-transfer-actions">
+      <footer class="wb-dialog-actions">
         <button
           v-if="batch.progress.errors.length"
           type="button"
+          class="wb-dialog-aside-action"
           :disabled="isBusy"
           @click="transfer.exportBatchImportErrors()"
         > {{ t('m_a4984fdbb494') }} </button>

@@ -3,6 +3,7 @@ import { t } from "../i18n/index.js";
 import { onBeforeUnmount, ref } from "vue";
 import { Check, Copy, Terminal } from "lucide-vue-next";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -44,27 +45,24 @@ onBeforeUnmount(() => {
   <div v-if="open" class="wb-dialog-overlay">
     <section
       ref="dialogRef"
-      class="wb-dialog wb-table-ddl-dialog"
+      class="wb-dialog is-stacked wb-table-ddl-dialog"
       role="dialog"
       aria-modal="true"
       :aria-label="t('tableDdl.title')"
       tabindex="-1"
     >
-      <header class="wb-dialog-header">
-        <div>
-          <strong>{{ t('tableDdl.title') }}</strong>
-          <small v-if="database || tableName">{{ [database, tableName].filter(Boolean).join(".") }}</small>
-        </div>
-        <button type="button" class="wb-dialog-close" :aria-label="t('m_3fd47edce45b')" @click="emit('close')">×</button>
-      </header>
+      <DialogHeader
+        :title="t('tableDdl.title')"
+        :caption="[database, tableName].filter(Boolean).join('.')"
+        @close="emit('close')"
+      />
 
-      <div class="wb-table-ddl-body">
-        <p v-if="loading" class="wb-table-ddl-state" role="status">{{ t('tableDdl.loading') }}</p>
-        <p v-else-if="error" class="wb-dialog-error" role="alert">{{ error }}</p>
-        <pre v-else class="wb-table-ddl-code"><code>{{ ddl }}</code></pre>
-      </div>
+      <p v-if="loading" class="wb-dialog-list wb-dialog-empty" role="status">{{ t('tableDdl.loading') }}</p>
+      <p v-else-if="error" class="wb-dialog-hint is-problem" role="alert">{{ error }}</p>
+      <pre v-else class="wb-dialog-code"><code>{{ ddl }}</code></pre>
 
       <footer class="wb-dialog-actions">
+        <button type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
         <button
           v-if="canOpenInSqlConsole"
           type="button"
@@ -72,19 +70,13 @@ onBeforeUnmount(() => {
           @click="emit('open-in-sql', { connectionId, database, tableName, ddl })"
         >
           <Terminal :size="14" aria-hidden="true" />
-          <span>{{ t('tableDdl.openInSql') }}</span>
+          {{ t('tableDdl.openInSql') }}
         </button>
-        <button
-          type="button"
-          class="wb-dialog-primary"
-          :disabled="loading || !ddl"
-          @click="copyDdl"
-        >
+        <button type="button" class="wb-dialog-primary" :disabled="loading || !ddl" @click="copyDdl">
           <Check v-if="copied" :size="14" aria-hidden="true" />
           <Copy v-else :size="14" aria-hidden="true" />
-          <span>{{ copied ? t('tableDdl.copied') : t('tableDdl.copy') }}</span>
+          {{ copied ? t('tableDdl.copied') : t('tableDdl.copy') }}
         </button>
-        <button type="button" @click="emit('close')">{{ t('m_3fd47edce45b') }}</button>
       </footer>
     </section>
   </div>

@@ -5,12 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::{
     mysql::{MySqlConnection, MySqlRow},
-    Column, Executor, MySql, Pool, Row, TypeInfo, ValueRef,
+    Column, Executor, MySql, Pool, Row, TypeInfo,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{watch, Mutex};
@@ -19,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     audit, clickhouse,
     db::connect_database,
+    mysql_value,
     runtime_resources::PoolKey,
     sql_history,
     types::{AppState, DatabaseKind, RuntimeConnection},
@@ -1031,56 +1031,13 @@ fn convert_mysql_rows(rows: &[MySqlRow]) -> (Vec<SqlColumn>, Vec<Value>) {
             for (index, column) in columns.iter().enumerate() {
                 object.insert(
                     column.key.clone(),
-                    mysql_cell(row, index, &column.type_name),
+                    mysql_value::json(row, index, mysql_value::Wire::Text),
                 );
             }
             Value::Object(object)
         })
         .collect();
     (columns, values)
-}
-
-fn mysql_cell(row: &MySqlRow, index: usize, type_name: &str) -> Value {
-    if row
-        .try_get_raw(index)
-        .map(|value| value.is_null())
-        .unwrap_or(true)
-    {
-        return Value::Null;
-    }
-    let upper = type_name.to_ascii_uppercase();
-    if upper.contains("UNSIGNED") {
-        if let Ok(value) = row.try_get::<u64, _>(index) {
-            return Value::from(value);
-        }
-    }
-    if ["TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT", "YEAR"]
-        .iter()
-        .any(|kind| upper.starts_with(kind))
-    {
-        if let Ok(value) = row.try_get::<i64, _>(index) {
-            return Value::from(value);
-        }
-    }
-    if upper.starts_with("FLOAT") || upper.starts_with("DOUBLE") {
-        if let Ok(value) = row.try_get::<f64, _>(index) {
-            return serde_json::Number::from_f64(value)
-                .map(Value::Number)
-                .unwrap_or(Value::Null);
-        }
-    }
-    if upper.starts_with("JSON") {
-        if let Ok(value) = row.try_get::<Value, _>(index) {
-            return value;
-        }
-    }
-    if let Ok(value) = row.try_get::<String, _>(index) {
-        return Value::String(value);
-    }
-    if let Ok(value) = row.try_get::<Vec<u8>, _>(index) {
-        return json!({ "kind": "binary", "length": value.len(), "base64": base64::engine::general_purpose::STANDARD.encode(value) });
-    }
-    Value::String(format!("<{}>", type_name))
 }
 
 async fn run_clickhouse_job(

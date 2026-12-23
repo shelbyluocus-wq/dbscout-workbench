@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Ban, Check, ImagePlus, RotateCcw, Trash2, Video, X } from "lucide-vue-next";
+import { Ban, Check, ImagePlus, Trash2, Video } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
+import DialogHeader from "./DialogHeader.vue";
 import { useEscClose } from "../composables/useEscClose.js";
 import {
   useWallpaper, wallpaperContentVeil, WALLPAPERS, WALLPAPER_APPEARANCES, WALLPAPER_SCOPES,
@@ -212,17 +213,14 @@ onBeforeUnmount(() => clearTimeout(savingTimer));
         role="dialog" aria-modal="true" aria-labelledby="wb-wallpaper-title" tabindex="-1"
         @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
       >
-        <header class="wb-wallpaper-header">
-          <strong id="wb-wallpaper-title">{{ t('wallpaper.title') }}</strong>
-          <button type="button" class="wb-wallpaper-close" :aria-label="t('wallpaper.close')" @click="close"><X :size="16" aria-hidden="true" /></button>
-        </header>
+        <DialogHeader title-id="wb-wallpaper-title" :title="t('wallpaper.title')" :close-label="t('wallpaper.close')" @close="close" />
         <div class="wb-wallpaper-body">
-          <div class="wb-wallpaper-segment" role="group" :aria-label="t('wallpaper.appearance')">
+          <div class="wb-segment is-full" role="group" :aria-label="t('wallpaper.appearance')">
             <button
               v-for="option in WALLPAPER_APPEARANCES" :key="option" type="button"
-              :class="{ active: editing === option }" :aria-pressed="editing === option" :data-wallpaper-appearance="option"
+              :class="{ 'is-active': editing === option }" :aria-pressed="editing === option" :data-wallpaper-appearance="option"
               @click="switchAppearance(option)"
-            >{{ t(`wallpaper.appearance.${option}`) }}<small v-if="appearance === option">{{ t('wallpaper.appearance.inUse') }}</small></button>
+            >{{ t(`wallpaper.appearance.${option}`) }}<span v-if="appearance === option" class="wb-segment-count">{{ t('wallpaper.appearance.inUse') }}</span></button>
           </div>
 
           <figure class="wb-wallpaper-stage">
@@ -250,18 +248,18 @@ onBeforeUnmount(() => clearTimeout(savingTimer));
             </div>
             <figcaption>
               <span class="wb-wallpaper-current">{{ selectedName }}</span>
-              <button v-if="pairOffer" type="button" class="wb-wallpaper-link" :disabled="fileBusy" @click="select(pairOffer.id, pairOffer.appearance)">{{ pairOffer.label }}</button>
+              <button v-if="pairOffer" type="button" class="wb-dialog-link" :disabled="fileBusy" @click="select(pairOffer.id, pairOffer.appearance)">{{ pairOffer.label }}</button>
             </figcaption>
           </figure>
 
           <section class="wb-wallpaper-section" aria-labelledby="wb-wallpaper-display">
-            <h3 id="wb-wallpaper-display" class="wb-wallpaper-section-title">{{ t('wallpaper.display') }}</h3>
+            <div class="wb-dialog-section-head"><h3 id="wb-wallpaper-display">{{ t('wallpaper.display') }}</h3></div>
             <div class="wb-wallpaper-row">
               <span id="wb-wallpaper-scope-label">{{ t('wallpaper.scope') }}</span>
-              <div class="wb-wallpaper-segment is-compact" role="radiogroup" aria-labelledby="wb-wallpaper-scope-label">
+              <div class="wb-segment is-full" role="radiogroup" aria-labelledby="wb-wallpaper-scope-label">
                 <button
                   v-for="scope in WALLPAPER_SCOPES" :key="scope" type="button" role="radio" :disabled="importing"
-                  :class="{ active: settings.scope === scope }" :aria-checked="settings.scope === scope" :data-wallpaper-scope="scope"
+                  :class="{ 'is-active': settings.scope === scope }" :aria-checked="settings.scope === scope" :data-wallpaper-scope="scope"
                   @click="setScope(scope)"
                 >{{ t(`wallpaper.scope.${scope}`) }}</button>
               </div>
@@ -282,14 +280,14 @@ onBeforeUnmount(() => clearTimeout(savingTimer));
               <output for="wb-wallpaper-blur">{{ t('wallpaper.pixels', { value: edited.blur }) }}</output>
             </div>
             <label v-if="isVideo" class="wb-wallpaper-motion">
-              <input type="checkbox" role="switch" :disabled="importing" :checked="settings.motion" :aria-checked="settings.motion" @change="updateSettings({ motion: $event.target.checked }, editing)" />
               <span>{{ t('wallpaper.motion') }}<small>{{ t('wallpaper.motionHint') }}</small></span>
+              <input class="wb-switch" type="checkbox" role="switch" :disabled="importing" :checked="settings.motion" :aria-checked="settings.motion" @change="updateSettings({ motion: $event.target.checked }, editing)" />
             </label>
           </section>
           <section class="wb-wallpaper-section" aria-labelledby="wb-wallpaper-pictures">
-            <div class="wb-wallpaper-pictures-heading">
-              <h3 id="wb-wallpaper-pictures" class="wb-wallpaper-section-title">{{ t('wallpaper.pictures') }}</h3>
-              <button type="button" class="wb-wallpaper-link wb-wallpaper-add" :disabled="fileBusy" @click="chooseFile"><ImagePlus :size="14" aria-hidden="true" />{{ t('wallpaper.add') }}</button>
+            <div class="wb-dialog-section-head">
+              <h3 id="wb-wallpaper-pictures">{{ t('wallpaper.pictures') }}</h3>
+              <button type="button" class="wb-dialog-text-button wb-wallpaper-add" :disabled="fileBusy" @click="chooseFile"><ImagePlus :size="14" aria-hidden="true" />{{ t('wallpaper.add') }}</button>
             </div>
             <div ref="gridRef" class="wb-wallpaper-grid" role="radiogroup" :aria-label="t('wallpaper.choose')">
               <div v-for="choice in choices" :key="choice.id" class="wb-wallpaper-choice" :class="{ 'is-custom': choice.custom }">
@@ -309,19 +307,17 @@ onBeforeUnmount(() => clearTimeout(savingTimer));
               <button v-if="choice.custom" type="button" class="wb-wallpaper-delete" :disabled="fileBusy" :data-wallpaper-delete="choice.id" :aria-label="t('wallpaper.removeNamed', { name: choice.name })" :title="t('wallpaper.removeNamed', { name: choice.name })" @click="remove(choice.id)"><Trash2 :size="12" aria-hidden="true" /></button>
               </div>
             </div>
-            <div class="wb-wallpaper-file">
-              <p id="wb-wallpaper-file-hint" class="wb-wallpaper-note">{{ t('wallpaper.fileHint') }}</p>
-            </div>
+            <p id="wb-wallpaper-file-hint" class="wb-dialog-hint">{{ t('wallpaper.fileHint') }}</p>
             <input ref="fileRef" type="file" hidden multiple accept="image/png,image/jpeg,image/webp,video/mp4" :aria-label="t('wallpaper.upload')" aria-describedby="wb-wallpaper-file-hint" @change="onFileChange" />
           </section>
 
           <p v-if="error" class="wb-wallpaper-error" role="alert">{{ t(error) }}</p>
         </div>
-        <footer class="wb-wallpaper-footer">
-          <button type="button" class="wb-wallpaper-link wb-wallpaper-add" :disabled="fileBusy" @click="reset"><RotateCcw :size="13" aria-hidden="true" />{{ t('wallpaper.reset') }}</button>
-          <span v-if="saving" class="wb-wallpaper-note" role="status">{{ t('wallpaper.saving') }}</span>
+        <footer class="wb-dialog-actions">
+          <button type="button" class="wb-dialog-aside-action" :disabled="fileBusy" @click="reset">{{ t('wallpaper.reset') }}</button>
+          <span v-if="saving" class="wb-dialog-hint" role="status">{{ t('wallpaper.saving') }}</span>
         </footer>
-        <div v-if="dragging" class="wb-wallpaper-dropzone" aria-hidden="true"><ImagePlus :size="22" /><span>{{ t('wallpaper.drop') }}</span></div>
+        <div v-if="dragging" class="wb-dialog-drop is-cover" aria-hidden="true"><ImagePlus :size="22" /><strong>{{ t('wallpaper.drop') }}</strong></div>
       </section>
     </div>
   </Teleport>

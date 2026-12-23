@@ -327,14 +327,14 @@ const previousPage = computed(() => adjacentPage(state.page, state.brief, -1));
         </button>
         <button
           type="button"
-          class="wb-rf-btn is-primary is-large"
+          class="wb-rf-btn wb-dialog-primary"
           data-release-primary
           :disabled="footer.primary.disabled"
           @click="primaryAction"
         >
-          <LoaderCircle v-if="footer.running" :size="15" class="wb-rf-spin" aria-hidden="true" />
+          <LoaderCircle v-if="footer.running" :size="14" class="wb-rf-spin" aria-hidden="true" />
           <span>{{ footer.primary.label }}</span>
-          <ArrowRight v-if="footer.primary.action === 'next'" :size="15" aria-hidden="true" />
+          <ArrowRight v-if="footer.primary.action === 'next'" :size="14" aria-hidden="true" />
         </button>
       </div>
     </footer>

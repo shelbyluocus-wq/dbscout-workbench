@@ -53,10 +53,10 @@ test("non-default themes override the accent family in both variants", () => {
 
 test("renderColorThemeCss renders base selectors so floating surfaces inherit", () => {
   assert.equal(renderColorThemeCss(getColorTheme(DEFAULT_COLOR_THEME)), "");
-  const css = renderColorThemeCss(getColorTheme("teal"));
-  assert.match(css, /:root\{[^}]*--wb-accent:#0f766e/);
+  const css = renderColorThemeCss(getColorTheme("slate"));
+  assert.match(css, /:root\{[^}]*--wb-accent:#4a5568/);
   assert.match(css, /\.mysql-workbench\[data-theme="dark"\], \.wb-floating-themed\[data-theme="dark"\]\{/);
-  assert.match(css, /--wb-accent:#2dd4bf/);
+  assert.match(css, /--wb-accent:#94a3b8/);
 });
 
 function createFakeStorage(seed = {}) {
@@ -108,11 +108,11 @@ test("setColorTheme persists, injects overrides, and switching back removes them
   const controller = createColorThemeController({ storage, documentRef });
   controller.start();
 
-  controller.setColorTheme("teal");
-  assert.equal(controller.currentTheme.value, "teal");
-  assert.equal(storage.data.get(COLOR_THEME_STORAGE_KEY), "teal");
+  controller.setColorTheme("slate");
+  assert.equal(controller.currentTheme.value, "slate");
+  assert.equal(storage.data.get(COLOR_THEME_STORAGE_KEY), "slate");
   assert.equal(documentRef.tags.length, 1);
-  assert.match(documentRef.tags[0].textContent, /--wb-accent:#0f766e/);
+  assert.match(documentRef.tags[0].textContent, /--wb-accent:#4a5568/);
 
   controller.setColorTheme("azure");
   assert.equal(documentRef.tags.length, 1);
@@ -141,16 +141,16 @@ test("system accent preset derives tokens from the accent color", () => {
   assert.equal(typeof theme.tokens, "function");
   const css = renderColorThemeCss(theme, { accent: "#FFC600" });
   assert.match(css, /--wb-accent:#FFC600/);
-  assert.match(css, /--wb-accent-control-text:#1a1c20/); // yellow → dark text
+  assert.match(css, /--wb-accent-control-text:#17201f/); // yellow → dark text
 });
 
-test("system preset is unavailable outside the macOS runtime and falls back to slate", () => {
+test("system preset is unavailable outside the macOS runtime and falls back to the default", () => {
   assert.equal(isColorThemeAvailable("system", { systemAccentSupported: false }), false);
   assert.equal(isColorThemeAvailable("system", { systemAccentSupported: true }), true);
   const storage = { getItem: () => "system", setItem() {}, removeItem() {} };
   const documentRef = { head: null };
   const c1 = createColorThemeController({ storage, documentRef, systemAccentSupported: false });
-  assert.equal(c1.currentTheme.value, "slate");
+  assert.equal(c1.currentTheme.value, DEFAULT_COLOR_THEME);
   assert.equal(c1.themes.some((t) => t.id === "system"), false);
   const c2 = createColorThemeController({ storage, documentRef, systemAccentSupported: true });
   assert.equal(c2.currentTheme.value, "system");

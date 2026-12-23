@@ -8,21 +8,25 @@ one, ask before proceeding.
 
 ## Local wallpaper appearance
 
-Settings → Wallpaper provides twelve bundled stills and local PNG/JPEG/WebP/MP4
+Settings → Wallpaper provides fourteen bundled stills and local PNG/JPEG/WebP/MP4
 selection. Custom media forms a shared library with no application-imposed count
 limit: multi-file add/drop preserves earlier files, each tile can be deleted,
 and deleting a selected file clears only appearances using it to None. Legacy
 single-file selections migrate intact. The panel's Light/Dark switch changes the
 app's saved appearance immediately. Light and dark appearance each keep their own picture, visibility and
-blur; new installations start with the recommended pair (frost-folds at 100% /
-indigo-folds at 48%, no blur, whole window with 56% behind content) and older single-wallpaper settings apply to both. The frame
+blur; new installations start with the recommended pair (snow-coat / night-coat,
+both at 100%, no blur, whole window with 56% behind content), settings that
+still hold the previous pair untouched (frost-folds at 100% / indigo-folds at
+48%) move to it, and older single-wallpaper settings apply to both. The frame
 (title bar, rail, sidebar, tab strips) is transparent over one canvas and must
-never get a tint of its own; every page of the main area sits on one sheet
-veil. A shared scope chooses Whole window (default; the veil follows the
-"behind content" slider) or Frame only (near-solid sheet); sticky headers, row
+never get a tint of its own; every page of the main area and the inspector sit
+on one rounded sheet (`.wb-sheet`) with one veil, over a soft copy of the
+picture that `wallpaperFrost.js` makes once per picture. A shared scope chooses Whole window (default; the veil follows the
+"behind content" slider) or Frame only (near-solid sheet); table headers, row
 numbers, frozen cells and code gutters stay opaque either way. Settings open as
 a right-side panel over a clear backdrop so the window previews changes live;
-slider and bundled-picture changes show before their save completes.
+slider and bundled-picture changes show before their save completes, and a
+change made before the last one was written carries that one along.
 `wallpaperTone.js` caps a picture's opacity where frame labels still meet AA.
 `wallpaperState.js` / `wallpaperStorage.js` own settings and custom media;
 `WallpaperCanvas.vue` and `WallpaperSettingsDialog.vue` own presentation. Keep
@@ -56,6 +60,20 @@ targets. Context reads fetch fresh viewport/selection state without revealing th
 window. `scroll_table` browses actual grids; complete-primary-key focus can open a
 separate exact-key tab without clearing the original filters. Batch actions default
 to compact results and fast execution; optional demo mode labels/pauses steps.
+MCP row reads use a compact layout (columns once, rows as arrays) with filters,
+sort and column choice (`agent/table_read.rs`); every condition is checked, since
+one silently skipped returns wrong rows. MySQL cells of ad-hoc queries are decoded
+only by `mysql_value.rs`: JSON null means SQL NULL, nothing else.
+AI writes go through `preview_write_query` (runs, shows the rows, always rolls back)
+and `run_write_query` with `expectedRows`: another count rolls back before audit and
+commit (`agent/write_check.rs`). Control requests run in lanes (`control_lanes.rs`):
+reads side by side, writes and interface actions each in order. Applying a design or
+new table takes the `previewId` kept by the sidecar (`previewStore.mjs`), not the draft.
+`undo_ai_write` takes back one AI write by its `undoId`, whole or not at all, and never
+over a later change (`agent/write_undo.rs`). Tools of a switched-off permission are not
+listed (`toolVisibility.mjs`): a new gated tool goes into its `TOOL_GROUPS`.
+Keep the catalogue small: prefer an argument on an existing tool to a new tool, and
+put workflow advice in the server `INSTRUCTIONS` (a test bounds count and size).
 See `docs/local-control-connections.md` for limits and verification commands.
 
 Release scope (2026-11-10): database and client preparation only. GM connections,
@@ -96,7 +114,8 @@ Interface text uses six tokens defined in `workbench.css` `:root`:
 13px), `--wb-fs-title` (section and dialog titles), `--wb-fs-heading`
 (page/panel headings), `--wb-fs-display` (empty-state heroes). Never hard-code
 `font-size` in CSS, `<style>` blocks, or inline styles — use a token;
-`src/workbench/typographyTokens.test.js` enforces it.
+`src/workbench/typographyTokens.test.js` enforces it. Code is set in
+`--wb-font-mono`, which every platform defines.
 
 ### Text color & contrast
 
@@ -106,6 +125,59 @@ is for fills, borders and focus rings only. Filled danger buttons use the
 with no opacity stacking — never dim text with `opacity`. State de-emphasis
 uses quiet text tokens rather than opacity. `src/workbench/themeContrast.test.js`
 enforces token contrast across all color themes and light/dark modes.
+
+### Visual identity
+
+The window is a black cat: its frame is the coat (night fur in dark, snow in
+light), the content lies on one calm rounded sheet, and every window is put
+together from the same parts. `DESIGN.md` describes the whole system; the rules
+that break easily:
+
+- **One sheet.** `.wb-sheet` is the only surface of the main area and the
+  inspector; both are transparent above it. Each part of a pane rounds the
+  corners it reaches (`--wb-workspace-corner-radius`), with no rounded clip or
+  translucent layer around them: a scrolling table redraws all of it. Menus use
+  `--wb-radius-menu`, dialogs `--wb-radius-dialog`, and everything that floats
+  takes its edge and shadow from the `--wb-floating-*` tokens.
+- **One kind of window.** Every dialog is built from the parts listed at the top
+  of `windows.css` (loaded before `workbench.css`): `DialogHeader.vue`,
+  `SegmentedControl.vue`, `DialogSearch.vue`, `TablePickList.vue` /
+  `ChosenTableList.vue` and the `.wb-dialog-*` classes, with
+  `BatchExportDialog.vue` as the reference. One opaque neutral surface without
+  tinted strips, panels or cards; title, body and caption sizes only; controls
+  28px high and list rows `WINDOW_ROW_HEIGHT`; one filled button, the last in the
+  foot. A window that leads to a confirmation keeps its button teal: red is for
+  the confirming click. A window's own CSS only lays it out.
+- **Two colours.** Cat-eye teal is the accent; amber means "found here"
+  (`--wb-mark-surface`) or "needs a look", never decoration:
+  keys, favorites and other settings are teal. Kinds of things are told apart by
+  words, not by a colour each. A field with the
+  caret shows `--wb-field-ring`. A variable that uses `var(--wb-accent)` must
+  be declared in the light and in the dark block, because it keeps the accent
+  of the element that declares it.
+- **Nothing lags.** Only `transform` and `opacity` move, so the compositor plays
+  an effect without the page; no blur, filter or translucent layer around
+  anything that scrolls, and no `backdrop-filter` on the sheet or on what floats.
+  The ring of the current database row (`.wb-current-db-breath`) breathes by its
+  opacity alone and rests while the sidebar is collapsed.
+- **Cat eyes are an option**, off by default (`composables/useCatEyes.js`,
+  `dbscout_cat_eyes`, a switch in the settings). `utils/databaseIris.js` plans
+  and paints an eye from the database's real tables: a bundle of fibres per
+  table, by name clockwise from the top, ending nearer the rim for more data,
+  amber for the last few that changed; colour and grain come from the name or the
+  database's own decoration. `utils/irisPainter.js` has it painted by
+  `workers/databaseIris.worker.js` (in small slices at idle where a worker cannot
+  draw) and keeps the last pictures. `DatabaseIris.vue` shows the still picture,
+  `DatabasePortrait.vue` the large one in the inspector beside a database home
+  (`composables/databasePortrait.js`), `SleepingEye.vue` the dozing one of an
+  empty workspace and an empty query result. Load them with
+  `defineAsyncComponent` behind `v-if="catEyes"`: switched off, none of it may be
+  loaded, and nothing ever waits for an eye or animates one.
+- Checks: `node --test src/workbench/functionWindows.test.js
+  src/workbench/workbenchCssPolish.test.js src/workbench/catEyes.test.js
+  src/workbench/utils/databaseIris.test.js src/workbench/utils/irisPainter.test.js
+  src/workbench/utils/sheetGlow.test.js src/workbench/wallpaperSurfaces.test.js
+  src/workbench/wallpaperFrost.test.js src/workbench/colorThemes.test.js`.
 
 ## Project Overview
 
@@ -132,6 +204,8 @@ capabilities:
 - **Database sync** — preview and overwrite one database from another, with
   per-connection manual exclusion history plus global, named, combinable
   exclusion templates (stored in localStorage, unioned with dedup at sync time).
+  The search field of the source tables also takes patterns (`*_en, *_tw`), and
+  one button excludes everything it found.
 - **Table copy / rename**, batch transfer. Sending tables to another
   connection/database offers two modes: create a copy (duplicate names gain
   a `_copy` suffix) or overwrite same-named target tables in place.
@@ -195,10 +269,12 @@ capabilities:
   Folders live in localStorage (`dbscout.table-folders.v1`) and stay in step
   across windows through storage events.
 - **Switch-database glow** — when open tabs span ≥2 databases,
-  switching to another database's tab plays a traveling glow along the center
-  pane's left/top/right edges and floats "<connection name> · <database label>"
-  (both alias/decoration-aware) mid-pane; the effect color is configurable per
-  light/dark theme in the settings drawer.
+  switching to another database's tab sends one light along the content sheet's
+  edge, from under the picked tab to both sides, round the top corners and down,
+  and shows "<connection name> · <database label>" (both alias/decoration-aware)
+  mid-pane; the effect color is configurable per light/dark theme in the
+  settings drawer. `utils/sheetGlow.js` works out every keyframe before it
+  starts, transform and opacity only, so it stays even while the tab is built.
 - **Connection close and grouping** — connections in the sidebar can be
   closed without being removed: a closed connection stays in the tree in a
   dimmed state, its open tabs close with it, clicking it reconnects it, and
@@ -462,8 +538,8 @@ capabilities:
   (`DBSCOUT_SIDEBAR_ZOOM_TEST_URL`, default `http://127.0.0.1:1431`; WebKit
   and Chromium at 80/100/130/200%).
 - **Desktop integration** — system tray with hide-to-tray, global shortcut
-  (`Alt+Shift+F`) to toggle the window, light/dark theme, a switchable color-theme system (slate / teal /
-  azure presets with a settings-drawer picker), and an SVN-based
+  (`Alt+Shift+F`) to toggle the window, light/dark theme, a switchable color-theme system (teal, the
+  default, / slate / azure presets with a settings-drawer picker), and an SVN-based
   in-app updater. On macOS the app additionally behaves like a Mac app:
   a native menu bar built from `utils/nativeAppMenuModel.js` +
   `composables/useNativeAppMenu.js` (labels/accelerators come from the live
@@ -488,7 +564,7 @@ capabilities:
   a "system accent" color-theme preset (`macos_accent_color` command reads
   `AppleAccentColor`, `systemAccentTheme.js` derives the accent tokens and
   picks control text by luminance; re-read on window focus while active,
-  unavailable outside Tauri macOS and falls back to slate);
+  unavailable outside Tauri macOS and falls back to the default teal);
   `data-wb-platform="macos"` on `<html>` drives Mac font stacks, smaller
   rounded scrollbars, `overscroll-behavior:none`, and native-style popup
   menus (translucent + backdrop blur); relation maps support trackpad
@@ -757,6 +833,11 @@ from UI):
   (activity-rail entries, order, and live shortcut labels), `useContextMenu.js`,
   `useConfirm.js`, `useEscClose.js`, `useShortcuts.js`, `useTheme.js`,
   `useTabWindowDrag.js`, `useUpdater.js`
+- Windows: `useTableChoice.js` — searching and ticking tables, with a
+  "select all" that stands for the search results while there is a search;
+  `useVirtualRows.js` — draws only the rows in view of a window's list
+- Cat eyes: `useCatEyes.js` — the setting; `databasePortrait.js` — the database
+  home in front, whose eye the inspector shows
 - Color theme: `colorThemes.js` (preset registry) + `colorThemeController.js`
   (injects token overrides as a runtime <style> using the base selectors, so
   teleported surfaces inherit for free); persisted in localStorage`
@@ -775,6 +856,11 @@ from UI):
   `connectionConfigImport.js`, `connectionDisplay.js`, `workspacePersistence.js`,
   `markdown.js`, `updaterAdapter.js`, `xlsxLimit.js` / `xlsxWorkbook.js`,
   `performanceMarks.js`, `sidebarSearchHistory.js`, `tabActivation.js`,
+  `databaseIris.js` / `irisPainter.js` / `oklch.js` (a database's eye: geometry
+  and painting; who paints it and when, and the pictures kept; perceptual
+  colour), `sheetGlow.js` (keyframes of the switch light),
+  `terminalTheme.js` (the SSH terminal's palette),
+  `whenIdle.js` (work for the next quiet moment, WebKit included),
   `selectedCellIdentity.js, `columnTypes.js` (numeric-type detection for
   right-aligned tabular data cells)`,
   `homeDesignTargets.js` (home-page multi-select → table-design targets),
@@ -817,9 +903,12 @@ from UI):
 **Components** (`components/`) render panes and dialogs: `WorkbenchActivityRail.vue`,
 `WorkbenchSidebar.vue`,
 `WorkbenchTabs.vue`, `DataGrid.vue`, `InspectorPanel.vue`, `CellDetailPanel.vue`,
-`ContextMenu.vue`, `ConnectionDialog.vue`, import/export dialogs (`ImportWizardDialog.vue` and
+`ContextMenu.vue`, the parts every window is made of (`DialogHeader.vue`, `DialogSearch.vue`,
+`SegmentedControl.vue`, `TablePickList.vue`, `ChosenTableList.vue`; `ProgressWindow.vue` while the
+workbench is busy), `ConnectionDialog.vue`, import/export dialogs (`ImportWizardDialog.vue` and
 `BatchImportDialog.vue`, both with the side-by-side
-`BatchImportComparison.vue` / `BatchImportDiffGrid.vue` change-diff view),
+`BatchImportComparison.vue` / `BatchImportDiffGrid.vue` /
+`BatchImportDiffRow.vue` change-diff view, which draws only the rows in view),
 `TableDesignEditor.vue`, `DatabaseSyncDialog.vue`, `TableCopyDialog.vue`,
 `BackupCenterDialog.vue` (shell + history tab, with the
 `BackupSnapshotsPanel.vue` / `BackupSettingsPanel.vue` tabs),

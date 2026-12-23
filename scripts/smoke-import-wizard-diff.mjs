@@ -6,6 +6,7 @@ const BASE = `http://127.0.0.1:${process.env.SMOKE_PORT || 1431}/`;
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
 function buildImportBuffer() {
@@ -52,8 +53,9 @@ async function openHeroTab() {
 }
 
 async function runWizardComparison() {
-  // 工具栏「导入」打开向导
-  await page.locator('button', { hasText: '导入' }).first().click();
+  // The wizard opens from the import options of the table's toolbar.
+  await page.locator('.wb-table-toolbar').getByRole('button', { name: '导入选项', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^导入/ }).click();
   const dialog = page.locator('.wb-import-wizard');
   await dialog.waitFor({ timeout: 5000 });
 
@@ -108,7 +110,7 @@ async function runWizardComparison() {
   }
 
   // 主按钮按对比结果命名
-  const executeLabel = await dialog.locator('.wb-import-start-btn').innerText();
+  const executeLabel = await dialog.locator('.wb-import-start').innerText();
   console.log('execute label:', executeLabel);
   if (!executeLabel.includes('同步')) fail(`unexpected execute label: ${executeLabel}`);
 }

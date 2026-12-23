@@ -42,7 +42,7 @@ function changedCells(columns, before, after) {
     const oldValue = before?.[name] ?? null;
     const newValue = after?.[name] ?? null;
     if (isFormatOnlyChange({ oldValue, newValue })) return [];
-    return [{ columnName: name, before: oldValue, after: newValue }];
+    return [{ columnName: name, oldValue, newValue }];
   });
 }
 

@@ -35,6 +35,8 @@ const MESSAGES = {
   "wallpaper.motionHint": ["Off by default. Videos stay still until enabled; reduced-motion settings are respected.", "默认关闭，开启后才播放视频；遵循系统的减少动态效果设置。", "預設關閉，開啟後才播放影片；遵循系統的減少動態效果設定。"],
   "wallpaper.saving": ["Saving wallpaper…", "正在保存壁纸…", "正在儲存桌布…"],
   "wallpaper.reset": ["Restore recommended pair", "恢复推荐搭配", "恢復推薦搭配"],
+  "wallpaper.builtin.snow-coat": ["Snow Coat", "雪绒", "雪絨"],
+  "wallpaper.builtin.night-coat": ["Night Coat", "夜绒", "夜絨"],
   "wallpaper.builtin.mist-ridges": ["Mist Ridges", "晨雾山脊", "晨霧山脊"],
   "wallpaper.builtin.night-ridges": ["Night Ridges", "夜雾山脊", "夜霧山脊"],
   "wallpaper.builtin.frost-folds": ["Frost Folds", "霜白层叠", "霜白層疊"],

@@ -56,7 +56,7 @@ export function ensureContrast(hex, bg, min, toward, { sameSideAsTarget = false 
 }
 
 export function accentControlText(hex) {
-  return relativeLuminance(hex) > 0.45 ? "#1a1c20" : "#ffffff";
+  return relativeLuminance(hex) > 0.45 ? "#17201f" : "#ffffff";
 }
 
 /**
@@ -70,13 +70,13 @@ export function systemAccentTokens(mode, accent) {
   const text = accentControlText(accent);
   const control = text === "#ffffff"
     ? ensureContrast(accent, "#FFFFFF", 4.5, "#000000")
-    : ensureContrast(accent, "#1A1C20", 4.5, "#FFFFFF");
+    : ensureContrast(accent, "#17201F", 4.5, "#FFFFFF");
   const away = text === "#ffffff" ? "#000000" : "#FFFFFF";
-  const lightStrongBg = relativeLuminance(mixHex(accent, "#F9F9F7", 0.8)) < relativeLuminance("#E3E7EB")
-    ? mixHex(accent, "#F9F9F7", 0.8)
-    : "#E3E7EB";
+  const lightStrongBg = relativeLuminance(mixHex(accent, "#FBFCFB", 0.8)) < relativeLuminance("#E2E9E8")
+    ? mixHex(accent, "#FBFCFB", 0.8)
+    : "#E2E9E8";
   const accentStrong = dark
-    ? ensureContrast(mixHex(accent, "#FFFFFF", 0.35), mixHex(accent, "#0F0F11", 0.72), 4.5, "#FFFFFF")
+    ? ensureContrast(mixHex(accent, "#FFFFFF", 0.35), mixHex(accent, "#0D1111", 0.72), 4.5, "#FFFFFF")
     : ensureContrast(mixHex(accent, "#000000", 0.2), lightStrongBg, 4.5, "#000000");
   return {
     "--wb-accent": accentMain,

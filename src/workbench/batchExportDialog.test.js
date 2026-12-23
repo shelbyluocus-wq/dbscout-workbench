@@ -10,11 +10,12 @@ const transfer = readLocalizedContractSource(join(__dirname, "composables", "use
 const { default: zhCN } = await import("./i18n/zhCN.js");
 
 test("batch export can replace its selection with the current search results", () => {
-  assert.match(dialog, /t\("batch\.selectSearchResults", \{ count: filteredTables\.value\.length \}\)/);
+  const choice = readLocalizedContractSource(join(__dirname, "composables", "useTableChoice.js"), "utf8");
+  assert.match(choice, /t\("batch\.selectSearchResults", \{ count: foundTables\.value\.length \}\)/);
   assert.match(zhCN["batch.selectSearchResults"], /仅选搜索结果/);
-  assert.match(dialog, /:indeterminate="allSelectionIndeterminate"/);
-  assert.match(dialog, /setExportTableSelection\(value \? selectionScope\.value : \[\]\)/);
-  assert.match(dialog, /matches: filteredTables\.value\.length/);
+  assert.match(dialog, /:indeterminate="partlyChosen"/);
+  assert.match(dialog, /choose: \(names\) => props\.transfer\.setExportTableSelection\(names\)/);
+  assert.match(dialog, /matches: foundTables\.value\.length/);
   assert.match(zhCN["batch.summarySearch"], /匹配 \{matches\}/);
   assert.match(dialog, /"batch\.exportTables", \{ count: selectedCount \}/);
   assert.equal(zhCN["batch.exportTables"], "导出 {count} 张表");

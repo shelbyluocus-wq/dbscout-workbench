@@ -565,16 +565,14 @@ watch(
       </div>
 
       <div v-else-if="keyType === 'list'" class="wb-redis-editor-grid">
-        <div class="wb-segmented-control is-inline" role="radiogroup">
+        <div class="wb-segment" role="radiogroup">
           <button
             type="button"
-            class="wb-segmented-option"
             :class="{ 'is-active': addDraft.position === 'tail' }"
             @click="addDraft.position = 'tail'"
           >{{ t("redis.listPushTail") }}</button>
           <button
             type="button"
-            class="wb-segmented-option"
             :class="{ 'is-active': addDraft.position === 'head' }"
             @click="addDraft.position = 'head'"
           >{{ t("redis.listPushHead") }}</button>
@@ -814,25 +812,25 @@ watch(
                 <td class="is-mono-cell wb-redis-item-key-cell" :title="row.field">{{ row.field }}</td>
                 <td class="wb-redis-item-value-cell" :title="row.value">
                   <span v-if="isJsonText(row.value)" class="wb-redis-json-tag">JSON</span>
-                  <span class="wb-redis-item-value-text is-mono-cell">{{ previewText(row.value) }}</span>
+                  <span class="is-mono-cell">{{ previewText(row.value) }}</span>
                 </td>
               </template>
               <template v-else-if="keyType === 'zset'">
                 <td class="is-mono-cell wb-redis-item-value-cell" :title="row.member">
-                  <span class="wb-redis-item-value-text is-mono-cell">{{ previewText(row.member) }}</span>
+                  <span class="is-mono-cell">{{ previewText(row.member) }}</span>
                 </td>
                 <td class="is-mono-cell is-right is-tabular wb-redis-item-score-cell">{{ row.score }}</td>
               </template>
               <template v-else-if="keyType === 'list'">
                 <td class="wb-redis-item-value-cell" :title="row.value">
                   <span v-if="isJsonText(row.value)" class="wb-redis-json-tag">JSON</span>
-                  <span class="wb-redis-item-value-text is-mono-cell">{{ previewText(row.value) }}</span>
+                  <span class="is-mono-cell">{{ previewText(row.value) }}</span>
                 </td>
               </template>
               <template v-else>
                 <td class="wb-redis-item-value-cell" :title="row.member">
                   <span v-if="isJsonText(row.member)" class="wb-redis-json-tag">JSON</span>
-                  <span class="wb-redis-item-value-text is-mono-cell">{{ previewText(row.member) }}</span>
+                  <span class="is-mono-cell">{{ previewText(row.member) }}</span>
                 </td>
               </template>
               <td class="is-right">

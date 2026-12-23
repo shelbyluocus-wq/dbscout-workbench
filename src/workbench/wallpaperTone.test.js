@@ -11,8 +11,15 @@ const hex = (value) => [1, 3, 5].map((start) => parseInt(value.slice(start, star
 const brightness = ([red, green, blue]) => red + green + blue;
 
 test("artwork matching the appearance shows fully; opposing artwork is dimmed", () => {
-  assert.deepEqual(wallpaperCeilings(fill(244, 246, 246, 255)), { light: 1, dark: WALLPAPER_FALLBACK_CEILINGS.dark });
-  assert.deepEqual(wallpaperCeilings(fill(8, 12, 16, 255)), { light: WALLPAPER_FALLBACK_CEILINGS.light, dark: 1 });
+  // Real pictures stop a hair short of the pure black and white the fallback
+  // assumes, so they may show that much more.
+  const nearly = (value, fallback) => value >= fallback && value - fallback < 0.02;
+  const pale = wallpaperCeilings(fill(244, 246, 246, 255));
+  assert.equal(pale.light, 1);
+  assert.ok(nearly(pale.dark, WALLPAPER_FALLBACK_CEILINGS.dark), `pale in dark ${pale.dark}`);
+  const deep = wallpaperCeilings(fill(8, 12, 16, 255));
+  assert.equal(deep.dark, 1);
+  assert.ok(nearly(deep.light, WALLPAPER_FALLBACK_CEILINGS.light), `deep in light ${deep.light}`);
   const { light, dark } = WALLPAPER_FALLBACK_CEILINGS;
   assert.ok(light > 0.08 && light < 0.25, `light fallback ${light}`);
   assert.ok(dark > 0.08 && dark < 0.25, `dark fallback ${dark}`);

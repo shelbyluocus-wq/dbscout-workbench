@@ -62,29 +62,28 @@ onMounted(() => {
 <template>
   <ReleaseSectionHead :workspace="workspace" :title="t('releaseFlow.svn.title')" :description="t(preview ? 'releaseFlow.svn.descriptionPreview' : 'releaseFlow.svn.description')">
     <template #tag>
-      <span class="wb-rf-chip" :class="preview ? 'is-quiet' : 'is-accent'">{{ t(preview ? 'releaseFlow.svn.simulated' : 'releaseFlow.real') }}</span>
+      <span class="wb-rf-mark">{{ t(preview ? 'releaseFlow.svn.simulated' : 'releaseFlow.real') }}</span>
     </template>
   </ReleaseSectionHead>
 
-  <form class="wb-rf-svn-target" @submit.prevent="open()">
-    <label class="wb-rf-field wb-rf-svn-path-field">
-      {{ t('releaseFlow.svn.workingCopy') }}
-      <input v-model="path" class="wb-rf-code" spellcheck="false" data-svn-root />
-    </label>
-    <button type="button" class="wb-rf-btn" @click="browse"><FolderOpen :size="14" aria-hidden="true" />{{ t('releaseFlow.svn.browse') }}</button>
-    <button type="submit" class="wb-rf-btn is-primary" :disabled="!path.trim()">{{ t('releaseFlow.svn.open') }}</button>
-  </form>
-  <div class="wb-rf-svn-quick" role="group" :aria-label="t('releaseFlow.svn.quick')">
-    <button
-      v-for="pick in quickPicks"
-      :key="pick.key"
-      type="button"
-      class="wb-rf-chip"
-      :class="{ 'is-accent': pick.path === svn.state.root }"
-      :title="pick.path"
-      @click="open(pick.path)"
-    >{{ pick.label }}</button>
+  <div class="wb-rf-group">
+    <form class="wb-rf-path-field" @submit.prevent="open()">
+      <input v-model="path" :aria-label="t('releaseFlow.svn.workingCopy')" :placeholder="t('releaseFlow.svn.workingCopy')" spellcheck="false" data-svn-root />
+      <button type="button" class="wb-rf-btn" @click="browse"><FolderOpen :size="14" aria-hidden="true" />{{ t('releaseFlow.svn.browse') }}</button>
+      <button type="submit" class="wb-rf-btn" :disabled="!path.trim()">{{ t('releaseFlow.svn.open') }}</button>
+    </form>
+    <div class="wb-segment" role="group" :aria-label="t('releaseFlow.svn.quick')">
+      <button
+        v-for="pick in quickPicks"
+        :key="pick.key"
+        type="button"
+        :class="{ 'is-active': pick.path === svn.state.root }"
+        :aria-pressed="pick.path === svn.state.root"
+        :title="pick.path"
+        @click="open(pick.path)"
+      >{{ pick.label }}</button>
+    </div>
   </div>
 
-  <ReleaseSvnWorkspace v-if="svn.state.root" :svn="svn" :simulated="preview" />
+  <ReleaseSvnWorkspace v-if="svn.state.root" :svn="svn" :simulated="preview" hide-origin />
 </template>

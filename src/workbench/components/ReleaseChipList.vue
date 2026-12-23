@@ -17,10 +17,10 @@ const emit = defineEmits(["remove"]);
 <template>
   <ul class="wb-rf-chips" :aria-label="label || undefined">
     <li v-for="item in locked" :key="`locked:${item}`" class="wb-rf-chip is-quiet" :title="lockedTitle || undefined">
-      <span class="wb-rf-code">{{ item }}</span>
+      <span class="wb-rf-path">{{ item }}</span>
     </li>
     <li v-for="item in items" :key="item" class="wb-rf-chip">
-      <span class="wb-rf-code">{{ item }}</span>
+      <span class="wb-rf-path">{{ item }}</span>
       <button type="button" class="wb-rf-chip-remove" :disabled="disabled" :aria-label="removeLabel(item)" @click="emit('remove', item)">
         <X :size="11" aria-hidden="true" />
       </button>

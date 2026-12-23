@@ -1,7 +1,7 @@
 <script setup>
 import { language, t } from "../i18n/index.js";
 import { computed, ref, watch, nextTick } from "vue";
-import { ArrowLeft, ChevronDown, History, RotateCcw, Search, Table2, TriangleAlert } from "lucide-vue-next";
+import { ArrowLeft, ArrowRight, ChevronDown, History, RotateCcw, Search, Table2, TriangleAlert } from "lucide-vue-next";
 import { useAliases } from "../composables/aliasStore.js";
 import { auditChangeItems, auditChangeSql } from "../utils/auditDisplay.js";
 import { auditTableKey } from "../composables/useAuditHistory.js";
@@ -110,10 +110,10 @@ const details = (id) => s.value.details[id]?.items || [];
       <form class="wb-audit-search" role="search" @submit.prevent="history.loadTables()">
         <label for="wb-audit-table-search" class="wb-visually-hidden">{{ t('m_d459170f4de3') }}</label>
         <div class="wb-audit-search-field">
-          <Table2 :size="14" aria-hidden="true" />
+          <Search :size="14" aria-hidden="true" />
           <input id="wb-audit-table-search" v-model="s.search" type="search" :placeholder="t('m_bccdf7213ff4')" :title="t('m_bccdf7213ff4')" :disabled="s.restoring" />
         </div>
-        <button type="submit" :title="t('m_44ce7ae909bb')" :aria-label="t('m_44ce7ae909bb')" :disabled="s.loadingTables || s.restoring"><Search :size="14" aria-hidden="true" /></button>
+        <button type="submit" :title="t('m_44ce7ae909bb')" :aria-label="t('m_44ce7ae909bb')" :disabled="s.loadingTables || s.restoring"><ArrowRight :size="14" aria-hidden="true" /></button>
       </form>
       <p v-if="s.error && !s.selected" class="wb-audit-error" role="alert">{{ s.error }}</p>
       <div class="wb-audit-table-scroll">

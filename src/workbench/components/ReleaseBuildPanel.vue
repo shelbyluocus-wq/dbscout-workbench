@@ -90,27 +90,24 @@ function problemText(problem) {
 </script>
 
 <template>
-  <div class="wb-rf-build-panel">
-    <div class="wb-rf-build-facts">
-      <span v-if="state.inspecting" class="wb-rf-muted">{{ t('releaseFlow.build.inspecting') }}</span>
+  <div class="wb-rf-group">
+    <div class="wb-dialog-counts wb-rf-build-facts">
+      <span v-if="state.inspecting">{{ t('releaseFlow.build.inspecting') }}</span>
       <template v-else>
-        <span class="wb-rf-chip" :class="engine ? 'is-accent' : 'is-quiet'">
-          {{ engine ? t('releaseFlow.build.engine', { version: engine }) : t('releaseFlow.build.engineUnknown') }}
-        </span>
-        <span v-if="state.project?.editorVersion" class="wb-rf-chip">{{ t('releaseFlow.build.editor', { version: state.project.editorVersion }) }}</span>
-        <span v-if="state.project?.qaGuard" class="wb-rf-chip">{{ t('releaseFlow.build.hasGuard') }}</span>
+        <span>{{ engine ? t('releaseFlow.build.engine', { version: engine }) : t('releaseFlow.build.engineUnknown') }}</span>
+        <span v-if="state.project?.editorVersion">{{ t('releaseFlow.build.editor', { version: state.project.editorVersion }) }}</span>
+        <span v-if="state.project?.qaGuard">{{ t('releaseFlow.build.hasGuard') }}</span>
       </template>
-      <button type="button" class="wb-rf-btn is-small is-quiet" :disabled="state.inspecting" @click="tool.inspect()">
-        <RefreshCw :size="13" :class="{ 'wb-rf-spin': state.inspecting }" aria-hidden="true" />{{ t('releaseFlow.build.recheck') }}
+      <button type="button" class="wb-dialog-icon-button" :disabled="state.inspecting" :title="t('releaseFlow.build.recheck')" :aria-label="t('releaseFlow.build.recheck')" @click="tool.inspect()">
+        <RefreshCw :size="14" :class="{ 'wb-rf-spin': state.inspecting }" aria-hidden="true" />
       </button>
     </div>
 
-    <div class="wb-rf-build-fields">
-      <label class="wb-rf-field is-wide">
-        {{ t('releaseFlow.build.project') }}
+    <div class="wb-rf-fields">
+      <label class="wb-dialog-field is-above is-wide">
+        <span>{{ t('releaseFlow.build.project') }}</span>
         <span class="wb-rf-path-field">
           <input
-            class="wb-rf-code"
             :value="target.targetClient"
             :disabled="disabled || projectLocked"
             spellcheck="false"
@@ -122,24 +119,24 @@ function problemText(problem) {
           </button>
         </span>
       </label>
-      <label class="wb-rf-field is-wide">
-        {{ t('releaseFlow.build.editorPath') }}
+      <label class="wb-dialog-field is-above is-wide">
+        <span>{{ t('releaseFlow.build.editorPath') }}</span>
         <span class="wb-rf-path-field">
-          <input class="wb-rf-code" :value="target.cocosPath" :disabled="disabled" spellcheck="false" data-build-editor @change="field('cocosPath', $event.target.value)" />
+          <input :value="target.cocosPath" :disabled="disabled" spellcheck="false" data-build-editor @change="field('cocosPath', $event.target.value)" />
           <button type="button" class="wb-rf-btn" :disabled="disabled" @click="pick('editor')">
             <FolderOpen :size="14" aria-hidden="true" />{{ t('releaseFlow.build.choose') }}
           </button>
         </span>
       </label>
-      <div v-if="state.editors.length" class="wb-rf-field is-wide">
-        {{ t('releaseFlow.build.found') }}
+      <div v-if="state.editors.length" class="wb-dialog-field is-above is-wide">
+        <span>{{ t('releaseFlow.build.found') }}</span>
         <div class="wb-rf-chips">
           <button
             v-for="editor in state.editors"
             :key="editor.path"
             type="button"
             class="wb-rf-chip"
-            :class="{ 'is-accent': editor.path === target.cocosPath }"
+            :class="{ 'is-active': editor.path === target.cocosPath }"
             :title="editor.path"
             :disabled="disabled"
             @click="useEditor(editor)"
@@ -149,8 +146,8 @@ function problemText(problem) {
           </button>
         </div>
       </div>
-      <div class="wb-rf-field">
-        {{ t('releaseFlow.build.version') }}
+      <div class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.build.version') }}</span>
         <ReleaseCombobox
           v-model="versionDraft"
           :options="versions"
@@ -160,8 +157,8 @@ function problemText(problem) {
           @focusout="setVersion(versionDraft)"
         />
       </div>
-      <div class="wb-rf-field">
-        {{ t('releaseFlow.build.platform') }}
+      <div class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.build.platform') }}</span>
         <ReleaseCombobox
           v-model="platformDraft"
           :options="platforms"
@@ -173,29 +170,26 @@ function problemText(problem) {
       </div>
     </div>
 
-    <p class="wb-rf-build-output">
+    <p class="wb-dialog-counts">
       <span>{{ t('releaseFlow.build.outputTo') }}</span>
-      <span class="wb-rf-code">{{ tool.outputDir.value || '—' }}</span>
+      <span class="wb-rf-path wb-rf-build-output">{{ tool.outputDir.value || '—' }}</span>
       <span v-if="output?.exists && output.entries" class="wb-rf-warning-text">{{ t('releaseFlow.build.outputExists', { count: output.entries }) }}</span>
     </p>
 
-    <ul v-if="problems.length" class="wb-rf-list wb-rf-build-problems">
-      <li v-for="problem in problems" :key="problem.code" :class="`is-${problem.level}`">
-        <CircleAlert v-if="problem.level === 'error'" :size="14" aria-hidden="true" />
-        <TriangleAlert v-else :size="14" aria-hidden="true" />
-        <span>{{ problemText(problem) }}</span>
-      </li>
-    </ul>
+    <p v-for="problem in problems" :key="problem.code" class="wb-rf-notice" :class="problem.level === 'error' ? 'is-danger' : 'is-warning'">
+      <CircleAlert v-if="problem.level === 'error'" :size="14" aria-hidden="true" />
+      <TriangleAlert v-else :size="14" aria-hidden="true" />
+      <span>{{ problemText(problem) }}</span>
+    </p>
 
-    <details class="wb-rf-fold wb-rf-build-more" :open="Boolean(target.buildConfig || target.buildDebug)">
+    <details class="wb-rf-fold" :open="Boolean(target.buildConfig || target.buildDebug)">
       <summary>{{ t('releaseFlow.build.moreOptions') }}</summary>
-      <div class="wb-rf-fold-body">
-        <div class="wb-rf-build-fields">
-          <label class="wb-rf-field is-wide">
-            {{ t('releaseFlow.build.config') }}
+      <div class="wb-rf-group">
+        <div class="wb-rf-fields">
+          <label class="wb-dialog-field is-above is-wide">
+            <span>{{ t('releaseFlow.build.config') }}</span>
             <span class="wb-rf-path-field">
               <input
-                class="wb-rf-code"
                 :value="target.buildConfig"
                 :placeholder="t('releaseFlow.build.configPlaceholder')"
                 :disabled="disabled"
@@ -207,47 +201,57 @@ function problemText(problem) {
               </button>
             </span>
           </label>
-          <div v-if="state.project?.buildConfigs?.length" class="wb-rf-field is-wide">
-            {{ t('releaseFlow.build.foundConfigs') }}
+          <div v-if="state.project?.buildConfigs?.length" class="wb-dialog-field is-above is-wide">
+            <span>{{ t('releaseFlow.build.foundConfigs') }}</span>
             <div class="wb-rf-chips">
               <button
                 v-for="config in state.project.buildConfigs"
                 :key="config"
                 type="button"
                 class="wb-rf-chip"
-                :class="{ 'is-accent': target.buildConfig === config }"
+                :class="{ 'is-active': target.buildConfig === config }"
                 :disabled="disabled"
                 @click="field('buildConfig', config)"
               >{{ config }}</button>
             </div>
           </div>
-          <label v-if="family >= 3" class="wb-rf-field">
-            {{ t('releaseFlow.build.outputName') }}
-            <input class="wb-rf-code" :value="target.buildOutputName" :placeholder="options.platform" :disabled="disabled" spellcheck="false" @change="field('buildOutputName', $event.target.value)" />
+          <label v-if="family >= 3" class="wb-dialog-field is-above">
+            <span>{{ t('releaseFlow.build.outputName') }}</span>
+            <input :value="target.buildOutputName" :placeholder="options.platform" :disabled="disabled" spellcheck="false" @change="field('buildOutputName', $event.target.value)" />
           </label>
-          <div class="wb-rf-field is-wide wb-rf-build-flags">
-            <label v-if="!options.configPath" class="wb-rf-check">
-              <input type="checkbox" :checked="target.buildDebug" :disabled="disabled" @change="field('buildDebug', $event.target.checked)" />{{ t('releaseFlow.build.debug') }}
-            </label>
-            <label v-if="!options.configPath" class="wb-rf-check">
-              <input type="checkbox" :checked="target.buildMd5Cache" :disabled="disabled" @change="field('buildMd5Cache', $event.target.checked)" />{{ t('releaseFlow.build.md5Cache') }}
-            </label>
-            <label class="wb-rf-check" :title="state.project?.qaGuard ? '' : t('releaseFlow.build.noGuard')">
-              <input type="checkbox" :checked="target.buildQaGuard" :disabled="disabled || !state.project?.qaGuard" @change="field('buildQaGuard', $event.target.checked)" />{{ t('releaseFlow.build.qaGuard') }}
-            </label>
-          </div>
         </div>
-        <p v-if="isNativeCocosPlatform(engine || options.version, options.platform)" class="wb-rf-hint">{{ t('releaseFlow.build.nativeHint') }}</p>
-        <div class="wb-rf-build-command-body">
-          <span class="wb-rf-muted">{{ t('releaseFlow.cocos.command') }}</span>
-          <pre class="wb-rf-log wb-rf-command">{{ command.display }}</pre>
-          <button type="button" class="wb-rf-btn is-quiet is-small" @click="copyCommand">
+        <div class="wb-dialog-options">
+          <label v-if="!options.configPath" class="wb-dialog-check">
+            <input type="checkbox" :checked="target.buildDebug" :disabled="disabled" @change="field('buildDebug', $event.target.checked)" />{{ t('releaseFlow.build.debug') }}
+          </label>
+          <label v-if="!options.configPath" class="wb-dialog-check">
+            <input type="checkbox" :checked="target.buildMd5Cache" :disabled="disabled" @change="field('buildMd5Cache', $event.target.checked)" />{{ t('releaseFlow.build.md5Cache') }}
+          </label>
+          <label class="wb-dialog-check" :title="state.project?.qaGuard ? '' : t('releaseFlow.build.noGuard')">
+            <input type="checkbox" :checked="target.buildQaGuard" :disabled="disabled || !state.project?.qaGuard" @change="field('buildQaGuard', $event.target.checked)" />{{ t('releaseFlow.build.qaGuard') }}
+          </label>
+        </div>
+        <p v-if="isNativeCocosPlatform(engine || options.version, options.platform)" class="wb-dialog-hint">{{ t('releaseFlow.build.nativeHint') }}</p>
+        <div class="wb-dialog-section-head">
+          <span>{{ t('releaseFlow.cocos.command') }}</span>
+          <button type="button" class="wb-dialog-text-button wb-rf-btn" @click="copyCommand">
             <Check v-if="copied" :size="13" aria-hidden="true" />
             <Copy v-else :size="13" aria-hidden="true" />
             {{ t(copied ? 'releaseFlow.cocos.copied' : 'releaseFlow.cocos.copy') }}
           </button>
         </div>
+        <pre class="wb-dialog-code wb-rf-log">{{ command.display }}</pre>
       </div>
     </details>
   </div>
 </template>
+
+<style scoped>
+.wb-rf-build-facts {
+  align-items: center;
+}
+
+.wb-rf-build-output {
+  color: var(--wb-text);
+}
+</style>

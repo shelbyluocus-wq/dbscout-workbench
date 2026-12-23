@@ -9,6 +9,7 @@ import { t } from "../i18n/index.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { useEscClose } from "../composables/useEscClose.js";
 import { formatDateTime, formatDayOf } from "../utils/releaseFlowFormat.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   workspace: { type: Object, required: true },
@@ -91,102 +92,77 @@ onMounted(() => void nextTick(() => dialogRef.value?.querySelector('[aria-checke
 
 <template>
   <div class="wb-rf-modal-backdrop">
-    <section ref="dialogRef" class="wb-rf-modal" role="dialog" aria-modal="true" aria-labelledby="wb-rf-new-title" tabindex="-1">
-      <header class="wb-rf-modal-head">
-        <h3 id="wb-rf-new-title">{{ t('releaseFlow.newUpdate.title') }}</h3>
-        <p>{{ t('releaseFlow.newUpdate.description') }}</p>
-      </header>
-      <div class="wb-rf-choice-list" role="radiogroup" :aria-label="t('releaseFlow.newUpdate.platform')">
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-rf-new-update" role="dialog" aria-modal="true" aria-labelledby="wb-rf-new-title" tabindex="-1">
+      <DialogHeader title-id="wb-rf-new-title" :title="t('releaseFlow.newUpdate.title')" :caption="t('releaseFlow.newUpdate.description')" @close="emit('close')" />
+      <div class="wb-dialog-list" role="radiogroup" :aria-label="t('releaseFlow.newUpdate.platform')">
         <button
           v-for="entry in cards"
           :key="entry.platformId"
           type="button"
           role="radio"
-          class="wb-rf-choice"
+          class="wb-dialog-row"
+          :class="{ 'is-chosen': entry.platformId === choice }"
           :data-release-choice="entry.platformId"
           :aria-checked="entry.platformId === choice"
           @click="choice = entry.platformId"
         >
-          <span class="wb-rf-choice-name">
-            <strong>{{ entry.name }}</strong>
-            <Check v-if="entry.platformId === choice" :size="15" aria-hidden="true" />
-          </span>
-          <span class="wb-rf-choice-state" :class="{ 'is-open': entry.runId && entry.status !== 'done' }">{{ stateText(entry) }}</span>
+          <Check :size="14" aria-hidden="true" />
+          <span class="wb-dialog-row-name">{{ entry.name }}</span>
+          <span class="wb-dialog-row-note">{{ stateText(entry) }}</span>
         </button>
       </div>
-      <p v-if="openRun" class="wb-rf-notice is-warning" role="status">
+      <button
+        v-if="!addingPlatform"
+        type="button"
+        class="wb-dialog-text-button wb-rf-new-platform"
+        data-new-update-add-platform
+        @click="toggleAddPlatform"
+      >
+        <Plus :size="13" aria-hidden="true" />{{ t('releaseFlow.platformEditor.add') }}
+      </button>
+      <form v-else class="wb-dialog-toolbar" @submit.prevent="submitInlinePlatform" @keydown.esc.stop="addingPlatform = false">
+        <input
+          ref="newPlatformInputRef"
+          v-model="newPlatformName"
+          class="wb-rf-input"
+          data-new-update-platform-name
+          maxlength="40"
+          :aria-label="t('releaseFlow.platformEditor.name')"
+          :placeholder="t('releaseFlow.platformEditor.namePlaceholder')"
+        />
+        <button type="submit" data-new-update-platform-submit :disabled="!newPlatformName.trim()">
+          {{ t('releaseFlow.platformEditor.createAction') }}
+        </button>
+        <button type="button" @click="addingPlatform = false">{{ t('releaseFlow.cancel') }}</button>
+      </form>
+      <p v-if="openRun" class="wb-dialog-hint is-warning" role="status">
         {{ t(openRun.brief.started ? 'releaseFlow.newUpdate.hasOpen' : 'releaseFlow.newUpdate.hasDraft', { platform: card.name }) }}
       </p>
-      <div class="wb-rf-new-platform-row">
-        <button
-          v-if="!addingPlatform"
-          type="button"
-          class="wb-rf-btn is-quiet"
-          data-new-update-add-platform
-          @click="toggleAddPlatform"
-        >
-          <Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.platformEditor.add') }}
-        </button>
-        <form
-          v-else
-          class="wb-rf-new-platform-form"
-          @submit.prevent="submitInlinePlatform"
-          @keydown.esc.stop="addingPlatform = false"
-        >
-          <input
-            ref="newPlatformInputRef"
-            v-model="newPlatformName"
-            data-new-update-platform-name
-            maxlength="40"
-            :aria-label="t('releaseFlow.platformEditor.name')"
-            :placeholder="t('releaseFlow.platformEditor.namePlaceholder')"
-          />
-          <button type="submit" class="wb-rf-btn is-primary" data-new-update-platform-submit :disabled="!newPlatformName.trim()">
-            {{ t('releaseFlow.platformEditor.createAction') }}
-          </button>
-          <button type="button" class="wb-rf-btn is-quiet" @click="addingPlatform = false">{{ t('releaseFlow.cancel') }}</button>
-        </form>
-      </div>
-      <footer class="wb-rf-modal-foot">
-        <button type="button" class="wb-rf-btn is-quiet" @click="emit('close')">{{ t('releaseFlow.cancel') }}</button>
-        <template v-if="openRun">
-          <button type="button" class="wb-rf-btn wb-rf-danger-text" :disabled="runBusy" @click="abandonAndCreate">{{ t('releaseFlow.newUpdate.abandon') }}</button>
-          <button type="button" class="wb-rf-btn is-primary" data-release-continue @click="continueRun">{{ t('releaseFlow.newUpdate.continue') }}</button>
-        </template>
-        <button v-else type="button" class="wb-rf-btn is-primary" data-release-create :disabled="!choice" @click="create">{{ t('releaseFlow.newUpdate.create') }}</button>
+      <footer class="wb-dialog-actions">
+        <button v-if="openRun" type="button" class="wb-dialog-aside-action" :disabled="runBusy" @click="abandonAndCreate">{{ t('releaseFlow.newUpdate.abandon') }}</button>
+        <button type="button" @click="emit('close')">{{ t('releaseFlow.cancel') }}</button>
+        <button v-if="openRun" type="button" class="wb-dialog-primary" data-release-continue @click="continueRun">{{ t('releaseFlow.newUpdate.continue') }}</button>
+        <button v-else type="button" class="wb-dialog-primary" data-release-create :disabled="!choice" @click="create">{{ t('releaseFlow.newUpdate.create') }}</button>
       </footer>
     </section>
   </div>
 </template>
 
 <style scoped>
-.wb-rf-new-platform-row {
-  display: flex;
+.wb-rf-new-update {
+  width: min(480px, 100%);
+  max-height: 100%;
+}
+
+.wb-rf-new-platform {
+  display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  margin: -6px 0 0 -7px;
 }
 
-.wb-rf-new-platform-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.wb-rf-new-platform-form input {
-  flex: 1 1 180px;
-  height: var(--wb-rf-control-h);
-  min-width: 0;
-  padding: 0 11px;
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-rf-radius-control);
-  background: var(--wb-cell-editor);
-  color: var(--wb-text);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-new-platform-form input:focus-visible {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 2px;
+.wb-dialog-toolbar > .wb-rf-input {
+  flex: 1 1 auto;
 }
 </style>

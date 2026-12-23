@@ -1532,6 +1532,14 @@ mod tests {
         // Same byte length ("10" vs "20") -> MUST be caught as M by byte comparison!
         fs::write(src.join("assets/src/hero.ts"), "export const hero = 20;\n").unwrap();
         fs::write(dst.join("assets/src/hero.ts"), "export const hero = 10;\n").unwrap();
+        // Same size and same time count as unchanged, and a fast disk can write
+        // both files within one clock tick.
+        File::options()
+            .write(true)
+            .open(dst.join("assets/src/hero.ts"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
 
         // Added in dev
         fs::write(src.join("assets/src/new_pet.ts"), "export const pet = 1;\n").unwrap();

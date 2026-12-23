@@ -401,6 +401,10 @@ pub struct TablePageSort {
     pub column_name: String,
     #[serde(default)]
     pub descending: bool,
+    /// Order equal values by primary key, so a caller walking the table page by
+    /// page never meets a row twice or misses one.
+    #[serde(skip)]
+    pub stable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

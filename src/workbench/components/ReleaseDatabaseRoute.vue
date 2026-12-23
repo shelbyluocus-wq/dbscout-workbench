@@ -3,7 +3,6 @@
 // sourceDatabase -> targetDatabase comboboxes backed by loaded schemas.
 import { computed, ref, watch } from "vue";
 import { ArrowRight } from "lucide-vue-next";
-import { DefaultDatabaseIcon as Database } from "./DefaultDatabaseIcon.js";
 import { t } from "../i18n/index.js";
 import { formatPlatformConnectionLabel, usePlatformFieldMeta } from "../utils/releasePlatformFields.js";
 import ReleaseCombobox from "./ReleaseCombobox.vue";
@@ -54,32 +53,24 @@ function onConnectionChange(event) {
 </script>
 
 <template>
-  <div class="wb-rf-db-route-wrap">
-    <div v-if="workspace && showConnection && (desktop || mysqlConnections.length)" class="wb-rf-inline-conn">
-      <label class="wb-rf-inline-conn-field">
-        <span>{{ t('releaseFlow.platformEditor.connectionId') }}</span>
-        <select
-          :value="platform.connectionId || ''"
-          class="wb-rf-input"
-          :disabled="disabled"
-          data-release-field="connectionId"
-          @change="onConnectionChange"
-        >
-          <option value="">
-            {{ autoMatched
-              ? t('releaseFlow.platformEditor.autoConnectionMatched', { name: formatPlatformConnectionLabel(autoMatched) })
-              : t('releaseFlow.platformEditor.autoConnection') }}
-          </option>
-          <option v-for="conn in mysqlConnections" :key="conn.id" :value="conn.id">
-            {{ formatPlatformConnectionLabel(conn) }}
-          </option>
-        </select>
-      </label>
-    </div>
+  <div class="wb-rf-group">
+    <label v-if="workspace && showConnection && (desktop || mysqlConnections.length)" class="wb-dialog-field is-above">
+      <span>{{ t('releaseFlow.platformEditor.connectionId') }}</span>
+      <select :value="platform.connectionId || ''" :disabled="disabled" data-release-field="connectionId" @change="onConnectionChange">
+        <option value="">
+          {{ autoMatched
+            ? t('releaseFlow.platformEditor.autoConnectionMatched', { name: formatPlatformConnectionLabel(autoMatched) })
+            : t('releaseFlow.platformEditor.autoConnection') }}
+        </option>
+        <option v-for="conn in mysqlConnections" :key="conn.id" :value="conn.id">
+          {{ formatPlatformConnectionLabel(conn) }}
+        </option>
+      </select>
+    </label>
 
-    <div class="wb-rf-route">
-      <div class="wb-rf-route-node" :class="{ 'is-editable': Boolean(workspace) }">
-        <span><Database :size="13" aria-hidden="true" />{{ t('releaseFlow.database.source') }}</span>
+    <div class="wb-dialog-route">
+      <div class="wb-dialog-route-end">
+        <span class="wb-dialog-label">{{ t('releaseFlow.database.source') }}</span>
         <ReleaseCombobox
           v-if="workspace"
           v-model="sourceDraft"
@@ -91,11 +82,11 @@ function onConnectionChange(event) {
           @pick="commitDb('sourceDatabase', $event)"
           @focusout="commitDb('sourceDatabase', sourceDraft)"
         />
-        <strong v-else class="wb-rf-code">{{ platform.sourceDatabase }}</strong>
+        <span v-else class="wb-dialog-fixed-value">{{ platform.sourceDatabase }}</span>
       </div>
-      <span class="wb-rf-route-arrow" aria-hidden="true"><ArrowRight :size="18" /></span>
-      <div class="wb-rf-route-node is-target" :class="{ 'is-editable': Boolean(workspace) }">
-        <span><Database :size="13" aria-hidden="true" />{{ t('releaseFlow.database.target', { platform: platform.name }) }}</span>
+      <ArrowRight :size="16" aria-hidden="true" />
+      <div class="wb-dialog-route-end">
+        <span class="wb-dialog-label">{{ t('releaseFlow.database.target', { platform: platform.name }) }}</span>
         <ReleaseCombobox
           v-if="workspace"
           v-model="targetDraft"
@@ -107,7 +98,7 @@ function onConnectionChange(event) {
           @pick="commitDb('targetDatabase', $event)"
           @focusout="commitDb('targetDatabase', targetDraft)"
         />
-        <strong v-else class="wb-rf-code">{{ platform.targetDatabase }}</strong>
+        <span v-else class="wb-dialog-fixed-value">{{ platform.targetDatabase }}</span>
       </div>
     </div>
   </div>

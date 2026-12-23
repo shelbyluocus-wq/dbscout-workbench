@@ -49,6 +49,7 @@ export async function serveHttp(factory, { port, token }) {
   });
   return {
     port: server.address().port,
+    toolsChanged: () => handler.notify.toolsChanged(),
     async close() {
       await handler.close();
       server.closeAllConnections();

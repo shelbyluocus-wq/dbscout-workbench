@@ -115,20 +115,20 @@ watch(platforms, (list) => {
 <template>
   <ReleaseSectionHead :workspace="workspace" :title="t('releaseFlow.page.platforms.title')" :description="t('releaseFlow.page.platforms.description')">
     <template #actions>
-      <button type="button" class="wb-rf-btn is-primary" data-platform-add @click="openAddForm">
+      <button type="button" class="wb-rf-btn" data-platform-add @click="openAddForm">
         <Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.platformEditor.add') }}
       </button>
     </template>
   </ReleaseSectionHead>
 
-  <form v-if="adding" class="wb-rf-card wb-rf-platform-add-card" data-platform-add-card @submit.prevent="submitAddPlatform" @keydown.esc.stop="cancelAddForm">
-    <div class="wb-rf-platform-add-head">
+  <form v-if="adding" class="wb-rf-group wb-rf-platform-add" data-platform-add-card @submit.prevent="submitAddPlatform" @keydown.esc.stop="cancelAddForm">
+    <div class="wb-dialog-section-head">
       <h4>{{ t('releaseFlow.platformEditor.add') }}</h4>
-      <p>{{ t('releaseFlow.platformEditor.addHint') }}</p>
+      <span>{{ t('releaseFlow.platformEditor.addHint') }}</span>
     </div>
-    <div class="wb-rf-platform-add-grid">
-      <label class="wb-rf-field">
-        {{ t('releaseFlow.platformEditor.name') }}
+    <div class="wb-rf-fields">
+      <label class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.platformEditor.name') }}</span>
         <input
           ref="nameInputRef"
           v-model="newName"
@@ -137,29 +137,27 @@ watch(platforms, (list) => {
           :placeholder="t('releaseFlow.platformEditor.namePlaceholder')"
         />
       </label>
-      <label class="wb-rf-field">
-        {{ t('releaseFlow.platformEditor.copyFrom') }}
+      <label class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.platformEditor.copyFrom') }}</span>
         <select v-model="copyFromId" data-platform-copy-from>
           <option v-for="platform in platforms" :key="platform.id" :value="platform.id">{{ platform.name }}</option>
           <option value="">{{ t('releaseFlow.platformEditor.copyNone') }}</option>
         </select>
       </label>
-      <label class="wb-rf-field">
-        {{ t('releaseFlow.platformEditor.targetDatabase') }}
+      <label class="wb-dialog-field is-above">
+        <span>{{ t('releaseFlow.platformEditor.targetDatabase') }}</span>
         <input
           v-model="newTargetDb"
-          class="wb-rf-code"
           data-platform-new-db
           spellcheck="false"
           :placeholder="t('releaseFlow.platformEditor.chooseDatabase')"
         />
       </label>
-      <div class="wb-rf-field">
+      <div class="wb-dialog-field is-above">
         <span>{{ t('releaseFlow.platformEditor.targetClient') }}</span>
         <span class="wb-rf-path-field">
           <input
             v-model="newTargetClient"
-            class="wb-rf-code"
             data-platform-new-client
             spellcheck="false"
             :aria-label="t('releaseFlow.platformEditor.targetClient')"
@@ -170,24 +168,25 @@ watch(platforms, (list) => {
         </span>
       </div>
     </div>
-    <div class="wb-rf-platform-add-actions">
+    <div class="wb-rf-tools wb-rf-platform-add-actions">
       <button type="button" class="wb-rf-btn is-quiet" data-platform-create-cancel @click="cancelAddForm">{{ t('releaseFlow.cancel') }}</button>
-      <button type="submit" class="wb-rf-btn is-primary" data-platform-create-submit :disabled="!newName.trim()">{{ t('releaseFlow.platformEditor.createAction') }}</button>
+      <button type="submit" class="wb-rf-btn wb-dialog-primary" data-platform-create-submit :disabled="!newName.trim()">{{ t('releaseFlow.platformEditor.createAction') }}</button>
     </div>
   </form>
 
-  <div class="wb-rf-segmented" role="tablist" :aria-label="t('releaseFlow.platformEditor.choose')">
+  <div class="wb-segment wb-rf-platform-tabs" role="tablist" :aria-label="t('releaseFlow.platformEditor.choose')">
     <button
       v-for="platform in platforms"
       :key="platform.id"
       type="button"
       role="tab"
+      :class="{ 'is-active': platform.id === selected?.id }"
       :data-platform-tab="platform.id"
       :aria-selected="platform.id === selected?.id"
       @click="selectedId = platform.id"
     >
       {{ platform.name }}
-      <span v-if="states[platform.id]" class="wb-rf-count">{{ t(`releaseFlow.card.status.${states[platform.id]}`) }}</span>
+      <span v-if="states[platform.id]" class="wb-segment-count">{{ t(`releaseFlow.card.status.${states[platform.id]}`) }}</span>
     </button>
   </div>
 
@@ -195,7 +194,7 @@ watch(platforms, (list) => {
     <template #actions="{ busy }">
       <button
         type="button"
-        class="wb-rf-btn wb-rf-danger-text"
+        class="wb-rf-btn"
         data-platform-delete
         :disabled="platforms.length <= 1 || busy"
         :title="platforms.length <= 1 ? t('releaseFlow.platformEditor.keepOne') : ''"
@@ -208,42 +207,17 @@ watch(platforms, (list) => {
 </template>
 
 <style scoped>
-.wb-rf-platform-add-card {
-  gap: 16px;
-}
-
-.wb-rf-platform-add-head {
-  display: grid;
-  gap: 4px;
-}
-
-.wb-rf-platform-add-head h4 {
-  margin: 0;
-  font-size: var(--wb-fs-title);
-  font-weight: 650;
-}
-
-.wb-rf-platform-add-head p {
-  margin: 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-platform-add-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
+.wb-rf-platform-add {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--wb-line);
 }
 
 .wb-rf-platform-add-actions {
-  display: flex;
   justify-content: flex-end;
-  gap: 8px;
 }
 
-@media (max-width: 720px) {
-  .wb-rf-platform-add-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.wb-rf-platform-tabs {
+  justify-self: start;
+  flex-wrap: wrap;
 }
 </style>

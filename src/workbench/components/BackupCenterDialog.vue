@@ -1,11 +1,12 @@
 <script setup>
 import { t } from "../i18n/index.js";
 import { computed, ref } from "vue";
-import { CloudUpload, History, RefreshCw, Server, Settings, ShieldCheck, X } from "lucide-vue-next";
+import { CloudUpload, History, RefreshCw, Server, Settings } from "lucide-vue-next";
 
 import AuditTableHistory from "./AuditTableHistory.vue";
 import BackupSettingsPanel from "./BackupSettingsPanel.vue";
 import BackupSnapshotsPanel from "./BackupSnapshotsPanel.vue";
+import DialogHeader from "./DialogHeader.vue";
 import { useAliases } from "../composables/aliasStore.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { useEscClose } from "../composables/useEscClose.js";
@@ -126,17 +127,18 @@ async function onDatabaseFilterChange() {
 
 <template>
   <div class="wb-dialog-overlay">
-    <section ref="dialogRef" class="wb-dialog wb-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-backup-title" tabindex="-1">
-      <header class="wb-backup-header">
-        <span class="wb-backup-header-icon"><ShieldCheck :size="18" aria-hidden="true" /></span>
-        <div class="wb-backup-heading">
-          <strong id="wb-backup-title">{{ t('m_965320c43727') }}</strong>
-          <p class="wb-backup-subtitle">{{ t('m_1c161224847e') }}</p>
-        </div>
+    <section ref="dialogRef" class="wb-dialog is-stacked wb-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-backup-title" tabindex="-1">
+      <DialogHeader
+        title-id="wb-backup-title"
+        :title="t('m_965320c43727')"
+        :caption="t('m_1c161224847e')"
+        :close-label="t('m_9859381ba96b')"
+        :busy="isBusy"
+        @close="emit('close')"
+      >
         <button
           type="button"
           class="wb-backup-user"
-          :data-logged-in="isLoggedIn"
           :title="t('backup.accountChipTitle')"
           :disabled="busy.restoring"
           @click="switchTab('config')"
@@ -145,43 +147,39 @@ async function onDatabaseFilterChange() {
             <span class="wb-backup-user-avatar">{{ (displayName || username || '?').slice(0, 1).toUpperCase() }}</span>
             <span class="wb-backup-user-name">{{ displayName || username }}<em>@{{ username }}</em></span>
           </template>
-          <template v-else>
-            <span class="wb-backup-user-dot" aria-hidden="true"></span>
-            <span class="wb-backup-user-name wb-backup-user-guest">{{ t('m_c1f658373079') }}</span>
-          </template>
+          <span v-else class="wb-backup-user-name wb-backup-user-guest">{{ t('m_c1f658373079') }}</span>
         </button>
-        <button type="button" class="wb-dialog-close wb-backup-close" :disabled="isBusy" :aria-label="t('m_9859381ba96b')" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
-      </header>
+      </DialogHeader>
 
-      <nav class="wb-backup-tabs" :inert="busy.restoring" role="tablist" :aria-label="t('m_2a5a3ca85415')">
+      <nav class="wb-segment wb-backup-tabs" :inert="busy.restoring" role="tablist" :aria-label="t('m_2a5a3ca85415')">
         <button
           v-for="tab in tabs"
           :key="tab.id"
           type="button"
           role="tab"
-          :class="{ active: dialog.tab === tab.id }"
+          :class="{ 'is-active': dialog.tab === tab.id }"
           :aria-selected="dialog.tab === tab.id"
           :aria-controls="`wb-backup-panel-${tab.id}`"
           @click="switchTab(tab.id)"
         >
           <component :is="tab.icon" :size="14" aria-hidden="true" />
           <span>{{ tab.label }}</span>
-          <span v-if="tab.count" class="wb-backup-tab-count">{{ tab.count }}</span>
+          <span v-if="tab.count" class="wb-segment-count">{{ tab.count }}</span>
         </button>
       </nav>
 
       <div v-if="dialog.tab === 'audit'" id="wb-backup-panel-audit" class="wb-backup-panel wb-backup-audit-panel" role="tabpanel" aria-labelledby="wb-backup-title">
         <div class="wb-backup-toolbar wb-backup-audit-toolbar" :inert="busy.restoring">
-          <div class="wb-backup-audit-mode" role="group" :aria-label="t('m_abfcfbe5dac3')">
+          <div class="wb-segment wb-backup-audit-mode" role="group" :aria-label="t('m_abfcfbe5dac3')">
             <button
               type="button"
-              :class="{ active: !isSharedMode }"
+              :class="{ 'is-active': !isSharedMode }"
               :aria-pressed="!isSharedMode"
               @click="onSwitchAuditMode('local')"
             >{{ t('m_5a51f9817528') }}</button>
             <button
               type="button"
-              :class="{ active: isSharedMode }"
+              :class="{ 'is-active': isSharedMode }"
               :aria-pressed="isSharedMode"
               :disabled="!isLoggedIn"
               :title="isLoggedIn ? t('m_a24d3bbb258d') : t('m_9150140d1161')"

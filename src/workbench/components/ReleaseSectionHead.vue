@@ -24,14 +24,14 @@ const back = computed(() => {
 </script>
 
 <template>
-  <header class="wb-rf-page-head wb-rf-section-head">
-    <button v-if="back" type="button" class="wb-rf-link wb-rf-back" data-release-back @click="workspace.back()">
+  <header class="wb-rf-page-head">
+    <button v-if="back" type="button" class="wb-dialog-link wb-rf-back" data-release-back @click="workspace.back()">
       <ArrowLeft :size="13" aria-hidden="true" />{{ back }}
     </button>
-    <div class="wb-rf-section-title">
+    <div class="wb-rf-page-title">
       <h3 tabindex="-1">{{ title }}</h3>
       <slot name="tag" />
-      <div v-if="$slots.actions" class="wb-rf-section-actions"><slot name="actions" /></div>
+      <div v-if="$slots.actions" class="wb-rf-group-tools"><slot name="actions" /></div>
     </div>
     <p v-if="description">{{ description }}</p>
   </header>

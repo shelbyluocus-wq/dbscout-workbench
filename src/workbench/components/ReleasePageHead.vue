@@ -19,18 +19,9 @@ const descriptionText = computed(() => props.description
   <header class="wb-rf-page-head">
     <div class="wb-rf-page-title">
       <h3 tabindex="-1">{{ pageTitle(pageId) }}</h3>
-      <span v-if="runContext?.value" class="wb-rf-chip is-quiet">{{ runContext.value }}</span>
+      <span v-if="runContext?.value" class="wb-rf-mark">{{ runContext.value }}</span>
       <slot name="tag" />
     </div>
     <p>{{ descriptionText }}</p>
   </header>
 </template>
-
-<style scoped>
-.wb-rf-page-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-}
-</style>

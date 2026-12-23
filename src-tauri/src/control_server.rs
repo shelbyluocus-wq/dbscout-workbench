@@ -20,10 +20,11 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, Mutex, RwLock};
+use tokio::sync::{oneshot, Mutex, RwLock, Semaphore};
 use tokio::time::timeout;
 
 use crate::agent::AgentContext;
+use crate::control_lanes::{self, write_line, Lane};
 use crate::types::{AppState, RuntimeConnection};
 use crate::window_reveal;
 
@@ -38,6 +39,9 @@ const UI_ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const FRONTEND_READY_TIMEOUT: Duration = Duration::from_secs(45);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_IMPORT_ROWS: usize = 50_000;
+/// Reads all AI clients together may have running. A database pool holds five
+/// connections, which the person's own browsing uses too.
+static AI_READS: Semaphore = Semaphore::const_new(3);
 
 /// Read-only DB tools the endpoint is allowed to forward to `db_bridge`.
 const READ_ONLY_DB_TOOLS: &[&str] = &[
@@ -282,7 +286,8 @@ fn required_permission(request: &ControlRequest) -> Option<McpPermission> {
                 }
                 None
             }
-            "run_write_query" => Some(McpPermission::WriteData),
+            // A preview runs the statement before undoing it, so it needs the same leave.
+            "run_write_query" | "preview_write_query" | "undo_ai_write" => Some(McpPermission::WriteData),
             "apply_table_design_change" | "create_table" => Some(McpPermission::Schema),
             "copy_tables" | "rename_table" | "drop_tables" => Some(McpPermission::ManageTables),
             _ => None,
@@ -310,7 +315,32 @@ enum ControlActivityKind {
     Write,
 }
 
+/// Statements that must run in the order they were sent, and the refresh that
+/// is meant to show their result.
+fn lane_of(request: &ControlRequest) -> Lane {
+    match request {
+        ControlRequest::UiAction { action, .. } if action == "refresh_table" => Lane::Write,
+        ControlRequest::UiAction { .. } | ControlRequest::GetContext { .. } => Lane::Interface,
+        _ if required_permission(request).is_some_and(|permission| {
+            matches!(
+                permission,
+                McpPermission::WriteData
+                    | McpPermission::Schema
+                    | McpPermission::ManageTables
+                    | McpPermission::EditRelations
+            )
+        }) =>
+        {
+            Lane::Write
+        }
+        _ => Lane::Read,
+    }
+}
+
 fn activity_kind(request: &ControlRequest) -> Option<ControlActivityKind> {
+    if matches!(request, ControlRequest::DbTool { func, .. } if func == "preview_write_query") {
+        return Some(ControlActivityKind::Read);
+    }
     if matches!(request, ControlRequest::UiAction { .. }) {
         return Some(ControlActivityKind::Ui);
     }
@@ -721,7 +751,7 @@ async fn handle_connection(app: AppHandle, stream: tokio::net::TcpStream, token:
         "protocolVersion": CONTROL_PROTOCOL_VERSION,
         "enabled": app.state::<ControlServerState>().enabled.load(Ordering::Acquire),
         "permissions": *app.state::<ControlServerState>().permissions.read().await,
-        "capabilities": ["get_connections"],
+        "capabilities": ["get_connections", "table_query", "write_check", "write_undo"],
     });
     if write_line(&mut write_half, &hello).await.is_err() {
         return;
@@ -730,30 +760,28 @@ async fn handle_connection(app: AppHandle, stream: tokio::net::TcpStream, token:
     app.state::<ControlServerState>()
         .active_clients
         .fetch_add(1, Ordering::AcqRel);
-    while let Ok(Some(line)) = lines.next_line().await {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let response = match parse_control_request(&line) {
-            Ok(request) => dispatch(&app, request).await,
-            Err(error) => response_err("", &error),
-        };
-        if write_line(&mut write_half, &response).await.is_err() {
-            break;
-        }
-    }
+    let handler_app = app.clone();
+    control_lanes::serve(
+        lines,
+        write_half,
+        |line| parse_control_request(line).map_err(|error| response_err("", &error)),
+        lane_of,
+        move |request| {
+            let app = handler_app.clone();
+            async move {
+                // Grid work shares these database connections; keep some free for it.
+                let _slot = match lane_of(&request) {
+                    Lane::Read => AI_READS.acquire().await.ok(),
+                    _ => None,
+                };
+                dispatch(&app, request).await
+            }
+        },
+    )
+    .await;
     app.state::<ControlServerState>()
         .active_clients
         .fetch_sub(1, Ordering::AcqRel);
-}
-
-async fn write_line(
-    writer: &mut tokio::net::tcp::OwnedWriteHalf,
-    payload: &Value,
-) -> Result<(), ()> {
-    let mut line = payload.to_string();
-    line.push('\n');
-    writer.write_all(line.as_bytes()).await.map_err(|_| ())
 }
 
 async fn dispatch(app: &AppHandle, request: ControlRequest) -> Value {
@@ -857,7 +885,11 @@ async fn run_db_tool(app: &AppHandle, func: &str, args: Value) -> Result<Value, 
         || crate::control_table_tools::WRITE_TOOLS.contains(&func)
     {
         crate::control_table_tools::validate_request(func, &args)?;
-        if func != "run_write_query" {
+        // These need the bridge's connection pools; the others reuse desktop commands.
+        if !matches!(
+            func,
+            "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write"
+        ) {
             return crate::control_table_tools::run(app, func, args).await;
         }
     }
@@ -1091,6 +1123,7 @@ async fn read_table_for_xlsx(
             let next = crate::commands::fetch_table_page(
                 session_id.clone(),
                 Some(page_request(page)),
+                None,
                 crate::perf::PerfContext::default(),
                 app.state::<AppState>(),
             )
@@ -1719,6 +1752,8 @@ mod tests {
         for func in READ_ONLY_DB_TOOLS
             .iter()
             .chain(crate::control_table_tools::READ_TOOLS)
+            // It runs the statement before undoing it.
+            .filter(|func| **func != "preview_write_query")
         {
             assert_eq!(
                 required_permission(&db_tool(func)),
@@ -1820,6 +1855,20 @@ mod tests {
         let config = parse_control_config(r#"{"enabled":true}"#).unwrap();
         assert!(config.enabled);
         assert_eq!(config.permissions, McpPermissions::default());
+    }
+
+    #[test]
+    fn writes_and_interface_actions_are_ordered_and_reads_are_free() {
+        for func in ["run_write_query", "undo_ai_write", "preview_write_query", "create_table", "drop_tables", "apply_relation_rule"] {
+            assert_eq!(lane_of(&db_tool(func)), Lane::Write, "{func}");
+        }
+        for func in ["run_read_query", "read_table_page", "list_ai_writes", "start_reference_scan", "get_table_design"] {
+            assert_eq!(lane_of(&db_tool(func)), Lane::Read, "{func}");
+        }
+        assert_eq!(lane_of(&ui_action("open_table")), Lane::Interface);
+        assert_eq!(lane_of(&ui_action("refresh_table")), Lane::Write);
+        assert_eq!(activity_kind(&db_tool("preview_write_query")), Some(ControlActivityKind::Read));
+        assert_eq!(required_permission(&db_tool("preview_write_query")), Some(McpPermission::WriteData));
     }
 
     #[test]

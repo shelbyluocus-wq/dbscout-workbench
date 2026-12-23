@@ -377,7 +377,7 @@ try {
     await card('tap').locator('.wb-rf-note-head').click();
     assert.equal(await current(), 'brief');
     assert.equal(await primary.isDisabled(), true);
-    assert.equal(await page.locator('.wb-rf-scope[aria-pressed="true"]').count(), 0);
+    assert.equal(await page.locator('.wb-rf-scope input:checked').count(), 0);
     assert.equal(await page.locator('.wb-rf-ready input').isChecked(), false);
     await page.waitForFunction(() => !/companyGm|gm\.|gmServer|gmUpload|maintenance|schedule|platform.invalid/.test(localStorage.getItem('dbscout_release_flow_v3')));
     assert.doesNotMatch(await page.evaluate(() => localStorage.getItem('dbscout_release_history_v1')), /old-local|old-request|gm\./);
@@ -407,10 +407,10 @@ try {
 
     // 2. Open plans: 5 platform columns, candidate dropdown cross-fill, preset-all, and batch multi-delete.
     await page.locator('.wb-rf-nav [data-release-section="plans"]').click();
-    assert.equal(await page.locator('.wb-rf-table thead th').count(), 8, 'checkbox + item + 5 platforms + actions');
+    assert.equal(await page.locator('.wb-dialog-table thead th').count(), 8, 'checkbox + item + 5 platforms + actions');
     await page.locator('[data-plan-add]').click();
     await page.locator('[data-plan-name]').press('ArrowDown');
-    await page.locator('.wb-rf-modal .wb-rf-combobox-list [role="option"]').first().click();
+    await page.locator('.wb-rf-plan-editor .wb-rf-combobox-list [role="option"]').first().click();
     assert.notEqual((await page.locator('[data-plan-ref]').inputValue()).trim(), '', 'picking a candidate cross-fills its ID');
     await page.locator('[data-plan-preset-all]').selectOption({ index: 1 });
     await page.locator('[data-plan-save]').click();

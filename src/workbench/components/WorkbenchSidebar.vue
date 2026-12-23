@@ -2,18 +2,21 @@
 import { t } from "../i18n/index.js";
 import { writeTableDrag } from "../utils/tableDragPayload.js";
 import LanguageSettings from "./LanguageSettings.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Languages } from "lucide-vue-next";
 import {
   applyLocaleTableFolding,
   useLocaleTableFoldPreference,
 } from "../utils/localeTableGrouping.js";
 import { computed, ref, reactive, shallowRef, watch, nextTick, onBeforeUnmount, onMounted } from "vue";
+import { DEFAULT_COLOR_THEME, getColorTheme } from "../colorThemes.js";
 import DesignDebugDialog from "./DesignDebugDialog.vue";
 import SidebarSearchPanel from "./SidebarSearchPanel.vue";
 import SidebarConnectionMenu from "./SidebarConnectionMenu.vue";
 import ShortcutSettingsDialog from "./ShortcutSettingsDialog.vue";
 import FontSettingsDialog from "./FontSettingsDialog.vue";
 import WallpaperSettingsDialog from "./WallpaperSettingsDialog.vue";
+import { useCatEyes } from "../composables/useCatEyes.js";
 import { useWallpaper, WALLPAPERS } from "../composables/useWallpaper.js";
 import { useCellHighlight } from "../composables/useCellHighlight.js";
 import { useFieldCommentColor } from "../composables/useFieldCommentColor.js";
@@ -88,7 +91,7 @@ const props = defineProps({
   vibrancyOn: { type: Boolean, default: false },
   vibrancySupported: { type: Boolean, default: false },
   colorThemes: { type: Array, default: () => [] },
-  colorTheme: { type: String, default: "slate" },
+  colorTheme: { type: String, default: "teal" },
   fontPreference: { type: String, default: "system" },
   fontWeight: { type: Number, default: 400 },
   fontLabel: { type: String, default: "系统默认" },
@@ -220,6 +223,7 @@ const shortcutsOpen = ref(false);
 const fontSettingsOpen = ref(false);
 const wallpaperSettingsOpen = ref(false);
 const { active: activeWallpaper, customWallpapers } = useWallpaper();
+const { catEyes, setCatEyes } = useCatEyes();
 // The settings row names the picture on screen, as the font row names the font.
 const wallpaperName = computed(() => {
   const { id } = activeWallpaper.value;
@@ -280,9 +284,14 @@ const { color: glowColor, setColor: setGlowColor, clear: clearGlowColor } = useG
   themeRef: currentTheme,
 });
 const glowColorPresets = GLOW_COLOR_PRESETS;
+// The colour on screen while nobody has picked one, so the swatch never lies.
+const themeHighlight = computed(() => {
+  const { highlight } = getColorTheme(props.colorTheme) || {};
+  return (highlight || getColorTheme(DEFAULT_COLOR_THEME).highlight)[currentTheme.value];
+});
 // 取色器与预设色点都按当前主题显示实际生效的 hex
 const glowColorHex = computed(
-  () => resolveGlowColorCss(glowColor.value, currentTheme.value) || (currentTheme.value === "dark" ? "#60a5fa" : "#3b82f6"),
+  () => resolveGlowColorCss(glowColor.value, currentTheme.value) || themeHighlight.value,
 );
 function glowPresetSwatch(preset) {
   return currentTheme.value === "dark" ? preset.dark : preset.light;
@@ -391,6 +400,12 @@ onBeforeUnmount(() => {
 function setTheme(nextTheme) {
   emit("set-theme", nextTheme);
 }
+
+const themeChoices = computed(() => [
+  { value: "light", label: t("m_aa0819dfc4d8") },
+  { value: "dark", label: t("m_a6b75d068032") },
+  { value: "system", label: t("m_c9a1f2b3d4e5") },
+]);
 
 const previewConnections = computed(() => props.connections);
 
@@ -2185,13 +2200,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
                   @keydown="handleDatabaseKeydown($event, connection.id, database)"
                   @contextmenu.prevent.stop="emit('contextmenu', $event, { kind: 'database', connectionId: connection.id, database })"
                 >
-                  <svg v-if="isCurrentDatabase(connection.id, database)" class="wb-current-db-halo" aria-hidden="true" focusable="false">
-                    <rect class="wb-current-db-halo-track" x="0" y="0" width="100%" height="100%" rx="5.5" pathLength="100" />
-                    <rect class="wb-current-db-halo-trail is-long" x="0" y="0" width="100%" height="100%" rx="5.5" pathLength="100" />
-                    <rect class="wb-current-db-halo-trail is-mid" x="0" y="0" width="100%" height="100%" rx="5.5" pathLength="100" />
-                    <rect class="wb-current-db-halo-trail is-short" x="0" y="0" width="100%" height="100%" rx="5.5" pathLength="100" />
-                    <rect class="wb-current-db-halo-head" x="0" y="0" width="100%" height="100%" rx="5.5" pathLength="100" />
-                  </svg>
+                  <span v-if="isCurrentDatabase(connection.id, database)" class="wb-current-db-breath" aria-hidden="true"></span>
                   <span class="wb-tree-chevron" :class="{ 'is-open': isDatabaseExpanded(treeState, connection.id, database, selectedConnectionId, selectedDatabase) }" aria-hidden="true"></span>
                   <component :is="databaseTreeIcon(connection.id, database)" :size="15" class="wb-tree-kind-icon" :style="databaseMarkerStyle(connection.id, database)" aria-hidden="true" />
                   <span class="wb-alias-copy" :class="{ 'has-alias': getDatabaseAlias(connection.id, database) }">
@@ -2342,23 +2351,16 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               <circle cx="12" cy="12" r="3.6" />
               <path d="M12 2.7v2.4M12 18.9v2.4M4.6 4.6l1.7 1.7M17.7 17.7l1.7 1.7M2.7 12h2.4M18.9 12h2.4M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7" />
             </svg> {{ t('m_86a63f23a076') }} </span>
-          <div class="wb-sidebar-theme-segment is-full" role="group" :aria-label="t('m_d32fff09b9ab')">
-            <button type="button" :class="{ active: themePreference === 'light' }" @click.stop="setTheme('light')">{{ t('m_aa0819dfc4d8') }}</button>
-            <button type="button" :class="{ active: themePreference === 'dark' }" @click.stop="setTheme('dark')">{{ t('m_a6b75d068032') }}</button>
-            <button type="button" :class="{ active: themePreference === 'system' }" @click.stop="setTheme('system')">{{ t('m_c9a1f2b3d4e5') }}</button>
-          </div>
+          <SegmentedControl class="is-full" :model-value="themePreference" :options="themeChoices" :label="t('m_d32fff09b9ab')" @update:model-value="setTheme" />
         </div>
-        <div v-if="vibrancySupported" class="wb-sidebar-settings-row">
+        <label v-if="vibrancySupported" class="wb-sidebar-settings-row">
           <span class="wb-sidebar-settings-label">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3" y="5" width="18" height="14" rx="3" />
               <path d="M3 10h18" />
             </svg> {{ t('m_b7c2d3e4f5a6') }} </span>
-          <div class="wb-sidebar-theme-segment" role="group" :aria-label="t('m_b7c2d3e4f5a6')">
-            <button type="button" :class="{ active: vibrancyOn }" @click.stop="emit('set-vibrancy', true)">{{ t('m_c1d2e3f4a5b6') }}</button>
-            <button type="button" :class="{ active: !vibrancyOn }" @click.stop="emit('set-vibrancy', false)">{{ t('m_d1e2f3a4b5c6') }}</button>
-          </div>
-        </div>
+          <input class="wb-switch" type="checkbox" role="switch" :checked="vibrancyOn" @change="emit('set-vibrancy', $event.target.checked)" />
+        </label>
         <div class="wb-sidebar-settings-row wb-sidebar-settings-row-themes">
           <span class="wb-sidebar-settings-label">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2375,7 +2377,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               :title="theme.description"
               @click.stop="emit('set-color-theme', theme.id)"
             >
-              <span class="wb-sidebar-theme-swatch" aria-hidden="true"><i :style="{ background: theme.swatch[1] }"></i><i :style="{ background: theme.swatch[0] }"></i><i :style="{ background: theme.swatch[2] }"></i></span>
+              <span class="wb-sidebar-theme-swatch" aria-hidden="true"><i v-for="color in theme.swatch" :key="color" :style="{ background: color }"></i></span>
               {{ themeLabel(theme) }}
             </button>
           </div>
@@ -2392,6 +2394,14 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             <ChevronRight :size="13" class="wb-sidebar-settings-chevron" aria-hidden="true" />
           </button>
         </div>
+        <label class="wb-sidebar-settings-row" :title="t('settings.catEyesHint')">
+          <span class="wb-sidebar-settings-label">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2.5 13.5C6 7.5 14 5 21.5 9.5C18.5 16.5 9 19.5 2.5 13.5Z" />
+              <path d="M12 8.2c1.7 2.4 1.7 5.6 0 8c-1.7-2.4-1.7-5.6 0-8Z" />
+            </svg> {{ t('settings.catEyes') }} </span>
+          <input class="wb-switch" type="checkbox" role="switch" :checked="catEyes" @change="setCatEyes($event.target.checked)" />
+        </label>
         <div class="wb-sidebar-settings-row">
           <span class="wb-sidebar-settings-label">
             <span class="wb-sidebar-font-icon" aria-hidden="true">Aa</span> {{ t('m_52a039f438fd') }} </span>
@@ -2416,7 +2426,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             <button
               v-if="fieldCommentColor"
               type="button"
-              class="wb-sidebar-settings-reset"
+              class="wb-dialog-text-button"
               :title="t('m_ba2e93e73037')"
               @click.stop="clearFieldCommentColor"
             >{{ t('m_844b8cc8dff7') }}</button>
@@ -2440,13 +2450,13 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
             <button
               v-if="cellHighlightColor"
               type="button"
-              class="wb-sidebar-settings-reset"
+              class="wb-dialog-text-button"
               :title="t('m_ba2e93e73037')"
               @click.stop="clearCellHighlightColor"
             >{{ t('m_844b8cc8dff7') }}</button>
             <input
               type="color"
-              :value="cellHighlightColor || '#3b82f6'"
+              :value="cellHighlightColor || themeHighlight"
               :aria-label="t('m_3081c51ef3c7')"
               @input="setCellHighlightColor($event.target.value)"
             />
@@ -2474,7 +2484,7 @@ defineExpose({ focusSearch, revealSelectedDatabase, toggleSettings, openSettings
               <button
                 v-if="glowColor"
                 type="button"
-                class="wb-sidebar-settings-reset"
+                class="wb-dialog-text-button"
                 :title="t('m_ba2e93e73037')"
                 @click.stop="clearGlowColor"
               >{{ t('m_844b8cc8dff7') }}</button>

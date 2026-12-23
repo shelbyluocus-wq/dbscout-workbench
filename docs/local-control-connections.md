@@ -16,8 +16,11 @@ External MCP uses the same backend:
    New columns require `originalName: ""`. Returns SQL, warnings and `previewSignature`
    without writing data. Names are ASCII identifiers, at most 64 characters.
 2. Show the target, fields and warnings to the user and obtain authorization.
-3. `create_table`: send exactly the same scope and draft plus `previewSignature`
-   and `confirmed: true`. This requires the existing **修改表结构** MCP permission.
+3. `create_table`: send the same connection, database and table with the
+   `previewId` of that preview and `confirmed: true`. The sidecar keeps the draft
+   and its signature for 15 minutes and sends the desktop exactly what was
+   previewed; `apply_table_design_change` works the same way. This requires the
+   existing **修改表结构** MCP permission.
 4. A `table-created` desktop event refreshes the currently selected database home;
    it does not navigate away from another database. Use `open_table` if navigation
    is wanted, or `select_database` when the target database is not selected.
@@ -58,8 +61,10 @@ other page errors still fail the test.
 
 ## External MCP navigation
 
-Start with `get_mcp_capabilities` for the sidecar tool catalog, parameter schemas,
-desktop version, supported UI actions, current context and permission groups.
+A client receives short usage instructions when it connects. `get_mcp_capabilities`
+returns them again with the tool names, desktop version, supported UI actions,
+current context and permission groups; `tools: [...]` adds the full parameter
+schemas of the named tools.
 `list_connections` exposes the credential-free connection discovery described below.
 The sidecar catalog and the desktop `uiActions` are separate: a newly rebuilt sidecar
 does not update an installed desktop, and an MCP host may cache tool descriptions
@@ -73,7 +78,10 @@ viewport, not an invented visible range. Snapshot completion is not proof that a
 screen animation has finished. Normal context synchronization avoids DOM reads;
 viewport geometry is collected only for explicit requests and action completions.
 
-`focus_row` / `focus_cell` first check loaded rows. With a complete `rowIdentity`,
+`focus_cell` locates a column, a row or a cell, depending on whether `column`, a
+row, or both are given (the desktop actions behind it, also used by
+`run_ui_actions`, stay `focus_column`, `focus_row` and `focus_cell`).
+It first checks loaded rows. With a complete `rowIdentity`,
 an unloaded record opens in a separate exact-primary-key filtered tab, using every
 composite-key member. The original tab, its filter and sorting remain untouched.
 This is a bounded-result database lookup, not client-side traversal of every page
@@ -108,6 +116,106 @@ navigation helpers. `node scripts/test-mcp-navigation.mjs` exercises Chromium an
 WebKit with the mock backend (cold/warm navigation, scrolling, live context,
 invalid fields, selections and isolated exact-key lookup); it does not mutate a
 real database or validate an installed app.
+
+## Reading rows
+
+`read_table_page` takes `columns`, `filters`, `sort`, `offset` and `limit`
+(default 200, at most 1000). Conditions are combined with AND and use the grid's
+column filters, so they behave like the filters a person sets; primary keys are
+always returned. Unknown columns and incomplete conditions are errors, never
+skipped. A requested sort is completed with the primary key, so paging over equal
+values neither repeats nor misses a row. Filters work on MySQL and the demo data;
+ClickHouse refuses them and points to `run_read_query`. Filters compare values as
+text, so an exact lookup in a large table is faster as SQL on an indexed column.
+
+`run_read_query` decodes every MySQL type by the column's own type
+(`mysql_value.rs`, shared with the SQL console). JSON `null` always means SQL NULL.
+Decimals, and integers beyond 2^53 - 1, are strings; zero dates stay
+`0000-00-00`; repeated names become `id`, `id#2`; binary values are
+`{kind, length, base64}`, without the content past 256 bytes in the compact
+layout. `truncated: true` means rows past the limit were left out. A MySQL query
+is stopped after 60 seconds, before the MCP gives up waiting at 90.
+
+On the control endpoint these are additive. `layout: "compact"` on `list_tables`,
+`sample_rows`, `read_table_page`, `run_read_query` and `search_values` returns
+`columns` once and each row as an array (`search_values` only drops its redundant
+`reference`); without it the original one-object-per-row shape is unchanged. The
+hello capability `table_query` announces `columns`, `filters` and `sort`; the MCP
+refuses to send them to a desktop without it, which would ignore them.
+
+Checks: `node --test sidecar/mcp-server.test.mjs`, `cargo test --manifest-path
+src-tauri/Cargo.toml --lib -- table_read mysql_value`, and the same with
+`--ignored` and `DBSCOUT_TEST_MYSQL_URL` set to an isolated MySQL server.
+
+## Checked writes
+
+`preview_write_query` runs one INSERT, UPDATE, DELETE or REPLACE in a transaction
+and always rolls it back. It returns `affectedRows` and up to 20 rows before and
+after, and needs the **修改数据** permission because the statement really runs: it
+holds row locks for that moment and can use up auto-increment numbers. Tables
+that cannot be rolled back (views, MyISAM) answer `previewed: false` and nothing
+runs. Only the statement's own targets are checked, not tables that a trigger
+writes to.
+
+`run_write_query` takes `expectedRows`. A different number of affected rows rolls
+the statement back before anything is audited or committed, and the error names
+both numbers. The MCP requires the field; `null` skips the check, for tables that
+cannot be previewed. On the control endpoint it is optional, so other clients
+keep working, and `rowsChecked` in the answer says whether it was used. For
+UPDATE the count includes matched rows that already held the new value, and
+REPLACE counts a replaced row twice: use the preview's number.
+The hello capability `write_check` announces both; the MCP refuses checked writes
+on a desktop without it, which would ignore the expected number.
+
+## Undoing an AI write
+
+An answer of `run_write_query` whose rows were recorded one by one carries an
+`undoId`. `list_ai_writes` finds it again later: the last 20 AI writes of a
+database, or with `undoId` the rows of one. `undo_ai_write` takes back the whole
+statement, all its tables included, in one transaction (`agent/write_undo.rs`).
+
+- Every row must still hold what the write left. A row changed since, or a key
+  taken again, refuses the whole undo and names a row; nothing is overwritten.
+- After restoring, the rows are read back and compared before the commit.
+- The undo is recorded as a rollback of its own, so a person can revert it from
+  the table's history. An undone write cannot be undone twice.
+- Refused: tables with triggers or with foreign keys that cascade into other
+  tables, tables whose columns changed since, writes without row detail, and more
+  than 5,000 rows (the table's history in Blackcat has no such limit).
+- An automatic `ON UPDATE` column returns to its old value when the write had
+  changed it.
+- Only `run_write_query` is covered, not imports, designs, copies or drops.
+
+The hello capability `write_undo` announces both operations; undoing needs the
+**修改数据** permission and `confirmed: true`.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib -- write_undo`, also
+with `--ignored` and `DBSCOUT_TEST_MYSQL_URL` as above.
+
+## Tools follow the permissions
+
+The MCP leaves out the tools of a switched-off permission group, so an AI does not
+read about what it may not use (`sidecar/toolVisibility.mjs`). It reads the groups
+from `control-config.json` beside the discovery file. Connected stdio clients are
+notified within about a second of a change; over HTTP the next request sees it.
+A client that ignores the notice has to reconnect. `get_mcp_capabilities` lists the
+hidden tools with the permission that brings them back. This is not the permission
+check: the desktop still checks every request, and settings that cannot be read hide
+nothing. Clearing the master switch does not change the list.
+
+## Requests side by side
+
+Answers on a control connection carry the request's `id` and arrive when ready,
+not in the order asked (`control_lanes.rs`). Reads run side by side, at most
+three across all AI clients, so the person's browsing keeps database connections
+free. Writes run one after another, together with `refresh_table`; interface
+actions and context reads form a second ordered queue. A client that needs a
+read to see its own write waits for the write's answer first.
+
+Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib -- control_lanes
+write_check lane_of`, and `write_check` with `--ignored` as above.
+
+## Connection discovery
 
 The authenticated JSON-lines control endpoint advertises `get_connections` in the hello response's `capabilities` array. This is an additive protocol-v1 capability; clients must check it before sending the new operation.
 

@@ -10,6 +10,7 @@ import { groupHistoryByDay } from "../utils/releaseHistoryFormat.js";
 import ReleaseHistoryDetail from "./ReleaseHistoryDetail.vue";
 import ReleaseHistoryList from "./ReleaseHistoryList.vue";
 import ReleaseSectionHead from "./ReleaseSectionHead.vue";
+import SegmentedControl from "./SegmentedControl.vue";
 
 const props = defineProps({
   workspace: { type: Object, required: true },
@@ -17,6 +18,9 @@ const props = defineProps({
 
 const platformFilter = ref("all");
 const kindFilter = ref("all");
+const everything = computed(() => ({ value: "all", label: t("releaseFlow.history.all") }));
+const platformOptions = computed(() => [everything.value, ...props.workspace.state.platforms.map(({ id, name }) => ({ value: id, label: name }))]);
+const kindOptions = computed(() => [everything.value, ...HISTORY_KINDS.map((kind) => ({ value: kind, label: t(`releaseFlow.history.kind.${kind}`) }))]);
 const entries = computed(() => props.workspace.history.value.filter((entry) =>
   (platformFilter.value === "all" || entry.platformId === platformFilter.value)
   && (kindFilter.value === "all" || entry.kind === kindFilter.value)));
@@ -33,39 +37,42 @@ watch(entries, (list) => {
 <template>
   <ReleaseSectionHead :workspace="workspace" :title="t('releaseFlow.history.title')" :description="t('releaseFlow.history.description')" />
 
-  <div class="wb-rf-history-filters">
-    <div class="wb-rf-segmented" role="radiogroup" :aria-label="t('releaseFlow.history.platformFilter')">
-      <button type="button" role="radio" :aria-checked="platformFilter === 'all'" @click="platformFilter = 'all'">{{ t('releaseFlow.history.all') }}</button>
-      <button
-        v-for="platform in workspace.state.platforms"
-        :key="platform.id"
-        type="button"
-        role="radio"
-        :aria-checked="platformFilter === platform.id"
-        @click="platformFilter = platform.id"
-      >{{ platform.name }}</button>
-    </div>
-    <div class="wb-rf-segmented" role="radiogroup" :aria-label="t('releaseFlow.history.kindFilter')">
-      <button type="button" role="radio" :aria-checked="kindFilter === 'all'" @click="kindFilter = 'all'">{{ t('releaseFlow.history.all') }}</button>
-      <button
-        v-for="kind in HISTORY_KINDS"
-        :key="kind"
-        type="button"
-        role="radio"
-        :aria-checked="kindFilter === kind"
-        @click="kindFilter = kind"
-      >{{ t(`releaseFlow.history.kind.${kind}`) }}</button>
-    </div>
+  <div class="wb-rf-tools">
+    <SegmentedControl v-model="platformFilter" :options="platformOptions" :label="t('releaseFlow.history.platformFilter')" />
+    <SegmentedControl v-model="kindFilter" :options="kindOptions" :label="t('releaseFlow.history.kindFilter')" />
   </div>
 
-  <div v-if="entries.length" class="wb-rf-history">
+  <div v-if="entries.length" class="wb-rf-columns wb-rf-history">
     <div class="wb-rf-history-days">
-      <section v-for="group in groups" :key="group.key" class="wb-rf-history-day" :aria-label="formatDayOf(group.at)">
-        <h4>{{ formatDayOf(group.at) }}</h4>
+      <section v-for="group in groups" :key="group.key" :aria-label="formatDayOf(group.at)">
+        <h4 class="wb-dialog-label">{{ formatDayOf(group.at) }}</h4>
         <ReleaseHistoryList :entries="group.entries" :selected-id="selected?.id || ''" @select="selectedId = $event" />
       </section>
     </div>
     <ReleaseHistoryDetail v-if="selected" :key="selected.id" :workspace="workspace" :entry="selected" />
   </div>
-  <p v-else class="wb-rf-empty">{{ t('releaseFlow.history.empty') }}</p>
+  <p v-else class="wb-dialog-empty">{{ t('releaseFlow.history.empty') }}</p>
 </template>
+
+<style scoped>
+.wb-rf-history {
+  grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+}
+
+.wb-rf-history-days {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.wb-rf-history-days h4 {
+  margin: 0 0 4px;
+  font-weight: 500;
+}
+
+@media (max-width: 1000px) {
+  .wb-rf-history {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

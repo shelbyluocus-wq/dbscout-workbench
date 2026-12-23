@@ -234,12 +234,15 @@ test("sidebar locale badge stays on one line and home table names ellipsis clean
 });
 
 test("find and replace column scope select preserves the dropdown chevron", () => {
-  const styles = read("./workbench.css");
-  const match = styles.match(/(?:\r?\n){2}\.wb-find-replace-body \.wb-replace-field select\s*\{([^}]*)\}/s);
-  assert.ok(match, "expected standalone find-replace select rule");
-  assert.match(match[1], /background-color:\s*var\(--wb-surface\)/);
-  assert.doesNotMatch(match[1], /(^|[\s;])background\s*:/);
-  assert.match(match[1], /padding:\s*0 30px 0 8px/);
+  const dialog = read("./components/FindReplaceDialog.vue");
+  const styles = read("./windows.css");
+  const chevron = styles.match(/\n\.wb-dialog-field select,[^{]*\{([^}]*)\}/s);
+  assert.ok(chevron, "expected the shared rule that draws the chevron of a window's selects");
+  assert.match(chevron[1], /background-image:\s*url\(/);
+  assert.match(chevron[1], /padding-right:\s*30px/);
+  assert.match(dialog, /class="wb-dialog-field[^"]*"[\s\S]{0,200}?<select/);
+  // Nothing about this window may reset the image with the background shorthand.
+  assert.doesNotMatch(read("./workbench.css"), /\.wb-(?:find-replace|replace-field)[^{]*select[^{]*\{[^}]*(?:^|[\s;])background\s*:/s);
 });
 
 test("table search inline action icons use legible glyphs and 24px hit targets", () => {

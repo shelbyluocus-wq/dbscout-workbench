@@ -5,7 +5,7 @@
 // on the open plans page; this page writes the entries that name a table row
 // and lists the others.
 import { computed, inject, ref } from "vue";
-import { ArrowDown, ArrowRight, ArrowUp, DatabaseBackup, Plus, RotateCcw } from "lucide-vue-next";
+import { DatabaseBackup, Plus, RotateCcw } from "lucide-vue-next";
 import { t } from "../i18n/index.js";
 import { formatPlanDate } from "../utils/releasePlanNotes.js";
 import { formatDateTime, formatReleaseCount } from "../utils/releaseFlowFormat.js";
@@ -87,41 +87,38 @@ function openBackupTool() {
 <template>
   <ReleasePageHead page-id="database">
     <template v-if="isReal && resolvedConnection" #tag>
-      <span class="wb-rf-chip is-quiet">{{ t('releaseFlow.database.connection', { name: resolvedConnection.name || resolvedConnection.host || resolvedConnection.id }) }}</span>
+      <span class="wb-rf-mark">{{ t('releaseFlow.database.connection', { name: resolvedConnection.name || resolvedConnection.host || resolvedConnection.id }) }}</span>
     </template>
   </ReleasePageHead>
 
   <p v-if="isReal && !resolvedConnection" class="wb-rf-notice is-warning" role="status">
     <span>{{ t('releaseFlow.database.noConnection') }}</span>
-    <button type="button" class="wb-rf-link" @click="emit('navigate', 'platforms')">
-      {{ t('releaseFlow.overview.platformSettings') }}<ArrowRight :size="13" aria-hidden="true" />
+    <button type="button" class="wb-dialog-link" @click="emit('navigate', 'platforms')">
+      {{ t('releaseFlow.overview.platformSettings') }}
     </button>
   </p>
   <p v-else-if="isReal && plan.error" class="wb-rf-notice is-danger" role="alert">{{ plan.error }}</p>
 
   <ReleaseDatabaseRoute :flow="flow" :workspace="workspace" :disabled="locked" />
 
-  <section class="wb-rf-card" aria-labelledby="wb-rf-db-sync">
-    <div class="wb-rf-group-head">
+  <section class="wb-rf-group" aria-labelledby="wb-rf-db-sync">
+    <div class="wb-dialog-section-head">
       <ReleaseStatusIcon :status="status('db.sync')" :size="16" />
       <h4 id="wb-rf-db-sync">{{ t('releaseFlow.database.sync') }}</h4>
-      <div v-if="tools" class="wb-rf-group-tools">
-        <button
-          type="button"
-          class="wb-rf-link"
-          data-release-open-sync-tool
-          :disabled="locked || (isReal && !resolvedConnection)"
-          @click="openSyncTool"
-        >
-          {{ t('releaseFlow.database.openSyncTool') }}<ArrowRight :size="13" aria-hidden="true" />
-        </button>
-      </div>
+      <button
+        v-if="tools"
+        type="button"
+        class="wb-dialog-text-button"
+        data-release-open-sync-tool
+        :disabled="locked || (isReal && !resolvedConnection)"
+        @click="openSyncTool"
+      >{{ t('releaseFlow.database.openSyncTool') }}</button>
     </div>
-    <div class="wb-rf-stats">
-      <div class="wb-rf-stat"><strong>{{ formatReleaseCount(plan.tables.length) }}</strong><span>{{ t('releaseFlow.database.tables') }}</span></div>
-      <div class="wb-rf-stat"><strong>{{ formatReleaseCount(plan.rows) }}</strong><span>{{ t('releaseFlow.database.rows') }}</span></div>
-      <div class="wb-rf-stat is-muted"><strong>{{ plan.excluded.length }}</strong><span>{{ t('releaseFlow.database.kept') }}</span></div>
-    </div>
+    <p class="wb-dialog-counts">
+      <span>{{ t('releaseFlow.database.tables') }} <b>{{ formatReleaseCount(plan.tables.length) }}</b></span>
+      <span>{{ t('releaseFlow.database.rows') }} <b>{{ formatReleaseCount(plan.rows) }}</b></span>
+      <span>{{ t('releaseFlow.database.kept') }} <b>{{ plan.excluded.length }}</b></span>
+    </p>
     <div class="wb-rf-exclusions">
       <ReleaseChipList
         :items="excluded"
@@ -130,7 +127,7 @@ function openBackupTool() {
         :disabled="locked"
         @remove="remove"
       />
-      <form class="wb-rf-inline-form" @submit.prevent="add()">
+      <form class="wb-rf-tools" @submit.prevent="add()">
         <ReleaseCombobox
           v-model="draft"
           :options="addable"
@@ -139,91 +136,77 @@ function openBackupTool() {
           :disabled="locked"
           @pick="add"
         />
-        <button type="submit" class="wb-rf-btn is-small" :disabled="locked || !draft.trim()"><Plus :size="13" aria-hidden="true" />{{ t('releaseFlow.database.add') }}</button>
-      </form>
-      <div v-if="templates.length" class="wb-rf-exclusion-tools">
+        <button type="submit" class="wb-rf-btn" :disabled="locked || !draft.trim()"><Plus :size="14" aria-hidden="true" />{{ t('releaseFlow.database.add') }}</button>
         <button
           v-for="template in templates"
           :key="template.id"
           type="button"
-          class="wb-rf-btn is-quiet is-small"
+          class="wb-rf-btn is-quiet"
           :disabled="locked"
           @click="flow.setSyncExclusions([...excluded, ...template.tables])"
-        >+ {{ template.name }}</button>
-      </div>
+        ><Plus :size="14" aria-hidden="true" />{{ template.name }}</button>
+      </form>
     </div>
-    <p class="wb-rf-backup-line">
+    <p class="wb-rf-notice">
       <DatabaseBackup :size="14" aria-hidden="true" />
       <span>{{ t('releaseFlow.backup.before', { database: platform.targetDatabase }) }}</span>
-      <span v-if="!isReal" class="wb-rf-chip is-quiet">{{ t('releaseFlow.backup.simulated') }}</span>
+      <span v-if="!isReal" class="wb-rf-mark">{{ t('releaseFlow.backup.simulated') }}</span>
     </p>
     <ReleaseTaskPanel :flow="flow" task-id="db.sync">
       <template #done="{ result }">
         <strong>{{ t('releaseFlow.database.syncDone', { tables: formatReleaseCount(result.tables) }) }}</strong>
-        <span v-if="result.backup" class="wb-rf-muted">{{ t('releaseFlow.backup.made', { time: formatDateTime(result.backup.at) }) }}</span>
+        <span v-if="result.backup">{{ t('releaseFlow.backup.made', { time: formatDateTime(result.backup.at) }) }}</span>
       </template>
     </ReleaseTaskPanel>
   </section>
 
-  <section class="wb-rf-card wb-rf-backup" aria-labelledby="wb-rf-db-backup">
-    <div class="wb-rf-group-head">
+  <section class="wb-rf-group wb-rf-backup" aria-labelledby="wb-rf-db-backup">
+    <div class="wb-dialog-section-head">
       <ReleaseStatusIcon :status="restore.status === 'idle' ? (backup ? 'done' : 'pending') : status('db.restore')" :size="16" />
       <h4 id="wb-rf-db-backup">{{ t('releaseFlow.backup.title') }}</h4>
-      <span v-if="backup && !isReal && backup.simulated !== false" class="wb-rf-chip is-quiet" :title="t('releaseFlow.backup.simulatedHint')">{{ t('releaseFlow.backup.simulated') }}</span>
-      <div v-if="tools" class="wb-rf-group-tools">
-        <button
-          type="button"
-          class="wb-rf-link"
-          data-release-open-backup-center
-          :disabled="busy"
-          @click="openBackupTool"
-        >
-          {{ t('releaseFlow.backup.openBackupCenter') }}<ArrowRight :size="13" aria-hidden="true" />
-        </button>
-      </div>
+      <span v-if="backup && !isReal && backup.simulated !== false" :title="t('releaseFlow.backup.simulatedHint')">{{ t('releaseFlow.backup.simulated') }}</span>
+      <button
+        v-if="tools"
+        type="button"
+        class="wb-dialog-text-button"
+        data-release-open-backup-center
+        :disabled="busy"
+        @click="openBackupTool"
+      >{{ t('releaseFlow.backup.openBackupCenter') }}</button>
     </div>
     <template v-if="backup">
-      <dl class="wb-rf-facts">
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.backup.database') }}</dt><dd class="wb-rf-code">{{ backup.database }}</dd></div>
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.backup.at') }}</dt><dd>{{ formatDateTime(backup.at) }}</dd></div>
-        <div class="wb-rf-fact"><dt>{{ t('releaseFlow.backup.content') }}</dt><dd>{{ t('releaseFlow.backup.size', { tables: formatReleaseCount(backup.tables), rows: formatReleaseCount(backup.rows) }) }}</dd></div>
+      <dl class="wb-dialog-facts">
+        <dt>{{ t('releaseFlow.backup.database') }}</dt><dd>{{ backup.database }}</dd>
+        <dt>{{ t('releaseFlow.backup.at') }}</dt><dd>{{ formatDateTime(backup.at) }}</dd>
+        <dt>{{ t('releaseFlow.backup.content') }}</dt><dd>{{ t('releaseFlow.backup.size', { tables: formatReleaseCount(backup.tables), rows: formatReleaseCount(backup.rows) }) }}</dd>
+        <dt>{{ t('releaseFlow.backup.file') }}</dt><dd>{{ backup.path }}</dd>
       </dl>
-      <div class="wb-rf-backup-actions">
-        <details class="wb-rf-fold">
-          <summary>{{ t('releaseFlow.backup.file') }}</summary>
-          <p class="wb-rf-code wb-rf-muted wb-rf-backup-path">{{ backup.path }}</p>
-        </details>
-        <button type="button" class="wb-rf-btn wb-rf-danger-text" data-release-restore :disabled="Boolean(flow.blockerOf('db.restore'))" @click="emit('run', 'db.restore')">
-          <RotateCcw :size="14" aria-hidden="true" />{{ t('releaseFlow.backup.restore') }}
-        </button>
-      </div>
+      <button type="button" class="wb-rf-btn wb-rf-restore" data-release-restore :disabled="Boolean(flow.blockerOf('db.restore'))" @click="emit('run', 'db.restore')">
+        <RotateCcw :size="14" aria-hidden="true" />{{ t('releaseFlow.backup.restore') }}
+      </button>
     </template>
     <p v-else-if="restore.status === 'done'" class="wb-rf-notice is-success" role="status">
       {{ t('releaseFlow.backup.restoredNotice', { time: formatDateTime(restore.result?.backup?.at), database: platform.targetDatabase }) }}
     </p>
     <p v-else-if="syncDone" class="wb-rf-notice is-warning" role="status">{{ t('releaseFlow.backup.none') }}</p>
-    <p v-else class="wb-rf-hint">{{ t('releaseFlow.backup.later') }}</p>
+    <p v-else class="wb-dialog-hint">{{ t('releaseFlow.backup.later') }}</p>
     <ReleaseTaskPanel v-if="restore.status === 'running' || restore.status === 'failed'" :flow="flow" task-id="db.restore" />
   </section>
 
-  <section class="wb-rf-card" aria-labelledby="wb-rf-db-plans">
-    <div class="wb-rf-group-head">
+  <section class="wb-rf-group" aria-labelledby="wb-rf-db-plans">
+    <div class="wb-dialog-section-head">
       <ReleaseStatusIcon :status="status('db.plans')" :size="16" />
       <h4 id="wb-rf-db-plans">{{ t('releaseFlow.database.plans') }}</h4>
-      <div class="wb-rf-group-tools">
-        <button type="button" class="wb-rf-link" data-release-open-plans @click="emit('navigate', 'plans')">
-          {{ t('releaseFlow.database.editPlans') }}<ArrowRight :size="13" aria-hidden="true" />
-        </button>
-      </div>
+      <button type="button" class="wb-dialog-text-button" data-release-open-plans @click="emit('navigate', 'plans')">{{ t('releaseFlow.database.editPlans') }}</button>
     </div>
-    <p class="wb-rf-plan-sentence">
-      {{ t('releaseFlow.database.planSentence', { platform: platform.name, date: formatPlanDate(state.brief.date) }) }}
-      <strong v-if="counts.close" class="is-close">{{ t('releaseFlow.database.closeCount', { count: counts.close }) }}</strong>
-      <strong v-if="counts.open" class="is-open">{{ t('releaseFlow.database.openCount', { count: counts.open }) }}</strong>
-      <strong v-if="!counts.close && !counts.open">{{ t('releaseFlow.database.noChange') }}</strong>
+    <p class="wb-dialog-counts">
+      <span>{{ t('releaseFlow.database.planSentence', { platform: platform.name, date: formatPlanDate(state.brief.date) }) }}</span>
+      <b v-if="counts.close">{{ t('releaseFlow.database.closeCount', { count: counts.close }) }}</b>
+      <b v-if="counts.open">{{ t('releaseFlow.database.openCount', { count: counts.open }) }}</b>
+      <b v-if="!counts.close && !counts.open">{{ t('releaseFlow.database.noChange') }}</b>
     </p>
-    <ul v-if="changes.length" class="wb-rf-list wb-rf-changes">
-      <li v-for="row in changes" :key="row.item.id" :class="[`is-${row.change}`, { 'is-excluded': row.excluded }]">
+    <ul v-if="changes.length" class="wb-dialog-list">
+      <li v-for="row in changes" :key="row.item.id" class="wb-dialog-row wb-rf-change" :class="{ 'is-excluded': row.excluded }">
         <input
           type="checkbox"
           :checked="!row.excluded"
@@ -231,25 +214,21 @@ function openBackupTool() {
           :aria-label="t('releaseFlow.database.include', { item: row.item.name })"
           @change="flow.setPlanSkip(row.item.id, !$event.target.checked)"
         />
-        <span class="wb-rf-change-mark">
-          <ArrowUp v-if="row.change === 'open'" :size="13" aria-hidden="true" />
-          <ArrowDown v-else :size="13" aria-hidden="true" />
-        </span>
-        <strong>{{ row.item.name }}</strong>
-        <span class="wb-rf-code wb-rf-muted">{{ row.item.ref }}</span>
-        <span class="wb-rf-muted">{{ t(`releaseFlow.plan.category.${row.category}`) }}</span>
-        <span class="wb-rf-change-note">{{ row.note }}</span>
+        <span class="wb-dialog-row-name">{{ t(`releaseFlow.home.plan.${row.change}`, { name: row.item.name }) }}</span>
+        <span class="wb-dialog-row-note">{{ t(`releaseFlow.plan.category.${row.category}`) }}</span>
+        <span class="wb-dialog-row-note">{{ row.item.ref }}</span>
+        <span class="wb-dialog-row-note">{{ row.note }}</span>
       </li>
     </ul>
-    <p v-if="unreadable.length" class="wb-rf-hint">
+    <p v-if="unreadable.length" class="wb-dialog-hint">
       {{ t('releaseFlow.database.unreadable', { count: unreadable.length, items: unreadable.map((row) => row.item.name).join('、') }) }}
     </p>
-    <p v-if="reminders.length" class="wb-rf-notice is-warning wb-rf-reminders" role="note">
+    <p v-if="reminders.length" class="wb-dialog-hint is-warning" role="note">
       {{ t('releaseFlow.database.reminders', { count: reminders.length, items: reminders.map((entry) => entry.name).join('、') }) }}
     </p>
-    <details v-if="statements.length" class="wb-rf-fold wb-rf-sql">
+    <details v-if="statements.length" class="wb-rf-fold">
       <summary>{{ t('releaseFlow.database.sql', { count: statements.length }) }}</summary>
-      <pre class="wb-rf-log">{{ statements.join('\n') }}</pre>
+      <pre class="wb-dialog-code wb-rf-log">{{ statements.join('\n') }}</pre>
     </details>
     <ReleaseTaskPanel :flow="flow" task-id="db.plans">
       <template #done="{ result }">
@@ -262,131 +241,25 @@ function openBackupTool() {
 <style scoped>
 .wb-rf-exclusions {
   display: grid;
-  gap: 12px;
-}
-
-.wb-rf-inline-form {
-  display: flex;
   gap: 8px;
-  max-width: 420px;
 }
 
-.wb-rf-inline-form .wb-rf-combobox {
-  flex: 1 1 auto;
+.wb-rf-exclusions .wb-rf-combobox {
+  flex: 0 1 280px;
 }
 
-.wb-rf-exclusion-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
+.wb-rf-restore {
+  justify-self: start;
 }
 
-.wb-rf-plan-sentence {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin: 0;
-  font-size: var(--wb-fs-title);
-}
-
-.wb-rf-plan-sentence .is-close {
-  color: var(--wb-warning-text);
-}
-
-.wb-rf-plan-sentence .is-open {
-  color: var(--wb-success-text);
-}
-
-.wb-rf-changes {
+.wb-rf-change {
   display: grid;
-  border-top: 1px solid var(--wb-line);
+  grid-template-columns: 14px minmax(0, 1.4fr) 72px 88px minmax(0, 1.2fr);
 }
 
-.wb-rf-changes li {
-  display: grid;
-  grid-template-columns: 16px 22px minmax(110px, auto) 70px 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  min-height: 38px;
-  border-bottom: 1px solid var(--wb-line);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-change-mark {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--wb-warning-surface);
-  color: var(--wb-warning-text);
-}
-
-.wb-rf-changes li.is-open .wb-rf-change-mark {
-  background: var(--wb-success-surface);
-  color: var(--wb-success-text);
-}
-
-.wb-rf-changes strong {
-  font-weight: 600;
-}
-
-.wb-rf-changes li input {
-  margin: 0;
-  accent-color: var(--wb-accent);
-}
-
-.wb-rf-changes li.is-excluded > :not(input) {
+/* Left out of this update: it stays in the list, a step back. */
+.wb-rf-change.is-excluded > .wb-dialog-row-name {
   color: var(--wb-quiet-text);
-}
-
-.wb-rf-changes li.is-excluded .wb-rf-change-mark {
-  color: var(--wb-quiet-text);
-}
-
-.wb-rf-changes li.is-excluded strong {
   text-decoration: line-through;
-}
-
-.wb-rf-backup-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--wb-secondary-text);
-  font-size: var(--wb-fs-body);
-}
-
-.wb-rf-backup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px 16px;
-}
-
-.wb-rf-backup-path {
-  margin: 6px 0 0;
-}
-
-.wb-rf-change-note {
-  overflow: hidden;
-  color: var(--wb-secondary-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-rf-sql summary {
-  width: fit-content;
-  color: var(--wb-accent-strong);
-  font-size: var(--wb-fs-body);
-  cursor: pointer;
-}
-
-.wb-rf-sql .wb-rf-log {
-  margin-top: 8px;
 }
 </style>

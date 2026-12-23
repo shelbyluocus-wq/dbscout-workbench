@@ -76,7 +76,8 @@ async function verifyConsecutiveClose(page, key) {
   // Closing the only table on the right should hand the next keystroke to the left.
   await page.locator(`.wb-dbhome-object-row[data-table-name="${names[0]}"]`).dblclick();
   await page.setViewportSize({ width: 2000, height: 900 });
-  await page.getByRole('button', { name: 'Split', exact: true }).click();
+  await page.getByRole('button', { name: /Tools$/ }).click();
+  await page.getByRole('menuitem', { name: /^Split horizontally/ }).click();
   const panes = page.locator('.wb-workbench-pane');
   await panes.nth(1).locator('td[data-column-name]').first().click();
   await page.keyboard.press(`${key}+w`);
@@ -99,7 +100,7 @@ async function verifyCustomEditingShortcuts(page, key) {
     await page.keyboard.press(shortcut);
     await row.locator("kbd").waitFor();
   }
-  await dialog.locator(".wb-shortcut-dialog-close").click();
+  await dialog.locator(".wb-dialog-close").click();
   if (await page.locator(".wb-sidebar-settings-sheet").isVisible()) await settings.click();
   await page.reload();
   await page.locator(".wb-tab.active").filter({ hasText: "hero" }).waitFor();

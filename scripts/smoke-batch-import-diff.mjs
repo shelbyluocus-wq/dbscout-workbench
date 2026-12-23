@@ -9,6 +9,7 @@ const browser = await chromium.launch({
   ...(process.env.SMOKE_BROWSER_CHANNEL ? { channel: process.env.SMOKE_BROWSER_CHANNEL } : {}),
 });
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
 async function waitForText(locator, expected, timeout = 5000) {
@@ -62,12 +63,12 @@ async function smokeCtrlD() {
   await page.waitForTimeout(250);
   await page.keyboard.press('Control+d');
   await page.waitForTimeout(600);
-  let designTabs = await page.locator('.wb-tab:has(.wb-tab-kind)').count();
+  let designTabs = await page.locator('.wb-tab.is-design-tab').count();
   console.log('design tabs after single Ctrl+D:', designTabs);
   if (designTabs !== 1) fail(`expected 1 design tab after single Ctrl+D, got ${designTabs}`);
 
   // 多选：先切回首页标签，Ctrl+点击 item 行追加选中，再按 Ctrl+D
-  await page.locator('.wb-tab:not(:has(.wb-tab-kind))').first().click();
+  await page.locator('.wb-tab:not(.is-design-tab)').first().click();
   await page.waitForTimeout(400);
   const itemRow = page.locator('.wb-dbhome-object-row[data-table-name="item"]').first();
   await itemRow.scrollIntoViewIfNeeded();
@@ -75,7 +76,7 @@ async function smokeCtrlD() {
   await page.waitForTimeout(250);
   await page.keyboard.press('Control+d');
   await page.waitForTimeout(600);
-  designTabs = await page.locator('.wb-tab:has(.wb-tab-kind)').count();
+  designTabs = await page.locator('.wb-tab.is-design-tab').count();
   console.log('design tabs after multi Ctrl+D:', designTabs);
   if (designTabs !== 2) fail(`expected 2 design tabs after multi Ctrl+D (hero 去重复用 + item), got ${designTabs}`);
   await page.screenshot({ path: 'output/smoke-ctrl-d-design-tabs.png' });
@@ -83,11 +84,12 @@ async function smokeCtrlD() {
 
 async function smokeComparison() {
   // 切回首页标签（Ctrl+D 后停留在设计标签上）
-  await page.locator('.wb-tab:not(:has(.wb-tab-kind))').first().click();
+  await page.locator('.wb-tab:not(.is-design-tab)').first().click();
   await page.waitForTimeout(400);
   // 打开批量导入对话框
-  await page.locator('button[aria-label="批量导入"]').first().click();
-  const dialog = page.locator('.wb-batch-transfer-dialog');
+  await page.locator('[data-wb-rail-id="more"]').click();
+  await page.getByRole('menuitem', { name: '批量导入', exact: true }).click();
+  const dialog = page.locator('.wb-batch-import-dialog');
   await dialog.waitFor({ timeout: 5000 });
 
   // 上传构造好的 xlsx
@@ -99,7 +101,7 @@ async function smokeComparison() {
   await page.waitForTimeout(1200);
 
   // 确保 hero 行已匹配目标表并勾选
-  const sheetRow = dialog.locator('.wb-batch-transfer-row', { hasText: 'hero' }).first();
+  const sheetRow = dialog.locator('.wb-batch-import-row', { hasText: 'hero' }).first();
   await sheetRow.waitFor({ timeout: 5000 });
   const targetValue = await sheetRow.locator('select').inputValue();
   console.log('sheet target table:', targetValue);
@@ -116,8 +118,8 @@ async function smokeComparison() {
   const dialogClass = await dialog.getAttribute('class');
   if (!dialogClass.includes('is-comparison-mode')) fail(`dialog not enlarged: ${dialogClass}`);
 
-  // 断言：进入对比后自动定位并选中首个改动单元格（首个改动行在第 499 位，
-  // 超出默认 200 条渲染窗口，必须自动扩窗并滚动到位）
+  // Opening the comparison goes to the first changed cell and selects it. Its row
+  // is the 499th and only rows in view are drawn, so it takes a scroll to show it.
   const autoJump = await page.evaluate(() => ({
     afterTop: document.querySelector('.wb-batch-diff-pane.is-after .wb-batch-diff-main').scrollTop,
     selected: document.querySelectorAll('.wb-batch-diff .wb-batch-diff-cell.is-selected').length,
@@ -127,7 +129,7 @@ async function smokeComparison() {
   console.log('auto jump:', JSON.stringify(autoJump));
   if (autoJump.afterTop < 1000) fail(`did not jump to the first changed row (scrollTop: ${autoJump.afterTop})`);
   if (autoJump.selected < 2) fail(`first changed cell not auto-selected in both panes (${autoJump.selected})`);
-  if (autoJump.updatedRows < 1) fail('first changed row not rendered after auto-expanding the window');
+  if (autoJump.updatedRows < 1) fail('first changed row not rendered after jumping to it');
   if (!autoJump.detailColumn) fail('detail bar not populated by the auto-selection');
 
   const selectedAfterArrow = async () => page.evaluate(() => ({
@@ -218,16 +220,13 @@ async function smokeComparison() {
   // “全部行”保留查询和模式，并自动把剩余内容读完后给出准确结果。
   await searchInput.fill('冒烟新增英雄');
   await waitForText(hitCount, '1/1');
-  await comparison.getByRole('button', { name: '全部行' }).click();
+  await comparison.getByRole('radio', { name: '全部行' }).click();
   if ((await searchInput.inputValue()) !== '冒烟新增英雄') fail('query did not persist after switching comparison view');
   if (!(await comparison.locator('.wb-search-mode-control button').innerText()).includes('精确')) fail('search mode did not persist');
-  await page.waitForFunction(() => {
-    const text = document.querySelector('.wb-batch-comparison-load-state')?.textContent || '';
-    const match = text.match(/已加载\s+(\d+)\s*\/\s*(\d+)\s*行/);
-    return Boolean(match && Number(match[1]) === Number(match[2]) && Number(match[1]) >= 500);
-  });
+  // The line about loading goes away once every row was read.
+  await comparison.locator('.wb-batch-comparison-load-state').waitFor({ state: 'detached', timeout: 15000 });
   await waitForText(hitCount, '1/1', 10000);
-  await comparison.getByRole('tab', { name: /新增/ }).click();
+  await comparison.getByRole('radio', { name: /新增/ }).click();
   if ((await searchInput.inputValue()) !== '冒烟新增英雄') fail('query did not persist after switching status');
   await waitForText(hitCount, '1/1');
   const tableExpand = comparison.locator('.wb-batch-diff-section-expand').first();
@@ -241,6 +240,8 @@ async function smokeComparison() {
 
   await comparison.getByRole('button', { name: '全屏对比' }).click();
   if (!(await comparison.getAttribute('class')).includes('is-fullscreen')) fail('comparison did not enter fullscreen');
+  await dialog.waitFor({ state: 'hidden', timeout: 2000 })
+    .catch(() => fail('the window behind the fullscreen comparison is still visible'));
   await selectSearchMode(comparison, '连续');
   await waitForText(hitCount, '1/1');
   await selectSearchMode(comparison, '精确');
@@ -248,40 +249,60 @@ async function smokeComparison() {
   await comparison.getByRole('button', { name: '退出全屏' }).click();
   await page.screenshot({ path: 'output/smoke-comparison-search.png', fullPage: false });
   await searchInput.fill('');
-  await comparison.getByRole('button', { name: '只看差别' }).click();
-  await comparison.getByRole('tab', { name: /全部类型/ }).click();
+  await comparison.getByRole('radio', { name: '只看差别' }).click();
+  await comparison.getByRole('radio', { name: /全部类型/ }).click();
 
-  // 断言：纵向+横向滚动都联动，冻结主键块纹丝不动，列表头镜像横滚
-  const scrollProbe = await page.evaluate(() => new Promise((resolve) => {
-    const after = document.querySelector('.wb-batch-diff-pane.is-after .wb-batch-diff-main');
-    const before = document.querySelector('.wb-batch-diff-pane.is-before .wb-batch-diff-main');
-    const beforeFrozen = document.querySelector('.wb-batch-diff-pane.is-before .wb-batch-diff-frozen');
-    const afterHead = document.querySelector('.wb-batch-diff-heads .wb-batch-diff-pane-head:not(.is-before) .wb-batch-diff-cols');
-    const frozenStartX = beforeFrozen.getBoundingClientRect().x;
-    after.scrollTop = 300;
-    after.dispatchEvent(new Event('scroll'));
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const syncedTop = before.scrollTop;
-      const frozenSyncedTop = beforeFrozen.scrollTop;
-      after.scrollLeft = 380;
-      after.dispatchEvent(new Event('scroll'));
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-        syncedTop,
-        frozenSyncedTop,
-        beforeLeft: before.scrollLeft,
-        afterHeadLeft: afterHead.scrollLeft,
-        frozenStartX,
-        frozenX: beforeFrozen.getBoundingClientRect().x,
-      })));
-    }));
+  // Both sides scroll as one, keys stay at the left edge, names at the top, and
+  // names and values stay in line.
+  const settle = () => page.evaluate(() => new Promise((done) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)));
   }));
-  console.log('scroll probe:', JSON.stringify(scrollProbe));
-  if (Math.abs(scrollProbe.syncedTop - 300) > 2) fail(`vertical scroll not synced: ${scrollProbe.syncedTop}`);
-  if (Math.abs(scrollProbe.frozenSyncedTop - 300) > 2) fail(`frozen block vertical scroll not synced: ${scrollProbe.frozenSyncedTop}`);
-  if (Math.abs(scrollProbe.beforeLeft - 380) > 2) fail(`horizontal scroll not linked: ${scrollProbe.beforeLeft}`);
-  if (Math.abs(scrollProbe.afterHeadLeft - 380) > 2) fail(`column header did not mirror pane scroll: ${scrollProbe.afterHeadLeft}`);
-  if (Math.abs(scrollProbe.frozenX - scrollProbe.frozenStartX) > 2) {
-    fail(`frozen pk block drifted horizontally: ${scrollProbe.frozenStartX} -> ${scrollProbe.frozenX}`);
+  const paneState = () => page.evaluate(() => Object.fromEntries(['after', 'before'].map((side) => {
+    const main = document.querySelector(`.wb-batch-diff-pane.is-${side} .wb-batch-diff-main`);
+    const box = main.getBoundingClientRect();
+    const x = (element) => Math.round(element.getBoundingClientRect().x - box.x);
+    const row = [...main.querySelectorAll('.wb-batch-diff-row')].find((item) => item.querySelector('.wb-batch-diff-cells'));
+    return [side, {
+      top: Math.round(main.scrollTop),
+      left: Math.round(main.scrollLeft),
+      headTop: Math.round(main.querySelector('.wb-batch-diff-headrow').getBoundingClientRect().y - box.y),
+      pinnedX: row ? x(row.querySelector('.wb-batch-diff-pinned')) : 0,
+      columnGap: row
+        ? x(row.querySelector('.wb-batch-diff-cells')) - x(main.querySelector('.wb-batch-diff-headrow .wb-batch-diff-cells'))
+        : 0,
+      rows: main.querySelectorAll('.wb-batch-diff-row').length,
+    }];
+  })));
+  const afterMain = grid.locator('.wb-batch-diff-pane.is-after .wb-batch-diff-main');
+  await afterMain.evaluate((el) => { el.scrollTop = 300; });
+  await settle();
+  await afterMain.evaluate((el) => { el.scrollLeft = 380; });
+  await settle();
+  const scrolled = await paneState();
+  console.log('scroll probe:', JSON.stringify(scrolled));
+  for (const [side, state] of Object.entries(scrolled)) {
+    if (Math.abs(state.top - 300) > 2) fail(`vertical scroll not synced on ${side}: ${state.top}`);
+    if (Math.abs(state.left - 380) > 2) fail(`horizontal scroll not linked on ${side}: ${state.left}`);
+    if (state.headTop > 2) fail(`column names left the top on ${side}: ${state.headTop}`);
+    if (state.pinnedX > 1) fail(`keys left the edge on ${side}: ${state.pinnedX}`);
+    if (state.columnGap) fail(`columns and their names are ${state.columnGap}px apart on ${side}`);
+    if (state.rows > 60) fail(`more than the rows in view are drawn on ${side}: ${state.rows}`);
+  }
+  // The other way round: the left side follows the right one.
+  await grid.locator('.wb-batch-diff-pane.is-before .wb-batch-diff-main').evaluate((el) => { el.scrollTop = 1200; });
+  await settle();
+  const reversed = await paneState();
+  if (Math.abs(reversed.after.top - 1200) > 2) fail(`the left side did not follow the right one: ${reversed.after.top}`);
+
+  // The row under the pointer is marked on both sides.
+  const pointed = await grid.locator('.wb-batch-diff-pane.is-before .wb-batch-diff-main').boundingBox();
+  await page.mouse.move(pointed.x + 120, pointed.y + 100);
+  await settle();
+  const bars = await grid.locator('.wb-batch-diff-pointed').evaluateAll((items) => items.map((item) => ({
+    y: Math.round(item.getBoundingClientRect().y), shown: getComputedStyle(item).opacity !== '0',
+  })));
+  if (bars.length !== 2 || !bars.every((bar) => bar.shown) || bars[0].y !== bars[1].y) {
+    fail(`the pointed row is not marked on both sides: ${JSON.stringify(bars)}`);
   }
 
   // 断言：无需点击即可看到变化明细（删除行直接渲染，未变化行不占位）
@@ -311,7 +332,7 @@ async function smokeComparison() {
   if ((await grid.locator('.wb-batch-diff-row.is-inserted .wb-batch-diff-cell.is-after.is-changed').count()) < 1) {
     fail('expected green-tinted cells on the Excel side of inserted rows');
   }
-  if ((await grid.locator('.wb-batch-diff-pane.is-before .wb-batch-diff-cell.is-placeholder-row').count()) < 1) {
+  if ((await grid.locator('.wb-batch-diff-pane.is-before .wb-batch-diff-absent').count()) < 1) {
     fail('expected a placeholder row on the DB side of inserted rows');
   }
   // 单元格详情栏：点击长文本单元格，底部常驻栏显示新旧全文，布局尺寸不变
@@ -380,8 +401,9 @@ try {
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForTimeout(1800);
   await ensureHomePage();
-  await page.locator('button[aria-label="批量导入"]').first().click();
-  const dialog = page.locator('.wb-batch-transfer-dialog');
+  await page.locator('[data-wb-rail-id="more"]').click();
+  await page.getByRole('menuitem', { name: '批量导入', exact: true }).click();
+  const dialog = page.locator('.wb-batch-import-dialog');
   await dialog.waitFor({ timeout: 5000 });
   await page.locator('input[type="file"]').setInputFiles({
     name: 'smoke-import.xlsx',

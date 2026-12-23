@@ -10,6 +10,10 @@ await page.addInitScript(() => localStorage.setItem('dbscout_language', 'zh-CN')
 page.setDefaultTimeout(15000);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
+async function openBackupCenter() {
+  await page.locator('[data-wb-rail-id="more"]').click();
+  await page.getByRole('menuitem', { name: '备份中心', exact: true }).click();
+}
 try {
   await page.goto(base);
   await page.getByRole('button', { name: '展开数据库栏', exact: true }).click();
@@ -20,7 +24,7 @@ try {
     const session = await invoke('open_table_session', { connectionId: 'demo', database: 'game_db', tableName: 'player' });
     await invoke('update_cell', { request: { sessionId: session.sessionId || session.session_id, rowIdentity: { id: String(rows[0].id) }, columnName: 'level', oldValue: rows[0].level, newValue: '88' } });
   });
-  await page.getByRole('button', { name: '备份中心', exact: true }).click();
+  await openBackupCenter();
   await page.locator('.wb-audit-table').first().click();
   const geometry = () => page.locator('.wb-audit-history').evaluate((el) => ({ columns: getComputedStyle(el).gridTemplateColumns, radius: getComputedStyle(el).borderRadius }));
   const localGeometry = await geometry();
@@ -60,14 +64,14 @@ try {
   assert.equal(await page.locator('.wb-audit-table').count(), 0);
   await page.locator('#wb-audit-table-search').fill('player');
   await page.locator('#wb-audit-table-search').press('Enter');
-  await page.locator('.wb-audit-table').first().click();
+  // The first table found opens by itself; in a narrow window it takes the place of the list.
+  await page.locator('.wb-audit-operation').first().waitFor();
   await page.getByRole('button', { name: '关闭备份中心', exact: true }).click();
   const warm = performance.now();
-  await page.getByRole('button', { name: '备份中心', exact: true }).click();
-  await page.locator('.wb-audit-table').first().waitFor();
+  await openBackupCenter();
+  await page.locator('.wb-audit-operation').first().waitFor();
   console.log(`shared warm reopen: ${Math.round(performance.now() - warm)} ms (browser mock)`);
   await page.getByRole('button', { name: '仅本机', exact: true }).click();
-  await page.locator('.wb-audit-table').first().click();
   await page.locator('.wb-audit-restore').first().waitFor();
   assert.deepEqual(errors, []);
   console.log('Shared audit: matching geometry, actors, details, read-only, search, theme, narrow layout and local-mode regression passed.');

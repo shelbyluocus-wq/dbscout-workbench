@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use sqlx::{Column as SqlxColumn, Row};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::agent::profile::{
     build_database_profile, get_cached_profile, related_tables, schema_signature, search_profile,
@@ -10,6 +10,11 @@ use crate::agent::profile::{
 };
 use crate::agent::protocol::AgentContext;
 use crate::agent::sql_guard::{validate_read_only_sql, ReadOnlyLimit};
+use crate::agent::table_read::{
+    matches_value, query_value, sample_value, tables_value, unique_names, RowLayout, TableRead,
+    MAX_PAGE_SIZE,
+};
+use crate::agent::{write_check, write_undo};
 use crate::audit;
 use crate::clickhouse;
 use crate::db::{
@@ -17,13 +22,13 @@ use crate::db::{
     read_schemas_for_tables, search_value_matches_in_database,
 };
 use crate::demo::{
-    demo_rows, demo_schema_for, read_stress_demo_page, sample_stress_rows, stress_total_rows,
+    demo_rows, demo_schema_for, read_stress_demo_page, read_stress_or_materialized_page,
+    sample_stress_rows, stress_total_rows,
 };
 use crate::mysql_text;
+use crate::mysql_value;
 use crate::runtime_resources::{PoolKey, ServerPoolKey};
 use crate::types::*;
-
-const MAX_AGENT_TABLE_PAGE_SIZE: u32 = 1_000;
 
 #[derive(Debug, PartialEq, Eq)]
 enum AgentDatabaseTarget {
@@ -80,7 +85,7 @@ pub async fn handle_db_request(
 
     let rt = state.runtime.lock().await;
     let connection = rt.connections.get(connection_id).cloned();
-    if func == "run_write_query" {
+    if matches!(func, "run_write_query" | "preview_write_query" | "undo_ai_write") {
         if context.read_only {
             return Err("当前上下文为只读，不能修改数据".into());
         }
@@ -143,93 +148,6 @@ async fn ensure_pool(
         .await
 }
 
-fn table_page_args(args: &Value) -> (u64, u32) {
-    let offset = arg_u64(args, "offset").unwrap_or(0);
-    let limit = arg_u32(args, "limit")
-        .unwrap_or(MAX_AGENT_TABLE_PAGE_SIZE)
-        .clamp(1, MAX_AGENT_TABLE_PAGE_SIZE);
-    (offset, limit)
-}
-
-fn table_page_request(offset: u64, limit: u32) -> TablePageRequest {
-    TablePageRequest {
-        page: Some(1),
-        // Read one look-ahead row so hasMore is exact even when the returned
-        // page happens to be completely full.
-        page_size: Some(limit.saturating_add(1)),
-        offset: Some(offset),
-        include_total: Some(false),
-        filter: None,
-        sort: None,
-    }
-}
-
-fn table_page_value(
-    database: &str,
-    table: &TableMeta,
-    offset: u64,
-    limit: u32,
-    mut rows: Vec<HashMap<String, String>>,
-    mut null_cells: Vec<Vec<String>>,
-    backend_has_more: bool,
-    total_rows: Option<u64>,
-) -> Value {
-    let overflow = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    null_cells.truncate(rows.len());
-    while null_cells.len() < rows.len() {
-        null_cells.push(Vec::new());
-    }
-    let has_more = overflow || backend_has_more;
-    let next_offset = offset.saturating_add(rows.len() as u64);
-    let references = row_references(database, table, &rows, None);
-    let primary_keys = table
-        .columns
-        .iter()
-        .filter(|column| column.is_primary_key)
-        .map(|column| column.column_name.clone())
-        .collect::<Vec<_>>();
-    let consistency_warning = primary_keys
-        .is_empty()
-        .then_some("该表没有主键；分页期间若数据同时发生变化，可能出现重复或遗漏行".to_string());
-    serde_json::json!({
-        "tableName": table.table_name,
-        "tableComment": table.table_comment,
-        "columns": table.columns.iter().map(|column| column.column_name.clone()).collect::<Vec<_>>(),
-        "primaryKeys": primary_keys,
-        "offset": offset,
-        "limit": limit,
-        "returnedRowCount": rows.len(),
-        "nextOffset": next_offset,
-        "hasMore": has_more,
-        "totalRows": total_rows,
-        "rows": rows,
-        "nullCells": null_cells,
-        "references": references,
-        "consistencyWarning": consistency_warning,
-    })
-}
-
-fn table_session_page_value(
-    database: &str,
-    table: &TableMeta,
-    offset: u64,
-    limit: u32,
-    page: TableSessionPage,
-) -> Value {
-    let total_rows = page.total_rows_exact.then_some(page.total_rows);
-    table_page_value(
-        database,
-        table,
-        offset,
-        limit,
-        page.rows,
-        page.null_cells,
-        page.has_more,
-        total_rows,
-    )
-}
-
 async fn handle_real_request(
     pool: &sqlx::MySqlPool,
     connection_id: &str,
@@ -258,16 +176,12 @@ async fn handle_real_request(
         }
         "list_tables" => {
             let tables = list_tables_from_db(pool, database).await?;
-            let values: Vec<Value> = tables
-                .into_iter()
-                .map(|table| {
-                    serde_json::json!({
-                        "tableName": table.table_name,
-                        "tableComment": table.table_comment,
-                    })
-                })
-                .collect();
-            Ok(Value::Array(values))
+            Ok(tables_value(
+                RowLayout::from_args(&args),
+                tables
+                    .into_iter()
+                    .map(|table| (table.table_name, table.table_comment)),
+            ))
         }
         "describe_table" => {
             let table_name = table_arg(&args)?;
@@ -288,28 +202,28 @@ async fn handle_real_request(
             };
             let page =
                 read_db_page_in_database(pool, database, &table, "agent", &page_request).await?;
-            let references = row_references(database, &table, &page.rows, None);
-            Ok(serde_json::json!({
-                "tableName": table.table_name,
-                "rows": page.rows,
-                "references": references,
-            }))
+            Ok(sample_value(
+                RowLayout::from_args(&args),
+                database,
+                &table,
+                page.rows,
+                &page.null_cells,
+            ))
         }
         "read_table_page" => {
             let table_name = table_arg(&args)?;
-            let (offset, limit) = table_page_args(&args);
             let table = read_schema(pool, database, &table_name).await?;
+            let read = TableRead::parse(&args, &table)?;
+            let table = read.scope(&table);
             let page = read_db_page_in_database(
                 pool,
                 database,
                 &table,
                 "agent-table-page",
-                &table_page_request(offset, limit),
+                &read.request(),
             )
             .await?;
-            Ok(table_session_page_value(
-                database, &table, offset, limit, page,
-            ))
+            Ok(read.session_page_value(database, &table, page))
         }
         "search_schema" => {
             let query = query_arg(&args)?;
@@ -350,7 +264,7 @@ async fn handle_real_request(
                     break;
                 }
             }
-            Ok(Value::Array(results))
+            Ok(matches_value(RowLayout::from_args(&args), results))
         }
         "get_database_profile" => {
             let table_name = optional_table_arg(&args);
@@ -406,42 +320,60 @@ async fn handle_real_request(
         "run_read_query" => {
             let sql = arg_str(&args, "sql")?;
             let requested_limit = arg_u32(&args, "limit")
-                .unwrap_or(MAX_AGENT_TABLE_PAGE_SIZE)
-                .clamp(1, MAX_AGENT_TABLE_PAGE_SIZE);
-            let limited = validate_read_only_sql(&sql, ReadOnlyLimit::Inject(requested_limit))?;
-            let rows = sqlx::query(&limited)
+                .unwrap_or(MAX_PAGE_SIZE)
+                .clamp(1, MAX_PAGE_SIZE);
+            // One row past the limit tells a cut result from a complete one.
+            let limited = validate_read_only_sql(
+                &sql,
+                ReadOnlyLimit::Inject(requested_limit.saturating_add(1)),
+            )?;
+            let rows = sqlx::query(&with_time_limit(&limited))
                 .fetch_all(pool)
                 .await
-                .map_err(|error| format!("query failed: {}", error))?;
-            let columns: Vec<String> = rows
+                .map_err(read_query_error)?;
+            let columns = rows
                 .first()
+                .map(|row| unique_names(row.columns().iter().map(|column| column.name().into())))
+                .unwrap_or_default();
+            let values = rows
+                .iter()
                 .map(|row| {
-                    row.columns()
-                        .iter()
-                        .map(|col| col.name().to_string())
+                    (0..row.len())
+                        .map(|index| mysql_value::json(row, index, mysql_value::Wire::Binary))
                         .collect()
                 })
-                .unwrap_or_default();
-            let mut result_rows = Vec::new();
-            for row in &rows {
-                let mut map = serde_json::Map::new();
-                for (i, column) in row.columns().iter().enumerate() {
-                    let name: &str = column.name();
-                    let value: Value = row
-                        .try_get::<serde_json::Value, _>(i)
-                        .unwrap_or(Value::Null);
-                    map.insert(name.to_string(), value);
-                }
-                result_rows.push(Value::Object(map));
-            }
-            Ok(serde_json::json!({
-                "columns": columns,
-                "rows": result_rows,
-            }))
+                .collect();
+            Ok(query_value(
+                RowLayout::from_args(&args),
+                columns,
+                values,
+                requested_limit,
+            ))
         }
         "run_write_query" => {
             let sql = arg_str(&args, "sql")?;
-            run_write_query(pool, connection_id, database, &sql, state, app).await
+            let expected = write_check::expected_rows(&args)?;
+            if expected.is_some() {
+                if let Some(reason) = write_check::cannot_undo(pool, database, &sql).await? {
+                    return Err(format!(
+                        "{reason}，因此无法核对行数，未执行。向用户说明风险并取得同意后，可传 expectedRows=null 执行"
+                    ));
+                }
+            }
+            run_write_query(pool, connection_id, database, &sql, expected, state, app).await
+        }
+        "list_ai_writes" => {
+            let audit_pool = audit::ensure_audit_pool(app, state).await?;
+            let undo_id = args.get("undoId").and_then(Value::as_str);
+            write_undo::list(&audit_pool, connection_id, database, undo_id).await
+        }
+        "undo_ai_write" => {
+            let undo_id = arg_str(&args, "undoId")?;
+            undo_ai_write(pool, connection_id, database, &undo_id, state, app).await
+        }
+        "preview_write_query" => {
+            let sql = arg_str(&args, "sql")?;
+            preview_write_query(pool, database, &sql).await
         }
         _ => Err(format!("unknown db function: {}", func)),
     }
@@ -463,16 +395,11 @@ async fn handle_clickhouse_request(
         }
         "list_tables" => {
             let tables = clickhouse::list_tables(url, database).await?;
-            Ok(Value::Array(
+            Ok(tables_value(
+                RowLayout::from_args(&args),
                 tables
                     .into_iter()
-                    .map(|table| {
-                        serde_json::json!({
-                            "tableName": table.table_name,
-                            "tableComment": table.table_comment,
-                        })
-                    })
-                    .collect(),
+                    .map(|table| (table.table_name, table.table_comment)),
             ))
         }
         "describe_table" => {
@@ -493,28 +420,29 @@ async fn handle_clickhouse_request(
                 sort: None,
             };
             let page = clickhouse::read_page(url, database, &table, "agent", &page_request).await?;
-            let references = row_references(database, &table, &page.rows, None);
-            Ok(serde_json::json!({
-                "tableName": table.table_name,
-                "rows": page.rows,
-                "references": references,
-            }))
+            Ok(sample_value(
+                RowLayout::from_args(&args),
+                database,
+                &table,
+                page.rows,
+                &page.null_cells,
+            ))
         }
         "read_table_page" => {
             let table_name = table_arg(&args)?;
-            let (offset, limit) = table_page_args(&args);
             let table = clickhouse::read_schema(url, database, &table_name).await?;
-            let page = clickhouse::read_page(
-                url,
-                database,
-                &table,
-                "agent-table-page",
-                &table_page_request(offset, limit),
-            )
-            .await?;
-            Ok(table_session_page_value(
-                database, &table, offset, limit, page,
-            ))
+            let read = TableRead::parse(&args, &table)?;
+            if read.is_filtered() {
+                return Err(
+                    "ClickHouse 连接的 read_table_page 不支持 filters；请用 run_read_query 写 WHERE 条件"
+                        .into(),
+                );
+            }
+            let table = read.scope(&table);
+            let page =
+                clickhouse::read_page(url, database, &table, "agent-table-page", &read.request())
+                    .await?;
+            Ok(read.session_page_value(database, &table, page))
         }
         "search_schema" => {
             let query = query_arg(&args)?;
@@ -551,7 +479,7 @@ async fn handle_clickhouse_request(
                     break;
                 }
             }
-            Ok(Value::Array(results))
+            Ok(matches_value(RowLayout::from_args(&args), results))
         }
         "get_database_profile" => {
             let table_name = optional_table_arg(&args);
@@ -587,10 +515,13 @@ async fn handle_clickhouse_request(
         "run_read_query" => {
             let sql = arg_str(&args, "sql")?;
             let requested_limit = arg_u32(&args, "limit")
-                .unwrap_or(MAX_AGENT_TABLE_PAGE_SIZE)
-                .clamp(1, MAX_AGENT_TABLE_PAGE_SIZE);
+                .unwrap_or(MAX_PAGE_SIZE)
+                .clamp(1, MAX_PAGE_SIZE);
             let validated = validate_read_only_sql(&sql, ReadOnlyLimit::None)?;
-            let query = crate::sql_console::clickhouse_read_query_sql(&validated, requested_limit)?;
+            let query = crate::sql_console::clickhouse_read_query_sql(
+                &validated,
+                requested_limit.saturating_add(1),
+            )?;
             let value = clickhouse::execute_console_json_query(url, &query).await?;
             let columns = value
                 .get("meta")
@@ -606,18 +537,82 @@ async fn handle_clickhouse_request(
             let rows = value
                 .get("data")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            Ok(serde_json::json!({
-                "columns": columns,
-                "rows": rows,
-            }))
+                .into_iter()
+                .flatten()
+                .map(|row| {
+                    columns
+                        .iter()
+                        .map(|name| row.get(name).cloned().unwrap_or(Value::Null))
+                        .collect()
+                })
+                .collect();
+            Ok(query_value(
+                RowLayout::from_args(&args),
+                columns,
+                rows,
+                requested_limit,
+            ))
         }
-        "run_write_query" => {
+        "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write" => {
             Err("ClickHouse connections are read-only; run_write_query is unavailable".to_string())
         }
         _ => Err(format!("unknown db function: {}", func)),
     }
+}
+
+/// The MCP stops waiting after 90 seconds; a query left behind would keep one of
+/// the few database connections busy.
+const READ_QUERY_SECONDS: u32 = 60;
+const MYSQL_QUERY_TIMEOUT: u16 = 3024;
+
+fn with_time_limit(select: &str) -> String {
+    // The guard only lets statements through whose first word is SELECT.
+    let rest = &select["SELECT".len()..];
+    if rest.trim_start().starts_with("/*+") {
+        return select.to_string();
+    }
+    let limit = READ_QUERY_SECONDS * 1_000;
+    format!("SELECT /*+ MAX_EXECUTION_TIME({limit}) */{rest}")
+}
+
+fn read_query_error(error: sqlx::Error) -> String {
+    let timed_out = error
+        .as_database_error()
+        .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
+        .is_some_and(|error| error.number() == MYSQL_QUERY_TIMEOUT);
+    if timed_out {
+        format!("查询超过 {READ_QUERY_SECONDS} 秒，已停止。请缩小范围，或用有索引的字段作条件")
+    } else {
+        format!("query failed: {error}")
+    }
+}
+
+/// Runs the statement to see what it would do, then undoes it.
+async fn preview_write_query(
+    pool: &sqlx::MySqlPool,
+    database: &str,
+    sql: &str,
+) -> Result<Value, String> {
+    let trimmed = sql.trim();
+    let validated = crate::agent::write_audit::validate_single_dml(trimmed)?;
+    if let Some(reason) = write_check::cannot_undo(pool, database, trimmed).await? {
+        return Ok(serde_json::json!({ "previewed": false, "reason": reason }));
+    }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| format!("failed to begin transaction: {error}"))?;
+    let outcome = crate::agent::write_audit::execute_and_capture_write(
+        pool, &mut tx, database, trimmed, &validated,
+    )
+    .await;
+    // A connection lost here takes the open transaction with it.
+    tx.rollback()
+        .await
+        .map_err(|error| format!("预览后撤销失败，连接断开后数据库会自行撤销: {error}"))?;
+    let mut value = write_check::describe(&outcome?);
+    value["previewed"] = Value::Bool(true);
+    Ok(value)
 }
 
 async fn run_write_query(
@@ -625,6 +620,7 @@ async fn run_write_query(
     connection_id: &str,
     database: &str,
     sql: &str,
+    expected_rows: Option<u64>,
     state: &State<'_, AppState>,
     app: &AppHandle,
 ) -> Result<Value, String> {
@@ -652,7 +648,10 @@ async fn run_write_query(
         }
     };
 
+    let tx = write_check::undo_unless_expected(tx, expected_rows, outcome.affected_rows).await?;
+
     let mut all_audit_ids: Vec<i64> = Vec::new();
+    let mut operation_ids: Vec<String> = Vec::new();
     let mut audit_pool_opt: Option<sqlx::SqlitePool> = None;
 
     if !outcome.table_batches.is_empty() {
@@ -664,6 +663,8 @@ async fn run_write_query(
             }
         };
         let (actor, client_id) = crate::account::audit_actor_and_id(app, state).await;
+        // One time for the whole statement ties its tables together for an undo.
+        let (ts, _) = audit::new_operation_meta();
         for batch in &outcome.table_batches {
             if batch.pendings.is_empty() {
                 continue;
@@ -677,7 +678,8 @@ async fn run_write_query(
                 actor: actor.clone(),
                 client_id: client_id.clone(),
             };
-            let (ts, operation_id) = audit::new_operation_meta();
+            let (_, operation_id) = audit::new_operation_meta();
+            operation_ids.push(operation_id.clone());
             let total_size = batch.pendings.len() as i64;
             for chunk in batch
                 .pendings
@@ -725,10 +727,55 @@ async fn run_write_query(
         crate::audit_sync::trigger_immediate_sync(app);
     }
 
+    announce_write(app, state, connection_id, database, &outcome.touched_targets).await;
+
+    let mut payload = write_check::describe(&outcome);
+    payload["lastInsertId"] = outcome.last_insert_id.into();
+    payload["auditedRows"] = all_audit_ids.len().into();
+    payload["rowsChecked"] = expected_rows.is_some().into();
+    if let Some(undo_id) = write_undo::undo_id(&outcome, &operation_ids) {
+        payload["undoId"] = undo_id.into();
+    }
+    Ok(payload)
+}
+
+async fn undo_ai_write(
+    pool: &sqlx::MySqlPool,
+    connection_id: &str,
+    database: &str,
+    undo_id: &str,
+    state: &State<'_, AppState>,
+    app: &AppHandle,
+) -> Result<Value, String> {
+    let audit_pool = audit::ensure_audit_pool(app, state).await?;
+    let author = crate::account::audit_actor_and_id(app, state).await;
+    let outcome =
+        write_undo::undo(pool, &audit_pool, connection_id, database, undo_id, author).await?;
+    crate::audit_sync::trigger_immediate_sync(app);
+    announce_write(app, state, connection_id, database, &outcome.touched_targets).await;
+    for (target_db, table) in &outcome.touched_targets {
+        let _ = app.emit(
+            audit::BACKUP_JOB_EVENT,
+            serde_json::json!({ "kind": "rollback", "database": target_db, "table": table }),
+        );
+    }
+    let mut payload = write_check::describe(&outcome);
+    payload["undone"] = true.into();
+    Ok(payload)
+}
+
+/// Table counts and "last modified" marks follow a committed change.
+async fn announce_write(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    connection_id: &str,
+    database: &str,
+    touched_targets: &[(String, String)],
+) {
     let count_pool_key = PoolKey::new(connection_id, database);
     state.table_counts.invalidate_database(&count_pool_key);
     let mut invalidated_dbs = std::collections::HashSet::from([database.to_ascii_lowercase()]);
-    for (target_db, _) in &outcome.touched_targets {
+    for (target_db, _) in touched_targets {
         if invalidated_dbs.insert(target_db.to_ascii_lowercase()) {
             state
                 .table_counts
@@ -738,7 +785,7 @@ async fn run_write_query(
 
     let mut by_db: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
-    for (target_db, target_table) in &outcome.touched_targets {
+    for (target_db, target_table) in touched_targets {
         if target_db.trim().is_empty()
             || target_table.trim().is_empty()
             || target_table.starts_with('(')
@@ -760,21 +807,42 @@ async fn run_write_query(
         )
         .await;
     }
-
-    let mut payload = serde_json::json!({
-        "affectedRows": outcome.affected_rows,
-        "lastInsertId": outcome.last_insert_id,
-        "auditMode": outcome.mode.as_str(),
-        "auditedRows": all_audit_ids.len(),
-    });
-    if let Some(note) = outcome.note {
-        payload["auditNote"] = Value::String(note);
-    }
-    Ok(payload)
 }
 
 #[cfg(test)]
 mod table_count_invalidation_tests {
+    #[test]
+    fn read_queries_carry_a_time_limit_unless_they_bring_their_own_hint() {
+        assert_eq!(
+            super::with_time_limit("select 1"),
+            "SELECT /*+ MAX_EXECUTION_TIME(60000) */ 1"
+        );
+        let hinted = "SELECT /*+ MAX_EXECUTION_TIME(10) */ 1";
+        assert_eq!(super::with_time_limit(hinted), hinted);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DBSCOUT_TEST_MYSQL_URL pointing at an isolated MySQL fixture"]
+    async fn mysql_stops_a_query_at_its_limit_and_the_error_says_so() {
+        let url = std::env::var("DBSCOUT_TEST_MYSQL_URL").unwrap();
+        let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        sqlx::query(&super::with_time_limit("SELECT 1 LIMIT 2"))
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap();
+        // MySQL answers an optimizer hint it cannot read with a warning only.
+        let warnings = sqlx::raw_sql("SHOW WARNINGS").fetch_all(&mut *connection).await.unwrap();
+        assert!(warnings.is_empty());
+        let heavy = "/*+ MAX_EXECUTION_TIME(50) */ COUNT(*) FROM information_schema.COLUMNS a, \
+                     information_schema.COLUMNS b, information_schema.COLUMNS c";
+        let error = sqlx::query(&super::with_time_limit(&format!("SELECT {heavy}")))
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(super::read_query_error(error).contains("已停止"));
+    }
+
     #[test]
     fn successful_agent_writes_invalidate_the_database_count_generation() {
         let source = include_str!("db_bridge.rs").replace("\r\n", "\n");
@@ -827,16 +895,11 @@ async fn handle_demo_request(
         "list_tables" => {
             let schema = schema_for(&rt, &database);
             drop(rt);
-            Ok(Value::Array(
+            Ok(tables_value(
+                RowLayout::from_args(&args),
                 schema
                     .into_iter()
-                    .map(|table| {
-                        serde_json::json!({
-                            "tableName": table.table_name,
-                            "tableComment": table.table_comment,
-                        })
-                    })
-                    .collect(),
+                    .map(|table| (table.table_name, table.table_comment)),
             ))
         }
         "describe_table" => {
@@ -850,30 +913,27 @@ async fn handle_demo_request(
             let limit: usize = arg_u32(&args, "limit").unwrap_or(10) as usize;
             let table = find_table(&rt, &database, &table_name)?;
             let rows = demo_rows_for_table(&rt, &table, &database, limit);
-            let references = row_references(&database, &table, &rows, None);
             drop(rt);
-            Ok(serde_json::json!({
-                "tableName": table.table_name,
-                "rows": rows,
-                "references": references,
-            }))
+            Ok(sample_value(
+                RowLayout::from_args(&args),
+                &database,
+                &table,
+                rows,
+                &[],
+            ))
         }
         "read_table_page" => {
             let table_name = table_arg(&args)?;
-            let (offset, limit) = table_page_args(&args);
             let table = find_table(&rt, &database, &table_name)?;
+            let read = TableRead::parse(&args, &table)?;
+            let table = read.scope(&table);
             let key = demo_row_key(&database, &table.table_name);
-            if matches!(rt.demo_profile, Some(DemoProfile::Stress))
-                && !rt.demo_rows.contains_key(&key)
-            {
-                let page = read_stress_demo_page(
-                    &table,
-                    "agent-table-page",
-                    &table_page_request(offset, limit),
-                );
-                let value = table_session_page_value(&database, &table, offset, limit, page);
+            let generated = matches!(rt.demo_profile, Some(DemoProfile::Stress))
+                && !rt.demo_rows.contains_key(&key);
+            if generated {
                 drop(rt);
-                return Ok(value);
+                let page = read_stress_demo_page(&table, "agent-table-page", &read.request());
+                return Ok(read.session_page_value(&database, &table, page));
             }
 
             let source_rows = rt
@@ -882,25 +942,22 @@ async fn handle_demo_request(
                 .cloned()
                 .or_else(|| demo_rows().get(&table.table_name).cloned())
                 .unwrap_or_default();
-            let start = usize::try_from(offset)
-                .unwrap_or(usize::MAX)
-                .min(source_rows.len());
-            let fetch_count = limit.saturating_add(1) as usize;
-            let end = start.saturating_add(fetch_count).min(source_rows.len());
-            let rows = source_rows[start..end].to_vec();
-            let has_more = end < source_rows.len();
-            let value = table_page_value(
+            drop(rt);
+            let total_rows = (!read.is_filtered()).then_some(source_rows.len() as u64);
+            let page = read_stress_or_materialized_page(
+                Some(&source_rows),
+                &table,
+                "agent-table-page",
+                &read.request(),
+            );
+            Ok(read.page_value(
                 &database,
                 &table,
-                offset,
-                limit,
-                rows,
-                Vec::new(),
-                has_more,
-                Some(source_rows.len() as u64),
-            );
-            drop(rt);
-            Ok(value)
+                page.rows,
+                page.null_cells,
+                page.has_more,
+                total_rows,
+            ))
         }
         "search_schema" => {
             let query = query_arg(&args)?;
@@ -935,14 +992,14 @@ async fn handle_demo_request(
                                 "reference": value_reference(&database, &table, &column.column_name, Some(&identity)),
                             }));
                             if results.len() >= limit {
-                                return Ok(Value::Array(results));
+                                return Ok(matches_value(RowLayout::from_args(&args), results));
                             }
                         }
                     }
                 }
             }
             drop(rt);
-            Ok(Value::Array(results))
+            Ok(matches_value(RowLayout::from_args(&args), results))
         }
         "get_database_profile" => {
             let table_name = optional_table_arg(&args);
@@ -977,13 +1034,13 @@ async fn handle_demo_request(
         "run_read_query" => {
             let sql = arg_str(&args, "sql")?;
             let requested_limit = arg_u32(&args, "limit")
-                .unwrap_or(MAX_AGENT_TABLE_PAGE_SIZE)
-                .clamp(1, MAX_AGENT_TABLE_PAGE_SIZE);
+                .unwrap_or(MAX_PAGE_SIZE)
+                .clamp(1, MAX_PAGE_SIZE);
             let _ = validate_read_only_sql(&sql, ReadOnlyLimit::Inject(requested_limit))?;
             drop(rt);
             Err("run_read_query is not supported in demo mode".to_string())
         }
-        "run_write_query" => {
+        "run_write_query" | "preview_write_query" | "list_ai_writes" | "undo_ai_write" => {
             drop(rt);
             Err("run_write_query is not supported in demo mode".to_string())
         }
@@ -1370,7 +1427,7 @@ fn row_key_for_table(table: &TableMeta, identity: &HashMap<String, String>) -> S
         .join("&")
 }
 
-fn row_references(
+pub(super) fn row_references(
     database: &str,
     table: &TableMeta,
     rows: &[HashMap<String, String>],
@@ -1475,12 +1532,6 @@ fn arg_u32(args: &Value, key: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("missing or invalid argument: {}", key))
 }
 
-fn arg_u64(args: &Value, key: &str) -> Result<u64, String> {
-    args.get(key)
-        .and_then(|value| value.as_u64())
-        .ok_or_else(|| format!("missing or invalid argument: {}", key))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1563,40 +1614,6 @@ mod tests {
             arg_str_alias(&args, &["query", "keyword"], "query").unwrap(),
             "level"
         );
-    }
-
-    #[test]
-    fn table_page_arguments_allow_large_offsets_and_cap_each_response() {
-        let args = serde_json::json!({ "offset": 4_500_000_000_u64, "limit": 9_999 });
-        assert_eq!(table_page_args(&args), (4_500_000_000, 1_000));
-        assert!(arg_u32(&serde_json::json!({ "limit": u64::MAX }), "limit").is_err());
-    }
-
-    #[test]
-    fn table_page_response_exposes_the_next_offset_until_every_row_is_read() {
-        let table = TableMeta {
-            primary_key_order: Vec::new(),
-            table_name: "player".into(),
-            table_comment: "玩家表".into(),
-            columns: vec![
-                ColumnMeta::with_basic("id", "bigint", "玩家ID", true, false),
-                ColumnMeta::with_basic("name", "varchar(64)", "名称", false, false),
-            ],
-        };
-        let rows = vec![
-            HashMap::from([("id".into(), "11".into()), ("name".into(), "A".into())]),
-            HashMap::from([("id".into(), "12".into()), ("name".into(), "B".into())]),
-            HashMap::from([("id".into(), "13".into()), ("name".into(), "C".into())]),
-        ];
-
-        let value = table_page_value("game_db", &table, 10, 2, rows, Vec::new(), false, Some(13));
-
-        assert_eq!(value["returnedRowCount"], 2);
-        assert_eq!(value["nextOffset"], 12);
-        assert_eq!(value["hasMore"], true);
-        assert_eq!(value["totalRows"], 13);
-        assert_eq!(value["primaryKeys"][0], "id");
-        assert!(value["consistencyWarning"].is_null());
     }
 
     #[test]

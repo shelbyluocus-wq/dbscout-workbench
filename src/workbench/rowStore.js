@@ -31,6 +31,8 @@ export class DenseRowStore {
     );
     this.generation = nonNegativeInteger(generation);
     this.identityGeneration = this.generation;
+    // Appends preserve all previous cell values and their positions.
+    this.prefixGeneration = this.generation;
     this._rowVersions = new Map();
     this._listeners = new Set();
   }
@@ -79,7 +81,7 @@ export class DenseRowStore {
       this._absoluteStart + this._rows.length,
       nonNegativeInteger(totalLength, this._totalLength),
     );
-    this._notify();
+    this._notify(true, true);
     return this;
   }
 
@@ -162,8 +164,9 @@ export class DenseRowStore {
     return () => this._listeners.delete(listener);
   }
 
-  _notify(structureChanged = true) {
+  _notify(structureChanged = true, appendOnly = false) {
     this.generation += 1;
+    if (!appendOnly) this.prefixGeneration += 1;
     if (structureChanged) this.identityGeneration += 1;
     for (const listener of this._listeners) listener(this.generation, this);
   }

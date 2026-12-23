@@ -21,7 +21,7 @@ const task = computed(() => props.flow.state.tasks[props.taskId]);
 const running = computed(() => task.value.status === "running");
 const fraction = computed(() => (props.flow.progress.taskId === props.taskId ? props.flow.progress.fraction : 0));
 const indeterminate = computed(() => fraction.value === null);
-const progressStyle = computed(() => (indeterminate.value ? {} : { transform: `scaleX(${fraction.value})` }));
+const progressStyle = computed(() => (indeterminate.value ? {} : { "--wb-dialog-progress": fraction.value }));
 const panelRef = ref(null);
 const logOpen = ref(props.logExpanded);
 const logVisible = computed(() => props.showLog && task.value.logs.length > 0
@@ -60,18 +60,17 @@ const duration = computed(() => formatReleaseDuration(task.value.finishedAt - ta
 
 <template>
   <div ref="panelRef" class="wb-rf-task-panel">
-    <p v-if="task.stale && task.status === 'idle'" class="wb-rf-task-line is-warning" role="status">
+    <p v-if="task.stale && task.status === 'idle'" class="wb-rf-notice is-warning" role="status">
       <RotateCcw :size="14" aria-hidden="true" />
       <span>{{ t('releaseFlow.task.stale') }}</span>
     </p>
-    <div v-if="running" class="wb-rf-task-running" role="status" aria-live="polite">
-      <div class="wb-rf-task-line">
+    <div v-if="running" class="wb-dialog-progress wb-rf-task-running" role="status" aria-live="polite">
+      <p>
         <strong>{{ t('releaseFlow.task.running') }}</strong>
-        <span v-if="!indeterminate" class="wb-rf-task-percent">{{ Math.round(fraction * 100) }}%</span>
-        <span class="wb-rf-muted">{{ elapsed }}</span>
-      </div>
+        <template v-if="!indeterminate"> {{ Math.round(fraction * 100) }}%</template> · {{ elapsed }}
+      </p>
       <div
-        class="wb-rf-progress"
+        class="wb-dialog-progress-line"
         :class="{ 'is-indeterminate': indeterminate }"
         role="progressbar"
         :aria-valuenow="indeterminate ? undefined : Math.round(fraction * 100)"
@@ -82,28 +81,26 @@ const duration = computed(() => formatReleaseDuration(task.value.finishedAt - ta
         <span :style="progressStyle" />
       </div>
     </div>
-    <div v-else-if="task.status === 'done'" class="wb-rf-task-line is-success" role="status">
-      <CircleCheck :size="16" aria-hidden="true" />
+    <div v-else-if="task.status === 'done'" class="wb-rf-notice is-success" role="status">
+      <CircleCheck :size="14" aria-hidden="true" />
       <div class="wb-rf-task-outcome">
         <slot name="done" :result="task.result || {}" />
       </div>
-      <span v-if="task.startedAt && task.finishedAt" class="wb-rf-task-duration">{{ duration }}</span>
+      <span v-if="task.startedAt && task.finishedAt" class="wb-rf-mark">{{ duration }}</span>
       <button
         v-if="showLog && task.logs.length"
         type="button"
-        class="wb-rf-btn is-quiet is-small wb-rf-log-toggle"
+        class="wb-dialog-text-button wb-rf-btn"
         :aria-expanded="logOpen"
         @click="logOpen = !logOpen"
       >
         {{ t(logOpen ? 'releaseFlow.task.hideLog' : 'releaseFlow.task.showLog') }}
-        <ChevronDown :size="13" aria-hidden="true" />
+        <ChevronDown :size="13" class="wb-rf-chevron" :class="{ 'is-open': logOpen }" aria-hidden="true" />
       </button>
     </div>
-    <div v-else-if="task.status === 'skipped'" class="wb-rf-task-line" role="status">
-      <span>{{ t('releaseFlow.task.skipped') }}</span>
-    </div>
+    <p v-else-if="task.status === 'skipped'" class="wb-rf-notice" role="status">{{ t('releaseFlow.task.skipped') }}</p>
     <div v-else-if="task.status === 'failed'" class="wb-rf-notice is-danger" role="alert">
-      <CircleX :size="15" aria-hidden="true" />
+      <CircleX :size="14" aria-hidden="true" />
       <div class="wb-rf-task-outcome">
         <slot name="failed" :error="task.error" :result="task.result || {}">
           <span>{{ releaseErrorText(task.error) }}</span>
@@ -111,7 +108,7 @@ const duration = computed(() => formatReleaseDuration(task.value.finishedAt - ta
       </div>
     </div>
     <div v-else-if="task.status === 'attention'" class="wb-rf-notice is-warning" role="status">
-      <TriangleAlert :size="15" aria-hidden="true" />
+      <TriangleAlert :size="14" aria-hidden="true" />
       <div class="wb-rf-task-outcome">
         <slot name="attention" :result="task.result || {}" />
       </div>

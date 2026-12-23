@@ -663,7 +663,6 @@ export const RELEASE_WORKSPACE_MESSAGES = {
   "releaseFlow.platformEditor.chooseDatabase": ["Select a database", "选择数据库", "選擇資料庫"],
   "releaseFlow.platformEditor.browse": ["Browse", "选择", "選擇"],
   "releaseFlow.platformEditor.add": ["Add platform", "新增平台", "新增平台"],
-  "releaseFlow.platformEditor.addShort": ["Add", "新增", "新增"],
   "releaseFlow.platformEditor.addHint": [
     "Inherit shared dev database, client and Cocos settings from an existing platform, then set the new platform's relay database and client path.",
     "可复用现有平台的开发库、开发客户端与打包程序，再填入新平台的中转库和客户端目录。",

@@ -25,6 +25,9 @@ export const VIRTUAL_BUFFER = 10;
 // height before the first real row is measured at runtime (touch = ~32px).
 export const SIDEBAR_TABLE_ROW_HEIGHT = 27;
 
+// Rows of the table lists in function windows; `.wb-dialog-row` in windows.css.
+export const WINDOW_ROW_HEIGHT = 30;
+
 // Adaptive column width constants
 export const ROW_INDEX_WIDTH = 38;
 export const MIN_COL_WIDTH = 70;

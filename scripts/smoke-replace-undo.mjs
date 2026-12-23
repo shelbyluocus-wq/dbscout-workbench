@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.addInitScript(() => { if (!localStorage.getItem('dbscout_language')) localStorage.setItem('dbscout_language', 'zh-CN'); });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 
 try {
@@ -17,7 +18,7 @@ try {
 
   // 整表替换
   await page.keyboard.press('Control+h');
-  const dialog = page.locator('.wb-replace-dialog');
+  const dialog = page.locator('.wb-find-replace-dialog');
   await dialog.waitFor({ timeout: 3000 });
   await dialog.locator('input').first().fill('user');
   await dialog.locator('input').nth(1).fill('撤回测试');
@@ -40,7 +41,7 @@ try {
   // 进度条可能出现得很短暂，轮询捕捉
   let progressSeen = false;
   for (let i = 0; i < 40; i += 1) {
-    if (await page.locator('.wb-history-progress').count()) { progressSeen = true; break; }
+    if (await page.locator('.wb-progress-window').count()) { progressSeen = true; break; }
     await page.waitForTimeout(25);
   }
   console.log('progress overlay seen:', progressSeen);

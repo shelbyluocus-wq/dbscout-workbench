@@ -1,6 +1,6 @@
 <script setup>
 import { t } from "../i18n/index.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   ClipboardPaste,
   Code2,
@@ -33,6 +33,9 @@ import { createHomepageTypeahead } from "../composables/useHomepageTypeahead.js"
 import { useConfirm } from "../composables/useConfirm.js";
 import { useShortcuts } from "../composables/useShortcuts.js";
 import { useTableFolderStore } from "../composables/tableFolderStore.js";
+import { useCatEyes } from "../composables/useCatEyes.js";
+import { useDatabasePortrait } from "../composables/databasePortrait.js";
+import { useWallpaper } from "../composables/useWallpaper.js";
 import { createHomepageSelectionDismissal } from "../homepageSelectionDismissal.js";
 import { highlightSearchRanges } from "../utils/searchMatch.js";
 import { connectionHasCapability } from "../utils/connectionKinds.js";
@@ -49,6 +52,7 @@ import {
 import DatabaseTableList from "./DatabaseTableList.vue";
 import { databaseDecorationIconComponent } from "./databaseDecorationIcons.js";
 import ToolbarActionIcon from "./ToolbarActionIcon.vue";
+const DatabaseIris = defineAsyncComponent(() => import("./DatabaseIris.vue"));
 import ToolbarSplitButton from "./ToolbarSplitButton.vue";
 import { useToolbarFit } from "../composables/useToolbarFit.js";
 
@@ -178,6 +182,33 @@ const databaseDecoration = computed(() => (
   getDatabaseDecoration(props.tab.connectionId, props.tab.database)
 ));
 const databaseHomeIcon = computed(() => databaseDecorationIconComponent(databaseDecoration.value?.icon));
+// With cat eyes switched on, the database's own eye stands in the header until
+// somebody picks an icon, and the inspector shows a large one (see databasePortrait.js).
+const { catEyes } = useCatEyes();
+const { appearance } = useWallpaper();
+const { present, withdraw } = useDatabasePortrait();
+const databasePlace = computed(() => `${props.tab.connectionId}\u001f${props.tab.database}`);
+watch(
+  () => (catEyes.value && props.active && props.visible && !homeLoading.value && props.tab.database ? {
+    id: `${props.tab.id}\u001f${databasePlace.value}`,
+    place: databasePlace.value,
+    name: props.tab.database,
+    title: databaseName.value,
+    tables: controller.tables.value,
+    color: databaseDecoration.value?.color || "",
+    select: selectFromPortrait,
+  } : null),
+  (portrait, previous) => {
+    if (portrait) present(portrait);
+    else if (previous) withdraw(previous.id);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => withdraw(`${props.tab.id}\u001f${databasePlace.value}`));
+function selectFromPortrait(name) {
+  selectTable(name);
+  nextTick(() => tableListRef.value?.scrollTableIntoView?.(name, { block: "nearest" }));
+}
 const databaseHomeDecorationStyle = computed(() => {
   const decoration = databaseDecoration.value;
   const textColor = databaseTextColorCss(decoration?.textColor);
@@ -967,7 +998,17 @@ defineExpose({ copySelection, pasteTables, focusSearch, refresh });
   >
     <header class="wb-dbhome-header">
       <div class="wb-dbhome-title">
-        <component :is="databaseHomeIcon" :size="18" class="wb-dbhome-title-icon" aria-hidden="true" />
+        <span v-if="catEyes && !databaseDecoration?.icon" class="wb-dbhome-title-eye">
+          <DatabaseIris
+            :place="databasePlace"
+            :name="tab.database || ''"
+            :tables="controller.tables.value"
+            :color="databaseDecoration?.color || ''"
+            :dark="appearance === 'dark'"
+            :size="28"
+          />
+        </span>
+        <component :is="databaseHomeIcon" v-else :size="20" class="wb-dbhome-title-icon" aria-hidden="true" />
         <div>
           <h2 :title="databaseTitle">{{ databaseName }}</h2>
           <p v-if="homeLoading">{{ t('m_133b5069fbfb') }}</p>

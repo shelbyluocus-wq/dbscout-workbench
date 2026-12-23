@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
   <pre
     v-if="lines.length"
     ref="logRef"
-    class="wb-rf-log"
+    class="wb-dialog-code wb-rf-log"
     tabindex="0"
     :aria-label="label || t('releaseFlow.log.label')"
     @scroll.passive="onScroll"

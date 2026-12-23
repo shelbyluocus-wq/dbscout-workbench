@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 import { t } from "../i18n/index.js";
 import { useEscClose } from "../composables/useEscClose.js";
+import DialogHeader from "./DialogHeader.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -68,36 +69,33 @@ function submit() {
 
 <template>
   <div v-if="open" class="wb-dialog-overlay" @mousedown.self="emit('close')">
-    <form ref="dialogRef" class="wb-dialog wb-ops-modal-md" role="dialog" aria-modal="true" :aria-label="t('redis.createTitle')" tabindex="-1" @submit.prevent="submit">
-      <header class="wb-dialog-header">
-        <strong>{{ t("redis.createTitle") }}</strong>
-        <button type="button" class="wb-dialog-close" @click="emit('close')">×</button>
-      </header>
+    <form ref="dialogRef" class="wb-dialog is-stacked wb-ops-modal-md" role="dialog" aria-modal="true" :aria-label="t('redis.createTitle')" tabindex="-1" @submit.prevent="submit">
+      <DialogHeader :title="t('redis.createTitle')" @close="emit('close')" />
 
-      <label class="wb-dialog-field">
+      <label class="wb-dialog-field is-above">
         <span>{{ t("redis.createKeyName") }}</span>
         <input v-model="keyName" class="wb-ops-mono-input" :placeholder="t('redis.createKeyPlaceholder')" autofocus />
       </label>
 
       <div class="wb-dialog-field-row">
-        <label class="wb-dialog-field wb-dialog-field-grow">
+        <label class="wb-dialog-field is-above wb-dialog-field-grow">
           <span>{{ t("redis.createType") }}</span>
           <select v-model="type" @change="onTypeChange">
             <option v-for="item in TYPE_OPTIONS" :key="item" :value="item">{{ item }}</option>
           </select>
         </label>
-        <label class="wb-dialog-field wb-dialog-field-port">
+        <label class="wb-dialog-field is-above wb-dialog-field-grow">
           <span>{{ t("redis.createTtl") }}</span>
           <input v-model="ttl" class="wb-ops-mono-input" />
         </label>
       </div>
 
-      <label class="wb-dialog-field">
+      <label class="wb-dialog-field is-above">
         <span>{{ t("redis.createValue") }}</span>
         <textarea v-model="valueText" class="wb-dialog-key-textarea" rows="8" spellcheck="false"></textarea>
       </label>
 
-      <p v-if="error" class="wb-dialog-error">{{ error }}</p>
+      <p v-if="error" class="wb-dialog-hint is-problem" role="alert">{{ error }}</p>
 
       <footer class="wb-dialog-actions">
         <button type="button" @click="emit('close')">{{ t("redis.cancel") }}</button>

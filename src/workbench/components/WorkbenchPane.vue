@@ -37,6 +37,7 @@ import { useUndo } from "../composables/useUndo.js";
 import { useVirtualGrid } from "../composables/useVirtualGrid.js";
 import { useFreezePanes } from "../composables/useFreezePanes.js";
 import { applyResolvedFreeze } from "../utils/freezeSelection.js";
+import { useCatEyes } from "../composables/useCatEyes.js";
 import { useConfirm } from "../composables/useConfirm.js";
 import { useShortcuts } from "../composables/useShortcuts.js";
 import { isTauriRuntime } from "../utils/tauriBridge.js";
@@ -48,6 +49,7 @@ import DataGrid from "./DataGrid.vue";
 import TableDesignEditor from "./TableDesignEditor.vue";
 import CellDetailPanel from "./CellDetailPanel.vue";
 import DatabaseHome from "./DatabaseHome.vue";
+const SleepingEye = defineAsyncComponent(() => import("./SleepingEye.vue"));
 const SqlQueryWorkspace = defineAsyncComponent(() => import("./SqlQueryWorkspace.vue"));
 const SqlQueryLibrary = defineAsyncComponent(() => import("./SqlQueryLibrary.vue"));
 const TableFolderPage = defineAsyncComponent(() => import("./TableFolderPage.vue"));
@@ -88,6 +90,7 @@ const props = defineProps({
   leftEdge: { type: Boolean, default: true },
   rightEdge: { type: Boolean, default: true },
   topEdge: { type: Boolean, default: true },
+  bottomEdge: { type: Boolean, default: true },
 });
 
 const emit = defineEmits([
@@ -213,6 +216,7 @@ const homeEngineKind = computed(() => engineKindFor(paneHomeTab.value?.connectio
 const busy = computed(() => Boolean(props.appState?.busy?.value ?? props.appState?.busy));
 const statusText = props.appState.statusText;
 const { confirm: confirmDialog } = useConfirm();
+const { catEyes } = useCatEyes();
 const shortcutHelper = useShortcuts(props.invokeWorkbench);
 const SPLIT_MENU_WIDTH = 104;
 const splitMenuOpen = ref(false);
@@ -2136,6 +2140,7 @@ onMounted(() => emitPaneState());
         'is-left-edge-pane': leftEdge,
         'is-right-edge-pane': rightEdge,
         'is-top-edge-pane': topEdge,
+        'is-bottom-edge-pane': bottomEdge,
       }"
       data-tauri-drag-region
     >
@@ -2390,7 +2395,8 @@ onMounted(() => emitPaneState());
         </button>
       </div>
       <div class="wb-empty-content">
-        <svg class="wb-empty-icon" viewBox="0 0 48 48" aria-hidden="true">
+        <SleepingEye v-if="catEyes" />
+        <svg v-else class="wb-empty-icon" viewBox="0 0 48 48" aria-hidden="true">
           <rect x="6" y="8" width="36" height="32" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
           <line x1="6" y1="16" x2="42" y2="16" stroke="currentColor" stroke-width="2"/>
           <line x1="14" y1="24" x2="34" y2="24" stroke="currentColor" stroke-width="1.5" opacity="0.5"/>

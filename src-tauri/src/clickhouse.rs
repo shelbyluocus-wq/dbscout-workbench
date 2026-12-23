@@ -541,13 +541,17 @@ fn clickhouse_column_order_terms(column: &ColumnMeta, descending: bool) -> Strin
     )
 }
 
-fn default_primary_key_order_sql(table: &TableMeta) -> String {
-    let terms = table
+fn primary_key_order_terms(table: &TableMeta, descending: bool) -> Vec<String> {
+    table
         .columns
         .iter()
         .filter(|column| column.is_primary_key)
-        .map(|column| clickhouse_column_order_terms(column, false))
-        .collect::<Vec<_>>();
+        .map(|column| clickhouse_column_order_terms(column, descending))
+        .collect()
+}
+
+fn default_primary_key_order_sql(table: &TableMeta) -> String {
+    let terms = primary_key_order_terms(table, false);
     if terms.is_empty() {
         String::new()
     } else {
@@ -557,6 +561,11 @@ fn default_primary_key_order_sql(table: &TableMeta) -> String {
 
 fn page_order_sql(table: &TableMeta, sort: Option<&crate::types::TablePageSort>) -> String {
     match sort.filter(|sort| !sort.column_name.trim().is_empty()) {
+        Some(sort) if sort.stable => {
+            let mut terms = vec![requested_sort_order_sql(table, sort)];
+            terms.extend(primary_key_order_terms(table, sort.descending));
+            terms.join(", ")
+        }
         Some(sort) => requested_sort_order_sql(table, sort),
         None => default_primary_key_order_sql(table),
     }
@@ -906,6 +915,7 @@ mod tests {
             sort: Some(TablePageSort {
                 column_name: "event_id".into(),
                 descending: true,
+                stable: false,
             }),
         };
 
@@ -944,6 +954,7 @@ mod tests {
             sort: Some(TablePageSort {
                 column_name: "user_name".into(),
                 descending: false,
+                stable: false,
             }),
         };
 
@@ -968,6 +979,7 @@ mod tests {
         let sort = TablePageSort {
             column_name: "event_id".into(),
             descending: true,
+            stable: false,
         };
 
         let sql = super::build_search_scan_sql("analytics", &table, 384, 128, Some(&sort));

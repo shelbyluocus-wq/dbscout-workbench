@@ -3,6 +3,7 @@ import { t } from "../i18n/index.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useEscClose } from "../composables/useEscClose.js";
 import { DEFAULT_CHARSET_OPTIONS } from "../utils/tableDesign.js";
+import DialogHeader from "./DialogHeader.vue";
 import WorkbenchSelect from "./WorkbenchSelect.vue";
 
 const props = defineProps({
@@ -180,28 +181,26 @@ async function submit() {
   <div v-if="open" class="wb-dialog-overlay">
     <form
       ref="dialogRef"
-      class="wb-dialog wb-db-manage-dialog"
+      class="wb-dialog is-stacked wb-db-manage-dialog"
       role="dialog"
       aria-modal="true"
       :aria-label="isCreate ? t('databaseManage.createTitle') : isEdit ? t('databaseManage.editTitle') : t('databaseManage.dropTitle')"
       tabindex="-1"
       @submit.prevent="submit"
     >
-      <header class="wb-dialog-header">
-        <strong>{{ isCreate ? t('databaseManage.createTitle') : isEdit ? t('databaseManage.editTitle') : t('databaseManage.dropTitle') }}</strong>
-        <button type="button" class="wb-dialog-close" :disabled="busy" @click="emit('close')">×</button>
-      </header>
-
-      <p class="wb-db-manage-scope">
-        {{ connectionLabel || connectionId }}<template v-if="!isCreate && database"> · {{ database }}</template>
-      </p>
+      <DialogHeader
+        :title="isCreate ? t('databaseManage.createTitle') : isEdit ? t('databaseManage.editTitle') : t('databaseManage.dropTitle')"
+        :caption="[connectionLabel || connectionId, isCreate ? '' : database].filter(Boolean).join(' · ')"
+        :busy="busy"
+        @close="emit('close')"
+      />
 
       <template v-if="isDrop">
-        <div class="wb-db-manage-danger-box" role="alert">
+        <div class="wb-dialog-outcome is-problem" role="alert">
           <strong>{{ t('databaseManage.dropWarningTitle') }}</strong>
           <p>{{ t('databaseManage.dropWarningBody', { database }) }}</p>
         </div>
-        <label class="wb-dialog-field">
+        <label class="wb-dialog-field is-above">
           <span>{{ t('databaseManage.dropConfirmLabel', { database }) }}</span>
           <input
             ref="confirmInputRef"
@@ -214,7 +213,7 @@ async function submit() {
         </label>
       </template>
 
-      <template v-else>
+      <div v-else class="wb-dialog-form">
         <label class="wb-dialog-field">
           <span>{{ t('databaseManage.nameLabel') }}</span>
           <input
@@ -252,11 +251,11 @@ async function submit() {
             :monospace="true"
           />
         </div>
-      </template>
+      </div>
 
       <div class="wb-db-manage-preview">
-        <span>{{ t('databaseManage.sqlPreview') }}</span>
-        <code>{{ sqlPreview }}</code>
+        <span class="wb-dialog-label">{{ t('databaseManage.sqlPreview') }}</span>
+        <pre class="wb-dialog-code">{{ sqlPreview }}</pre>
       </div>
 
       <p v-if="error" class="wb-dialog-error" role="alert">{{ error }}</p>
