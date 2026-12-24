@@ -209,6 +209,7 @@ pub(crate) async fn release_connection_resources(
     state: &State<'_, AppState>,
     connection_id: String,
     mongodb_url: Option<String>,
+    detached_pools: Vec<MySqlPool>,
     reason: &str,
 ) {
     if let Some(url) = mongodb_url {
@@ -222,7 +223,9 @@ pub(crate) async fn release_connection_resources(
         .table_counts
         .close_connection_pools(&connection_id)
         .await;
-    state.resources.close_connection(&connection_id).await;
+    for pool in detached_pools {
+        pool.close().await;
+    }
     let _ = app.emit(
         TABLE_SESSIONS_INVALIDATED_EVENT,
         TableSessionsInvalidatedPayload {
@@ -281,20 +284,23 @@ pub async fn close_connection(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let detached = {
+    let (mongodb_url, pools) = {
         let mut rt = state.runtime.lock().await;
-        detach_for_close(&mut rt, &connection_id)?
+        let Some(mongodb_url) = detach_for_close(&mut rt, &connection_id)? else {
+            return Ok(());
+        };
+        let pools = state.resources.detach_connection(&connection_id).await;
+        (mongodb_url, pools)
     };
-    if let Some(mongodb_url) = detached {
-        release_connection_resources(
-            &app,
-            &state,
-            connection_id,
-            mongodb_url,
-            "connection-closed",
-        )
-        .await;
-    }
+    release_connection_resources(
+        &app,
+        &state,
+        connection_id,
+        mongodb_url,
+        pools,
+        "connection-closed",
+    )
+    .await;
     Ok(())
 }
 
@@ -517,7 +523,7 @@ pub async fn update_connection_credentials(
         }
     };
 
-    let old_mongo_url = {
+    let (old_mongo_url, old_pools) = {
         let mut rt = state.runtime.lock().await;
         if let Some(closed) = rt.closed_connections.remove(&connection_id) {
             rt.connections.insert(connection_id.clone(), closed);
@@ -544,7 +550,8 @@ pub async fn update_connection_credentials(
         connection.ops_options = options.clone();
         rt.pending_connections.insert(connection_id.clone());
         rt.sessions.invalidate_connection(&connection_id);
-        previous_mongo
+        let pools = state.resources.detach_connection(&connection_id).await;
+        (previous_mongo, pools)
     };
 
     release_connection_resources(
@@ -552,6 +559,7 @@ pub async fn update_connection_credentials(
         &state,
         connection_id.clone(),
         old_mongo_url,
+        old_pools,
         "connection-reconnected",
     )
     .await;

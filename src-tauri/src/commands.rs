@@ -15,9 +15,9 @@ use crate::gm_backup;
 use crate::mongodb;
 use crate::db::{
     connect_database, connect_table_count_database, escape_ident, list_tables_from_db,
-    observe_tables_from_db, read_db_page_with_perf_in_database,
-    read_db_search_scan_page_with_perf, read_db_table_count_with_perf, read_schemas_for_tables,
-    read_table_design, search_value_matches_in_database, test_database_connection,
+    observe_tables_from_db, read_db_search_scan_page_with_perf, read_db_table_count_with_perf,
+    read_schemas_for_tables, read_table_design, search_value_matches_in_database,
+    test_database_connection,
 };
 use crate::demo::{
     count_stress_or_materialized_rows, materialize_stress_rows, read_stress_or_materialized_page,
@@ -94,7 +94,7 @@ pub fn spawn_table_session_janitor(app: AppHandle) {
 const TABLE_COUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 const TABLE_SEARCH_SCAN_PAGE_SIZE: u32 = crate::table_search::FIRST_SCAN_ROWS;
 const TABLE_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-const FOREGROUND_DB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const FOREGROUND_DB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const BACKGROUND_SCHEMA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SEARCH_VALUES_SCHEDULE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -4046,20 +4046,15 @@ pub async fn open_table_session(
         )
         .await
     } else if let Some(pool) = pool {
-        run_pool_work(
-            &state.work_scheduler,
+        crate::mysql_page::read_mysql_page(
+            &pool,
             &page_pool_key,
-            WorkClass::Foreground,
-            FOREGROUND_DB_TIMEOUT,
-            read_db_page_with_perf_in_database(
-                &pool,
-                &database,
-                table,
-                &session_id,
-                &request,
-                &state.perf,
-                &perf_context,
-            ),
+            table,
+            &session_id,
+            &request,
+            None,
+            &perf_context,
+            &state,
         )
         .await
     } else if let Some(selection) = demo_profile.and_then(DemoProfile::performance_selection) {
@@ -4159,20 +4154,15 @@ pub async fn fetch_table_page(
         )
         .await
     } else if let Some(pool) = pool {
-        run_pool_work(
-            &state.work_scheduler,
+        crate::mysql_page::read_mysql_page(
+            &pool,
             &page_pool_key,
-            WorkClass::Foreground,
-            FOREGROUND_DB_TIMEOUT,
-            crate::db::read_db_page_inner(
-                &pool,
-                table,
-                &session_id,
-                &request,
-                Some(&session.database),
-                after_primary_key.as_ref(),
-                Some((&state.perf, &perf_context)),
-            ),
+            table,
+            &session_id,
+            &request,
+            after_primary_key.as_ref(),
+            &perf_context,
+            &state,
         )
         .await
     } else if let Some(selection) = demo_profile.and_then(DemoProfile::performance_selection) {
@@ -9772,7 +9762,7 @@ pub async fn remove_connection(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let mongo_url = {
+    let (mongo_url, pools) = {
         let mut rt = state.runtime.lock().await;
         let connection = rt
             .connections
@@ -9782,13 +9772,15 @@ pub async fn remove_connection(
         rt.pending_connections.remove(&connection_id);
         rt.sessions.invalidate_connection(&connection_id);
         connection_lifecycle::reselect_after_detach(&mut rt, &connection_id);
-        connection.mongodb_url
+        let pools = state.resources.detach_connection(&connection_id).await;
+        (connection.mongodb_url, pools)
     };
     connection_lifecycle::release_connection_resources(
         &app,
         &state,
         connection_id,
         mongo_url,
+        pools,
         "connection-removed",
     )
     .await;

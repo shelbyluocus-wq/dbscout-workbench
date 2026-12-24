@@ -1830,28 +1830,13 @@ pub async fn read_db_page_in_database(
     session_id: &str,
     request: &TablePageRequest,
 ) -> Result<TableSessionPage, String> {
-    read_db_page_inner(pool, table, session_id, request, Some(database), None, None).await
-}
-
-pub async fn read_db_page_with_perf_in_database(
-    pool: &MySqlPool,
-    database: &str,
-    table: &TableMeta,
-    session_id: &str,
-    request: &TablePageRequest,
-    recorder: &PerformanceRecorder,
-    context: &PerfContext,
-) -> Result<TableSessionPage, String> {
-    read_db_page_inner(
-        pool,
-        table,
-        session_id,
-        request,
-        Some(database),
-        None,
-        Some((recorder, context)),
-    )
-    .await
+    let connection = pool
+        .acquire()
+        .await
+        .map_err(|error| format!("读取数据失败: {error}"))?;
+    read_db_page_inner(connection, table, session_id, request, Some(database), None, None)
+        .await
+        .map_err(|error| format!("读取数据失败: {error}"))
 }
 
 pub(crate) fn build_table_count_sql(
@@ -2160,14 +2145,14 @@ fn page_seek(
 }
 
 pub(crate) async fn read_db_page_inner(
-    pool: &MySqlPool,
+    mut connection: sqlx::pool::PoolConnection<sqlx::MySql>,
     table: &TableMeta,
     session_id: &str,
     request: &TablePageRequest,
     database: Option<&str>,
     anchor: Option<&PageAnchor>,
     perf: Option<(&PerformanceRecorder, &PerfContext)>,
-) -> Result<TableSessionPage, String> {
+) -> Result<TableSessionPage, sqlx::Error> {
     let (page, page_size) = normalize_page_request(request);
     let offset = normalize_page_offset(request, page, page_size);
     let select_columns = table
@@ -2223,7 +2208,8 @@ pub(crate) async fn read_db_page_inner(
             || PerfEventDetails::stage(PerfStage::Query),
         )
     });
-    let query_result = query.fetch_all(pool).await;
+    let query_result = query.fetch_all(&mut *connection).await;
+    drop(connection);
     if let Some(span) = query_span {
         span.finish(
             if query_result.is_ok() {
@@ -2234,7 +2220,7 @@ pub(crate) async fn read_db_page_inner(
             PerfEventDetails::default,
         );
     }
-    let raw_rows = query_result.map_err(|error| format!("读取数据失败: {error}"))?;
+    let raw_rows = query_result?;
     let row_count = raw_rows.len() as u64;
     let conversion_span = perf.and_then(|(recorder, context)| {
         recorder.begin_span(
@@ -2924,8 +2910,10 @@ mod tests {
                     .unwrap();
                 pool.close().await;
                 for row in plans.into_iter().flat_map(Result::unwrap) {
-                    let extra =
-                        mysql_text::string(&row, row.len() - 1).expect("EXPLAIN Extra text");
+                    // MySQL 8.4 returns NULL when this plan row has no extra notes.
+                    let extra = mysql_text::optional_string(&row, row.len() - 1)
+                        .expect("EXPLAIN Extra text")
+                        .unwrap_or_default();
                     assert!(
                         !extra.contains("Scanned all databases"),
                         "opening one table must not scan other databases: {extra}"

@@ -27,6 +27,7 @@ mod macos_appearance;
 mod ddl;
 mod demo;
 mod mysql_column_types;
+mod mysql_page;
 mod mysql_text;
 mod mysql_value;
 mod natural_sort;
