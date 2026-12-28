@@ -36,6 +36,8 @@ const DISCOVERY_FILE_NAME: &str = "control-endpoint.json";
 const CONFIG_FILE_NAME: &str = "control-config.json";
 const CONTROL_PROTOCOL_VERSION: u32 = 1;
 const UI_ACTION_TIMEOUT: Duration = Duration::from_secs(30);
+const READ_DB_TOOL_TIMEOUT: Duration = Duration::from_secs(90);
+const EXPORT_TABLE_TIMEOUT: Duration = Duration::from_secs(180);
 const FRONTEND_READY_TIMEOUT: Duration = Duration::from_secs(45);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_IMPORT_ROWS: usize = 50_000;
@@ -194,6 +196,7 @@ pub struct ControlServerState {
     permissions: RwLock<McpPermissions>,
     ui_ready: AtomicBool,
     active_clients: AtomicUsize,
+    activity: ActivityTracker,
     endpoint: RwLock<Option<EndpointInfo>>,
     ui_context: RwLock<Value>,
     queued_ui_actions: Mutex<Vec<Value>>,
@@ -209,6 +212,7 @@ impl Default for ControlServerState {
             permissions: RwLock::new(McpPermissions::default()),
             ui_ready: AtomicBool::new(false),
             active_clients: AtomicUsize::new(0),
+            activity: ActivityTracker::default(),
             endpoint: RwLock::new(None),
             ui_context: RwLock::new(serde_json::json!({})),
             queued_ui_actions: Mutex::new(Vec::new()),
@@ -309,10 +313,156 @@ fn required_permission(request: &ControlRequest) -> Option<McpPermission> {
 /// Hello is not activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum ControlActivityKind {
+pub enum ControlActivityKind {
     Read,
     Ui,
     Write,
+}
+
+impl ControlActivityKind {
+    fn rank(self) -> u8 {
+        match self {
+            ControlActivityKind::Read => 1,
+            ControlActivityKind::Ui => 2,
+            ControlActivityKind::Write => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlActivitySnapshot {
+    pub seq: u64,
+    pub active_count: usize,
+    pub active_kind: Option<ControlActivityKind>,
+}
+
+#[derive(Default)]
+struct ActivityTrackerInner {
+    next_id: u64,
+    seq: u64,
+    in_flight: HashMap<u64, ControlActivityKind>,
+}
+
+#[derive(Default)]
+struct ActivityTracker {
+    inner: std::sync::Mutex<ActivityTrackerInner>,
+}
+
+impl ActivityTracker {
+    fn strongest_kind(
+        in_flight: &HashMap<u64, ControlActivityKind>,
+    ) -> Option<ControlActivityKind> {
+        in_flight.values().copied().max_by_key(|kind| kind.rank())
+    }
+
+    fn begin(&self, kind: ControlActivityKind) -> (u64, ControlActivitySnapshot) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.next_id += 1;
+        inner.seq += 1;
+        let id = inner.next_id;
+        inner.in_flight.insert(id, kind);
+        let snapshot = ControlActivitySnapshot {
+            seq: inner.seq,
+            active_count: inner.in_flight.len(),
+            active_kind: Self::strongest_kind(&inner.in_flight),
+        };
+        (id, snapshot)
+    }
+
+    fn end(&self, id: u64) -> Option<ControlActivitySnapshot> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.in_flight.remove(&id)?;
+        inner.seq += 1;
+        Some(ControlActivitySnapshot {
+            seq: inner.seq,
+            active_count: inner.in_flight.len(),
+            active_kind: Self::strongest_kind(&inner.in_flight),
+        })
+    }
+
+    fn snapshot(&self) -> ControlActivitySnapshot {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ControlActivitySnapshot {
+            seq: inner.seq,
+            active_count: inner.in_flight.len(),
+            active_kind: Self::strongest_kind(&inner.in_flight),
+        }
+    }
+}
+
+fn activity_event_payload(
+    phase: &str,
+    kind: ControlActivityKind,
+    id: u64,
+    snapshot: &ControlActivitySnapshot,
+) -> Value {
+    serde_json::json!({
+        "phase": phase,
+        "kind": kind,
+        "id": format!("activity-{id}"),
+        "seq": snapshot.seq,
+        "activeCount": snapshot.active_count,
+        "activeKind": snapshot.active_kind,
+    })
+}
+
+struct ActivityGuard {
+    app: AppHandle,
+    id: u64,
+    kind: ControlActivityKind,
+}
+
+impl ActivityGuard {
+    fn start(app: &AppHandle, kind: ControlActivityKind) -> Self {
+        let (id, snapshot) = app.state::<ControlServerState>().activity.begin(kind);
+        let _ = app.emit(
+            "control-activity",
+            activity_event_payload("start", kind, id, &snapshot),
+        );
+        Self {
+            app: app.clone(),
+            id,
+            kind,
+        }
+    }
+}
+
+impl Drop for ActivityGuard {
+    fn drop(&mut self) {
+        if let Some(snapshot) = self
+            .app
+            .state::<ControlServerState>()
+            .activity
+            .end(self.id)
+        {
+            let _ = self.app.emit(
+                "control-activity",
+                activity_event_payload("end", self.kind, self.id, &snapshot),
+            );
+        }
+    }
+}
+
+fn read_request_timeout(request: &ControlRequest) -> Option<Duration> {
+    match request {
+        ControlRequest::DbTool { func, .. }
+            if lane_of(request) == Lane::Read || func == "preview_write_query" =>
+        {
+            Some(READ_DB_TOOL_TIMEOUT)
+        }
+        ControlRequest::ExportTable { .. } => Some(EXPORT_TABLE_TIMEOUT),
+        _ => None,
+    }
 }
 
 /// Statements that must run in the order they were sent, and the refresh that
@@ -808,27 +958,33 @@ async fn dispatch(app: &AppHandle, request: ControlRequest) -> Value {
             );
         }
     }
+    if let ControlRequest::DbTool { id, func, .. } = &request {
+        if !is_allowed_db_tool(func) {
+            return response_err(id, &format!("拒绝执行:{func} 不在工具白名单内"));
+        }
+    }
     if request_needs_frontend_ready(&request) {
         if let Err(error) = wait_for_frontend_ready(app).await {
             return response_err(request_id(&request), &error);
         }
     }
-    let activity = activity_kind(&request);
-    let activity_id = request_id(&request).to_string();
-    if let Some(kind) = activity {
-        let _ = app.emit(
-            "control-activity",
-            serde_json::json!({ "phase": "start", "kind": kind, "id": activity_id }),
-        );
-    }
-    let response = match request {
+    let request_timeout = read_request_timeout(&request);
+    let _activity_guard = activity_kind(&request).map(|kind| ActivityGuard::start(app, kind));
+    match request {
         // A repeated hello after authentication is harmless; acknowledge it.
         ControlRequest::Hello { .. } => serde_json::json!({ "ok": true }),
         ControlRequest::DbTool { id, func, args } => {
-            if !is_allowed_db_tool(&func) {
-                return response_err(&id, &format!("拒绝执行:{func} 不在工具白名单内"));
-            }
-            match run_db_tool(app, &func, args).await {
+            let outcome = match request_timeout {
+                Some(limit) => match timeout(limit, run_db_tool(app, &func, args)).await {
+                    Ok(result) => result,
+                    Err(_) => Err(format!(
+                        "读取操作超时（超过 {} 秒），已停止：{func}",
+                        limit.as_secs()
+                    )),
+                },
+                None => run_db_tool(app, &func, args).await,
+            };
+            match outcome {
                 Ok(data) => response_ok(&id, data),
                 Err(error) => response_err(&id, &error),
             }
@@ -850,22 +1006,27 @@ async fn dispatch(app: &AppHandle, request: ControlRequest) -> Value {
             connections.sort_by(|a, b| a.id.cmp(&b.id));
             response_ok(&id, Value::Array(connections.into_iter().map(connection_summary).collect()))
         }
-        ControlRequest::ExportTable { id, args } => match export_table_xlsx(app, args).await {
-            Ok(data) => response_ok(&id, data),
-            Err(error) => response_err(&id, &error),
-        },
+        ControlRequest::ExportTable { id, args } => {
+            let outcome = match request_timeout {
+                Some(limit) => match timeout(limit, export_table_xlsx(app, args)).await {
+                    Ok(result) => result,
+                    Err(_) => Err(format!(
+                        "导出操作超时（超过 {} 秒），已停止",
+                        limit.as_secs()
+                    )),
+                },
+                None => export_table_xlsx(app, args).await,
+            };
+            match outcome {
+                Ok(data) => response_ok(&id, data),
+                Err(error) => response_err(&id, &error),
+            }
+        }
         ControlRequest::ImportTable { id, args } => match import_table_xlsx(app, args).await {
             Ok(data) => response_ok(&id, data),
             Err(error) => response_err(&id, &error),
         },
-    };
-    if let Some(kind) = activity {
-        let _ = app.emit(
-            "control-activity",
-            serde_json::json!({ "phase": "end", "kind": kind, "id": activity_id }),
-        );
     }
-    response
 }
 
 async fn selected_runtime_context(app: &AppHandle) -> (String, String) {
@@ -1430,6 +1591,13 @@ async fn external_mcp_status(
 }
 
 #[tauri::command]
+pub fn get_control_activity(
+    state: State<'_, ControlServerState>,
+) -> ControlActivitySnapshot {
+    state.activity.snapshot()
+}
+
+#[tauri::command]
 pub async fn get_external_mcp_status(
     app: AppHandle,
     state: State<'_, ControlServerState>,
@@ -1869,6 +2037,144 @@ mod tests {
         assert_eq!(lane_of(&ui_action("refresh_table")), Lane::Write);
         assert_eq!(activity_kind(&db_tool("preview_write_query")), Some(ControlActivityKind::Read));
         assert_eq!(required_permission(&db_tool("preview_write_query")), Some(McpPermission::WriteData));
+    }
+
+    #[test]
+    fn activity_tracker_tracks_concurrent_requests_and_returns_to_idle() {
+        let tracker = ActivityTracker::default();
+        assert_eq!(
+            tracker.snapshot(),
+            ControlActivitySnapshot {
+                seq: 0,
+                active_count: 0,
+                active_kind: None,
+            }
+        );
+
+        let (read_id, start_read) = tracker.begin(ControlActivityKind::Read);
+        assert_eq!(start_read.seq, 1);
+        assert_eq!(start_read.active_count, 1);
+        assert_eq!(start_read.active_kind, Some(ControlActivityKind::Read));
+
+        let start_payload =
+            activity_event_payload("start", ControlActivityKind::Read, read_id, &start_read);
+        assert_eq!(start_payload["phase"], "start");
+        assert_eq!(start_payload["kind"], "read");
+        assert_eq!(start_payload["id"], format!("activity-{read_id}"));
+        assert_eq!(start_payload["seq"], 1);
+        assert_eq!(start_payload["activeCount"], 1);
+        assert_eq!(start_payload["activeKind"], "read");
+
+        let (write_id, start_write) = tracker.begin(ControlActivityKind::Write);
+        assert_ne!(read_id, write_id);
+        assert_eq!(start_write.seq, 2);
+        assert_eq!(start_write.active_count, 2);
+        assert_eq!(start_write.active_kind, Some(ControlActivityKind::Write));
+
+        let (ui_id, start_ui) = tracker.begin(ControlActivityKind::Ui);
+        assert_eq!(start_ui.seq, 3);
+        assert_eq!(start_ui.active_count, 3);
+        assert_eq!(start_ui.active_kind, Some(ControlActivityKind::Write));
+
+        let end_write = tracker.end(write_id).unwrap();
+        assert_eq!(end_write.seq, 4);
+        assert_eq!(end_write.active_count, 2);
+        assert_eq!(end_write.active_kind, Some(ControlActivityKind::Ui));
+        // Ending the same id twice is a no-op.
+        assert_eq!(tracker.end(write_id), None);
+
+        let end_ui = tracker.end(ui_id).unwrap();
+        assert_eq!(end_ui.seq, 5);
+        assert_eq!(end_ui.active_count, 1);
+        assert_eq!(end_ui.active_kind, Some(ControlActivityKind::Read));
+
+        let end_read = tracker.end(read_id).unwrap();
+        assert_eq!(end_read.seq, 6);
+        assert_eq!(end_read.active_count, 0);
+        assert_eq!(end_read.active_kind, None);
+
+        let end_payload =
+            activity_event_payload("end", ControlActivityKind::Read, read_id, &end_read);
+        assert_eq!(end_payload["activeCount"], 0);
+        assert!(end_payload["activeKind"].is_null());
+    }
+
+    #[test]
+    fn activity_tracker_drop_cleans_up_on_early_return_and_panic() {
+        struct TrackerScope<'a> {
+            tracker: &'a ActivityTracker,
+            id: u64,
+        }
+        impl Drop for TrackerScope<'_> {
+            fn drop(&mut self) {
+                let _ = self.tracker.end(self.id);
+            }
+        }
+
+        let tracker = ActivityTracker::default();
+        let early_return = || {
+            let (id, _) = tracker.begin(ControlActivityKind::Read);
+            let _scope = TrackerScope {
+                tracker: &tracker,
+                id,
+            };
+            Err::<(), _>("early exit")
+        };
+        assert!(early_return().is_err());
+        assert_eq!(tracker.snapshot().active_count, 0);
+        assert_eq!(tracker.snapshot().active_kind, None);
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (id, _) = tracker.begin(ControlActivityKind::Read);
+            let _scope = TrackerScope {
+                tracker: &tracker,
+                id,
+            };
+            panic!("boom");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(tracker.snapshot().active_count, 0);
+        assert_eq!(tracker.snapshot().active_kind, None);
+    }
+
+    #[test]
+    fn read_request_timeout_bounds_reads_and_exports_without_aborting_writes() {
+        for func in [
+            "list_tables",
+            "read_table_page",
+            "run_read_query",
+            "search_values",
+            "get_database_profile",
+            "preview_write_query",
+        ] {
+            assert_eq!(
+                read_request_timeout(&db_tool(func)),
+                Some(READ_DB_TOOL_TIMEOUT),
+                "{func}"
+            );
+        }
+        let export = parse_control_request(r#"{"op":"export_table","id":"1","args":{}}"#).unwrap();
+        assert_eq!(read_request_timeout(&export), Some(EXPORT_TABLE_TIMEOUT));
+
+        for func in [
+            "run_write_query",
+            "undo_ai_write",
+            "apply_table_design_change",
+            "create_table",
+            "copy_tables",
+            "rename_table",
+            "drop_tables",
+            "apply_relation_rule",
+        ] {
+            assert_eq!(read_request_timeout(&db_tool(func)), None, "{func}");
+        }
+        let import = parse_control_request(r#"{"op":"import_table","id":"1","args":{}}"#).unwrap();
+        assert_eq!(read_request_timeout(&import), None);
+        assert_eq!(read_request_timeout(&ui_action("open_table")), None);
+        assert_eq!(
+            read_request_timeout(&parse_control_request(r#"{"op":"get_context","id":"1"}"#).unwrap()),
+            None
+        );
     }
 
     #[test]

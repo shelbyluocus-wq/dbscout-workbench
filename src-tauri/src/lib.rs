@@ -400,6 +400,7 @@ pub fn run() {
             sql_history::save_sql_favorite,
             sql_history::delete_sql_history,
             sql_history::clear_sql_history,
+            control_server::get_control_activity,
             control_server::get_external_mcp_status,
             control_server::set_external_mcp_enabled,
             control_server::set_external_mcp_permissions,

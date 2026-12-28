@@ -64,10 +64,29 @@ const perfRows = new Map();
 const mockTableSearchJobs = new Map();
 const mockDatabaseProps = new Map();
 let mockAgentContext = { connectionId: "demo", database: "game_db", activeTableName: "player" };
+let mockActivitySeq = 0;
+let mockActivityIdSeq = 0;
+const mockActiveActivities = new Map();
+const MOCK_ACTIVITY_RANK = { write: 3, ui: 2, read: 1 };
+function mockActivitySnapshot() {
+  let activeKind = null;
+  for (const kind of mockActiveActivities.values()) {
+    if (!activeKind || (MOCK_ACTIVITY_RANK[kind] || 0) > (MOCK_ACTIVITY_RANK[activeKind] || 0)) {
+      activeKind = kind;
+    }
+  }
+  return { seq: mockActivitySeq, activeCount: mockActiveActivities.size, activeKind };
+}
 globalThis.__DBSCOUT_SIMULATE_AI_ACTIVITY__ = (kind = "read", ms = 2000) => {
-  const id = `sim-${Date.now()}`;
-  emitMockEvent("control-activity", { phase: "start", kind, id });
-  setTimeout(() => emitMockEvent("control-activity", { phase: "end", kind, id }), ms);
+  const id = `sim-${++mockActivityIdSeq}`;
+  mockActivitySeq += 1;
+  mockActiveActivities.set(id, kind);
+  emitMockEvent("control-activity", { phase: "start", kind, id, ...mockActivitySnapshot() });
+  setTimeout(() => {
+    if (!mockActiveActivities.delete(id)) return;
+    mockActivitySeq += 1;
+    emitMockEvent("control-activity", { phase: "end", kind, id, ...mockActivitySnapshot() });
+  }, ms);
 };
 // Dev-only: emit an external-MCP `control-workbench-action` UI action as if the
 // Rust control server forwarded it (e.g. `__DBSCOUT_SIMULATE_UI_ACTION__("open_table", { table: "player" })`).
@@ -1704,6 +1723,7 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
       codexInstallCommand: "codex mcp add blackcat -- node mcp-server.mjs --app-executable mock://blackcat",
     };
   }
+  if (command === "get_control_activity") return mockActivitySnapshot();
   if (command === "control_frontend_ready") return [];
   if (command === "control_frontend_unready") return null;
   if (command === "control_update_context") {
