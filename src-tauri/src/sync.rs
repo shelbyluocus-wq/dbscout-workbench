@@ -9,7 +9,7 @@ use tauri::AppHandle;
 use tokio::task::JoinSet;
 
 use crate::backup;
-use crate::db::{connect_database_with_max_connections, escape_ident};
+use crate::db::{connect_database_with_pool_options, escape_ident};
 use crate::mysql_text;
 use crate::sync_guard::{run_with_heartbeat, GuardError};
 use crate::sync_verification::{
@@ -35,6 +35,7 @@ const SYNC_VERIFY_TIMEOUT_SECONDS: u64 = 15 * 60;
 const SYNC_BACKUP_TIMEOUT_SECONDS: u64 = 2 * 60 * 60;
 const SYNC_RESTORE_TIMEOUT_SECONDS: u64 = 2 * 60 * 60;
 const SYNC_LOCK_RETRY_ATTEMPTS: usize = 3;
+const SYNC_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(60);
 const SYNC_WORKER_CONCURRENCY: usize = 8;
 const SYNC_DROP_BATCH_SIZE: usize = 50;
 const COUNT_ROWS_UNION_BATCH_SIZE: usize = 40;
@@ -311,8 +312,34 @@ fn is_retryable_lock_error(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("lock wait timeout")
         || lower.contains("metadata lock")
+        || lower.contains("deadlock found")
+        || lower.contains("try restarting transaction")
+        || lower.contains("altered concurrently")
         || lower.contains("error 1205")
+        || lower.contains("1205 (")
+        || lower.contains("error 1213")
+        || lower.contains("1213 (")
+        || lower.contains("40001")
+        || lower.contains("error 1684")
+        || lower.contains("1684 (")
         || lower.contains("error 3572")
+        || lower.contains("3572 (")
+}
+
+fn is_transient_sync_connection_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("已停止") || lower.contains("取消") || lower.contains("cancel") {
+        return false;
+    }
+    lower.contains("server has gone away")
+        || lower.contains("lost connection")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("connection closed")
+        || lower.contains("pool timed out")
+        || lower.contains("error communicating with database")
+        || lower.contains("io error")
 }
 
 fn is_connection_fatal_error(error: &str) -> bool {
@@ -355,13 +382,21 @@ pub fn compute_preview(
     excluded_tables: Vec<String>,
     row_counts: &HashMap<String, u64>,
 ) -> PreviewDatabaseSyncResponse {
-    let source_tables = sorted_unique(source_tables);
-    let target_tables = sorted_unique(target_tables);
+    let source_tables = sorted_exact_unique(source_tables);
+    let target_tables = sorted_exact_unique(target_tables);
     let requested_exclusions = normalize_exclusions(excluded_tables);
+    let source_exact = source_tables
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     let source_lower = source_tables
         .iter()
         .map(|name| name.to_lowercase())
         .collect::<HashSet<_>>();
+    let mut source_lower_counts: HashMap<String, usize> = HashMap::new();
+    for name in &source_tables {
+        *source_lower_counts.entry(name.to_lowercase()).or_insert(0) += 1;
+    }
     let requested_excluded_lower = requested_exclusions
         .iter()
         .map(|name| name.to_lowercase())
@@ -371,6 +406,10 @@ pub fn compute_preview(
         .filter(|name| requested_excluded_lower.contains(&name.to_lowercase()))
         .cloned()
         .collect::<Vec<_>>();
+    let excluded_exact = excluded_tables
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     let excluded_lower = excluded_tables
         .iter()
         .map(|name| name.to_lowercase())
@@ -378,15 +417,7 @@ pub fn compute_preview(
 
     let included_tables = source_tables
         .iter()
-        .filter(|name| !excluded_lower.contains(&name.to_lowercase()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let target_only_tables_to_drop = target_tables
-        .iter()
-        .filter(|name| {
-            let lower = name.to_lowercase();
-            !excluded_lower.contains(&lower) && !source_lower.contains(&lower)
-        })
+        .filter(|name| !excluded_exact.contains(name.as_str()))
         .cloned()
         .collect::<Vec<_>>();
     let preserved_target_tables = target_tables
@@ -394,13 +425,28 @@ pub fn compute_preview(
         .filter(|name| excluded_lower.contains(&name.to_lowercase()))
         .cloned()
         .collect::<Vec<_>>();
+    let preserved_exact = preserved_target_tables
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let target_only_tables_to_drop = target_tables
+        .iter()
+        .filter(|name| {
+            !preserved_exact.contains(name.as_str()) && !source_exact.contains(name.as_str())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     let estimated_rows = included_tables
         .iter()
         .map(|name| {
-            row_counts
-                .get(name)
-                .copied()
-                .unwrap_or_else(|| row_counts.get(&name.to_lowercase()).copied().unwrap_or(0))
+            row_counts.get(name).copied().unwrap_or_else(|| {
+                let lower = name.to_lowercase();
+                if source_lower_counts.get(&lower).copied().unwrap_or(0) == 1 {
+                    row_counts.get(&lower).copied().unwrap_or(0)
+                } else {
+                    0
+                }
+            })
         })
         .sum();
 
@@ -499,6 +545,30 @@ fn rewrite_same_schema_references(
     }
     rewritten.push_str(&body[cursor..]);
     rewritten
+}
+
+fn extract_same_schema_referenced_tables(sql: &str, database: &str) -> Vec<String> {
+    let mut tables = Vec::new();
+    let mut cursor = 0;
+    while let Some(keyword_start) = find_next_references_keyword(sql, cursor) {
+        let keyword_end = keyword_start + "REFERENCES".len();
+        let first_start = skip_sql_whitespace(sql, keyword_end);
+        if let Some((first_ident, _, first_end)) = parse_sql_identifier(sql, first_start) {
+            let dot_index = skip_sql_whitespace(sql, first_end);
+            if matches!(sql[dot_index..].chars().next(), Some('.')) {
+                let table_start = skip_sql_whitespace(sql, dot_index + 1);
+                if let Some((table_ident, _, _)) = parse_sql_identifier(sql, table_start) {
+                    if first_ident == database {
+                        tables.push(table_ident);
+                    }
+                }
+            } else {
+                tables.push(first_ident);
+            }
+        }
+        cursor = keyword_end;
+    }
+    tables
 }
 
 fn find_next_references_keyword(sql: &str, from: usize) -> Option<usize> {
@@ -1060,10 +1130,11 @@ where
         "running",
     ));
     let sync_pool = guard_operation(
-        connect_database_with_max_connections(
+        connect_database_with_pool_options(
             mysql_url,
             None,
-            SYNC_WORKER_CONCURRENCY as u32,
+            (SYNC_WORKER_CONCURRENCY as u32) + 1,
+            SYNC_POOL_ACQUIRE_TIMEOUT,
         ),
         Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
         cancellation,
@@ -1085,7 +1156,8 @@ where
 
     let mut connection = match guard_operation(
         async {
-            pool.acquire()
+            sync_pool
+                .acquire()
                 .await
                 .map_err(|error| format!("获取 MySQL 连接失败: {error}"))
         },
@@ -1125,10 +1197,11 @@ where
         backup_snapshot_path.clone(),
     )
     .await;
-    sync_pool.close().await;
     if let Err(error) = mutation_result.as_ref() {
-        if is_connection_fatal_error(error) {
+        if is_connection_fatal_error(error) || is_transient_sync_connection_error(error) {
             connection.close_on_drop();
+            drop(connection);
+            sync_pool.close().await;
             return Err(SyncError::requires_restore(error.clone()));
         }
     }
@@ -1150,13 +1223,29 @@ where
         },
     )
     .await;
+    let reenable_result = match reenable_result {
+        Err(error)
+            if mutation_result.is_ok()
+                && !cancellation.is_cancelled()
+                && (is_connection_fatal_error(&error)
+                    || is_transient_sync_connection_error(&error)) =>
+        {
+            connection.close_on_drop();
+            Ok(())
+        }
+        other => other,
+    };
     let guarded_result = foreign_key_guard_result(mutation_result, reenable_result);
     if guarded_result
         .as_ref()
-        .is_err_and(|error| is_connection_fatal_error(error))
+        .is_err_and(|error| {
+            is_connection_fatal_error(error) || is_transient_sync_connection_error(error)
+        })
     {
         connection.close_on_drop();
     }
+    drop(connection);
+    sync_pool.close().await;
     guarded_result.map_err(SyncError::requires_restore)?;
 
     emit(progress(
@@ -1206,7 +1295,9 @@ async fn release_sync_worker_connection<T>(
 ) -> Result<T, String> {
     if work_result
         .as_ref()
-        .is_err_and(|error| is_connection_fatal_error(error))
+        .is_err_and(|error| {
+            is_connection_fatal_error(error) || is_transient_sync_connection_error(error)
+        })
     {
         conn.close_on_drop();
         return work_result;
@@ -1215,6 +1306,9 @@ async fn release_sync_worker_connection<T>(
         let reenable = set_foreign_key_checks(&mut conn, true).await;
         if reenable.is_err() {
             conn.close_on_drop();
+            if work_result.is_ok() {
+                return work_result;
+            }
         }
         return foreign_key_guard_result(work_result, reenable);
     }
@@ -1329,20 +1423,15 @@ where
     )
     .await?;
 
-    let target_set = preview
-        .target_tables
+    let preserved_exact = preview
+        .preserved_target_tables
         .iter()
-        .map(|name| name.to_lowercase())
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     let mut target_tables_to_drop = preview
         .target_tables
         .iter()
-        .filter(|name| {
-            !preview
-                .preserved_target_tables
-                .iter()
-                .any(|preserved| preserved.eq_ignore_ascii_case(name))
-        })
+        .filter(|name| !preserved_exact.contains(name.as_str()))
         .cloned()
         .collect::<Vec<_>>();
     target_tables_to_drop.sort_by(|a, b| b.to_lowercase().cmp(&a.to_lowercase()));
@@ -1484,15 +1573,15 @@ where
         },
     )
     .await?;
+    let source_exact = preview
+        .source_tables
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
     let mut copy_plans: Vec<(usize, String, String)> = Vec::with_capacity(total_included);
     for (index, table) in preview.included_tables.iter().enumerate() {
-        if target_set.contains(&table.to_lowercase())
-            || preview
-                .source_tables
-                .iter()
-                .any(|source| source.eq_ignore_ascii_case(table))
-        {
-            let columns = match source_columns_by_table.remove(&table.to_lowercase()) {
+        if source_exact.contains(table.as_str()) {
+            let columns = match source_columns_by_table.remove(table) {
                 Some(cols) if !cols.is_empty() => cols,
                 _ => {
                     guard_operation(
@@ -1552,6 +1641,57 @@ where
     Ok(())
 }
 
+struct DeferredFkTable {
+    index: usize,
+    table: String,
+    ddl: String,
+}
+
+enum CreateTableOutcome {
+    Created(String),
+    Deferred(DeferredFkTable),
+}
+
+fn order_deferred_fk_tables(
+    deferred: Vec<DeferredFkTable>,
+    target_database: &str,
+) -> Vec<DeferredFkTable> {
+    if deferred.len() <= 1 {
+        return deferred;
+    }
+    let names = deferred
+        .iter()
+        .map(|item| item.table.clone())
+        .collect::<HashSet<_>>();
+    let mut deps: Vec<HashSet<String>> = deferred
+        .iter()
+        .map(|item| {
+            extract_same_schema_referenced_tables(&item.ddl, target_database)
+                .into_iter()
+                .filter(|ref_table| ref_table != &item.table && names.contains(ref_table))
+                .collect()
+        })
+        .collect();
+    let mut remaining = deferred
+        .into_iter()
+        .enumerate()
+        .collect::<Vec<(usize, DeferredFkTable)>>();
+    let mut ordered = Vec::with_capacity(remaining.len());
+    let mut placed = HashSet::new();
+
+    while !remaining.is_empty() {
+        let ready_pos = remaining
+            .iter()
+            .position(|(orig_idx, _)| deps[*orig_idx].iter().all(|dep| placed.contains(dep)));
+        let next_pos = ready_pos.unwrap_or(0);
+        let (orig_idx, item) = remaining.remove(next_pos);
+        deps[orig_idx].clear();
+        placed.insert(item.table.clone());
+        ordered.push(item);
+    }
+    ordered
+}
+
 async fn create_target_tables_concurrently<Emit>(
     sync_pool: &MySqlPool,
     request: &SyncDatabaseOverwriteRequest,
@@ -1573,6 +1713,7 @@ where
     let request_for_workers = std::sync::Arc::new(request.clone());
     let cancel_for_workers = cancellation.clone();
     let mut completed = 0usize;
+    let mut deferred_fk_tables = Vec::new();
     run_concurrent_workers(
         included_tables.iter().cloned().enumerate(),
         SYNC_WORKER_CONCURRENCY,
@@ -1601,27 +1742,212 @@ where
         },
         progress_rx,
         emit,
-        |table, emit, last_emit| {
+        |outcome, emit, last_emit| match outcome {
+            CreateTableOutcome::Created(table) => {
+                completed += 1;
+                if completed == 1
+                    || completed == total
+                    || last_emit.elapsed() >= SYNC_PROGRESS_THROTTLE
+                {
+                    emit(progress(
+                        &request.job_id,
+                        "createTarget",
+                        &format!("已创建目标表 {table}（{completed} / {total}）"),
+                        Some(table),
+                        completed as u64,
+                        total as u64,
+                        None,
+                        None,
+                        backup_snapshot_path.clone(),
+                        "running",
+                    ));
+                    *last_emit = Instant::now();
+                }
+            }
+            CreateTableOutcome::Deferred(entry) => {
+                deferred_fk_tables.push(entry);
+            }
+        },
+    )
+    .await?;
+
+    if !deferred_fk_tables.is_empty() {
+        let ordered = order_deferred_fk_tables(deferred_fk_tables, &request.target_database);
+        for entry in ordered {
+            let table = entry.table;
+            let index = entry.index;
+            let ddl = entry.ddl;
+            create_deferred_fk_table(
+                sync_pool,
+                request,
+                index,
+                total,
+                &table,
+                &ddl,
+                cancellation,
+                emit,
+                backup_snapshot_path.clone(),
+            )
+            .await?;
             completed += 1;
-            if completed == 1 || completed == total || last_emit.elapsed() >= SYNC_PROGRESS_THROTTLE
+            emit(progress(
+                &request.job_id,
+                "createTarget",
+                &format!("已创建目标表 {table}（{completed} / {total}）"),
+                Some(table),
+                completed as u64,
+                total as u64,
+                None,
+                None,
+                backup_snapshot_path.clone(),
+                "running",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_deferred_fk_table<Emit>(
+    sync_pool: &MySqlPool,
+    request: &SyncDatabaseOverwriteRequest,
+    index: usize,
+    total: usize,
+    table: &str,
+    ddl: &str,
+    cancellation: &WorkCancellation,
+    emit: &mut Emit,
+    backup_snapshot_path: Option<String>,
+) -> Result<(), String>
+where
+    Emit: FnMut(DatabaseSyncProgress),
+{
+    let drop_sql = format!(
+        "DROP TABLE IF EXISTS `{}`.`{}`",
+        escape_ident(&request.target_database),
+        escape_ident(table)
+    );
+    for attempt in 1..=SYNC_LOCK_RETRY_ATTEMPTS {
+        let mut conn = match acquire_sync_worker_connection(sync_pool, true).await {
+            Ok(conn) => conn,
+            Err(error) => {
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS
+                {
+                    emit(progress(
+                        &request.job_id,
+                        "createTarget",
+                        &format!(
+                            "创建目标表 {table} 连接异常，2 秒后进行第 {} / {} 次重试",
+                            attempt + 1,
+                            SYNC_LOCK_RETRY_ATTEMPTS
+                        ),
+                        Some(table.to_string()),
+                        index as u64,
+                        total as u64,
+                        None,
+                        None,
+                        backup_snapshot_path.clone(),
+                        "running",
+                    ));
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                return Err(error);
+            }
+        };
+        let work_result = async {
+            if attempt > 1 {
+                execute_sql_with_watchdog(
+                    &mut conn,
+                    &drop_sql,
+                    Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
+                    cancellation,
+                    emit,
+                    OperationProgress {
+                        job_id: request.job_id.clone(),
+                        stage: "createTarget".into(),
+                        label: format!("重试前清理目标表 {table}"),
+                        current_table: Some(table.to_string()),
+                        completed_tables: index as u64,
+                        total_tables: total as u64,
+                        completed_rows: None,
+                        total_rows: None,
+                        backup_snapshot_path: backup_snapshot_path.clone(),
+                    },
+                )
+                .await?;
+            }
+            emit(progress(
+                &request.job_id,
+                "createTarget",
+                &format!(
+                    "正在创建目标表 {table}（第 {} / {} 张）",
+                    index + 1,
+                    total
+                ),
+                Some(table.to_string()),
+                index as u64,
+                total as u64,
+                None,
+                None,
+                backup_snapshot_path.clone(),
+                "running",
+            ));
+            execute_sql_with_watchdog(
+                &mut conn,
+                ddl,
+                Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
+                cancellation,
+                emit,
+                OperationProgress {
+                    job_id: request.job_id.clone(),
+                    stage: "createTarget".into(),
+                    label: format!("创建目标表 {table}"),
+                    current_table: Some(table.to_string()),
+                    completed_tables: index as u64,
+                    total_tables: total as u64,
+                    completed_rows: None,
+                    total_rows: None,
+                    backup_snapshot_path: backup_snapshot_path.clone(),
+                },
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        match release_sync_worker_connection(conn, work_result, true).await {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS =>
             {
                 emit(progress(
                     &request.job_id,
                     "createTarget",
-                    &format!("已创建目标表 {table}（{completed} / {total}）"),
-                    Some(table),
-                    completed as u64,
+                    &format!(
+                        "创建目标表 {table} 遇到锁或网络波动，2 秒后进行第 {} / {} 次重试",
+                        attempt + 1,
+                        SYNC_LOCK_RETRY_ATTEMPTS
+                    ),
+                    Some(table.to_string()),
+                    index as u64,
                     total as u64,
                     None,
                     None,
                     backup_snapshot_path.clone(),
                     "running",
                 ));
-                *last_emit = Instant::now();
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
-        },
-    )
-    .await
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("retry loop always returns")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1634,75 +1960,167 @@ async fn create_target_table_worker<Emit>(
     cancellation: &WorkCancellation,
     emit: &mut Emit,
     backup_snapshot_path: Option<String>,
-) -> Result<String, String>
+) -> Result<CreateTableOutcome, String>
 where
     Emit: FnMut(DatabaseSyncProgress),
 {
-    let mut conn = acquire_sync_worker_connection(sync_pool, true).await?;
-    let work_result = async {
-        emit(progress(
-            &request.job_id,
-            "createTarget",
-            &format!(
-                "正在创建目标表 {table}（第 {} / {} 张）",
-                index + 1,
-                total
-            ),
-            Some(table.clone()),
-            index as u64,
-            total as u64,
-            None,
-            None,
-            backup_snapshot_path.clone(),
-            "running",
-        ));
-        let ddl = guard_operation(
-            show_create_table(&mut conn, &request.source_database, &table),
-            Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
-            cancellation,
-            emit,
-            OperationProgress {
-                job_id: request.job_id.clone(),
-                stage: "createTarget".into(),
-                label: format!("读取源表 {table} 的结构"),
-                current_table: Some(table.clone()),
-                completed_tables: index as u64,
-                total_tables: total as u64,
-                completed_rows: None,
-                total_rows: None,
-                backup_snapshot_path: backup_snapshot_path.clone(),
-            },
-        )
-        .await?;
-        let rewritten = rewrite_create_table_for_database(
-            &ddl,
-            &request.source_database,
-            &request.target_database,
-            &table,
-        )?;
-        execute_sql_with_watchdog(
-            &mut conn,
-            &rewritten,
-            Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
-            cancellation,
-            emit,
-            OperationProgress {
-                job_id: request.job_id.clone(),
-                stage: "createTarget".into(),
-                label: format!("创建目标表 {table}"),
-                current_table: Some(table.clone()),
-                completed_tables: index as u64,
-                total_tables: total as u64,
-                completed_rows: None,
-                total_rows: None,
-                backup_snapshot_path,
-            },
-        )
-        .await?;
-        Ok(table)
+    let drop_sql = format!(
+        "DROP TABLE IF EXISTS `{}`.`{}`",
+        escape_ident(&request.target_database),
+        escape_ident(&table)
+    );
+    for attempt in 1..=SYNC_LOCK_RETRY_ATTEMPTS {
+        let mut conn = match acquire_sync_worker_connection(sync_pool, true).await {
+            Ok(conn) => conn,
+            Err(error) => {
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS
+                {
+                    emit(progress(
+                        &request.job_id,
+                        "createTarget",
+                        &format!(
+                            "创建目标表 {table} 连接异常，2 秒后进行第 {} / {} 次重试",
+                            attempt + 1,
+                            SYNC_LOCK_RETRY_ATTEMPTS
+                        ),
+                        Some(table.clone()),
+                        index as u64,
+                        total as u64,
+                        None,
+                        None,
+                        backup_snapshot_path.clone(),
+                        "running",
+                    ));
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                return Err(error);
+            }
+        };
+        let work_result = async {
+            let ddl = guard_operation(
+                show_create_table(&mut conn, &request.source_database, &table),
+                Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
+                cancellation,
+                emit,
+                OperationProgress {
+                    job_id: request.job_id.clone(),
+                    stage: "createTarget".into(),
+                    label: format!("读取源表 {table} 的结构"),
+                    current_table: Some(table.clone()),
+                    completed_tables: index as u64,
+                    total_tables: total as u64,
+                    completed_rows: None,
+                    total_rows: None,
+                    backup_snapshot_path: backup_snapshot_path.clone(),
+                },
+            )
+            .await?;
+            let rewritten = rewrite_create_table_for_database(
+                &ddl,
+                &request.source_database,
+                &request.target_database,
+                &table,
+            )?;
+            if find_next_references_keyword(&rewritten, 0).is_some() {
+                return Ok(CreateTableOutcome::Deferred(DeferredFkTable {
+                    index,
+                    table: table.clone(),
+                    ddl: rewritten,
+                }));
+            }
+            if attempt > 1 {
+                execute_sql_with_watchdog(
+                    &mut conn,
+                    &drop_sql,
+                    Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
+                    cancellation,
+                    emit,
+                    OperationProgress {
+                        job_id: request.job_id.clone(),
+                        stage: "createTarget".into(),
+                        label: format!("重试前清理目标表 {table}"),
+                        current_table: Some(table.clone()),
+                        completed_tables: index as u64,
+                        total_tables: total as u64,
+                        completed_rows: None,
+                        total_rows: None,
+                        backup_snapshot_path: backup_snapshot_path.clone(),
+                    },
+                )
+                .await?;
+            }
+            emit(progress(
+                &request.job_id,
+                "createTarget",
+                &format!(
+                    "正在创建目标表 {table}（第 {} / {} 张）",
+                    index + 1,
+                    total
+                ),
+                Some(table.clone()),
+                index as u64,
+                total as u64,
+                None,
+                None,
+                backup_snapshot_path.clone(),
+                "running",
+            ));
+            execute_sql_with_watchdog(
+                &mut conn,
+                &rewritten,
+                Duration::from_secs(SYNC_DDL_TIMEOUT_SECONDS),
+                cancellation,
+                emit,
+                OperationProgress {
+                    job_id: request.job_id.clone(),
+                    stage: "createTarget".into(),
+                    label: format!("创建目标表 {table}"),
+                    current_table: Some(table.clone()),
+                    completed_tables: index as u64,
+                    total_tables: total as u64,
+                    completed_rows: None,
+                    total_rows: None,
+                    backup_snapshot_path: backup_snapshot_path.clone(),
+                },
+            )
+            .await?;
+            Ok(CreateTableOutcome::Created(table.clone()))
+        }
+        .await;
+        match release_sync_worker_connection(conn, work_result, true).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(error)
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS =>
+            {
+                emit(progress(
+                    &request.job_id,
+                    "createTarget",
+                    &format!(
+                        "创建目标表 {table} 遇到锁或网络波动，2 秒后进行第 {} / {} 次重试",
+                        attempt + 1,
+                        SYNC_LOCK_RETRY_ATTEMPTS
+                    ),
+                    Some(table.clone()),
+                    index as u64,
+                    total as u64,
+                    None,
+                    None,
+                    backup_snapshot_path.clone(),
+                    "running",
+                ));
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(error) => return Err(error),
+        }
     }
-    .await;
-    release_sync_worker_connection(conn, work_result, true).await
+    unreachable!("retry loop always returns")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1809,47 +2227,132 @@ async fn copy_target_table_worker<Emit>(
 where
     Emit: FnMut(DatabaseSyncProgress),
 {
-    let mut conn = acquire_sync_worker_connection(sync_pool, true).await?;
-    let work_result = async {
-        emit(progress(
-            &request.job_id,
-            "copyData",
-            &format!(
-                "正在复制表 {table}（第 {} / {} 张）",
-                index + 1,
-                total_included
-            ),
-            Some(table.clone()),
-            index as u64,
-            total_included as u64,
-            None,
-            Some(total_rows),
-            backup_snapshot_path.clone(),
-            "running",
-        ));
-        let rows = execute_sql_with_watchdog(
-            &mut conn,
-            &sql,
-            Duration::from_secs(SYNC_COPY_TIMEOUT_SECONDS),
-            cancellation,
-            emit,
-            OperationProgress {
-                job_id: request.job_id.clone(),
-                stage: "copyData".into(),
-                label: format!("复制表 {table} 的数据"),
-                current_table: Some(table.clone()),
-                completed_tables: index as u64,
-                total_tables: total_included as u64,
-                completed_rows: None,
-                total_rows: Some(total_rows),
-                backup_snapshot_path,
-            },
-        )
-        .await?;
-        Ok((index, table, rows))
+    let clear_sql = format!(
+        "DELETE FROM `{}`.`{}`",
+        escape_ident(&request.target_database),
+        escape_ident(&table)
+    );
+    for attempt in 1..=SYNC_LOCK_RETRY_ATTEMPTS {
+        let mut conn = match acquire_sync_worker_connection(sync_pool, true).await {
+            Ok(conn) => conn,
+            Err(error) => {
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS
+                {
+                    emit(progress(
+                        &request.job_id,
+                        "copyData",
+                        &format!(
+                            "复制表 {table} 连接异常，2 秒后进行第 {} / {} 次重试",
+                            attempt + 1,
+                            SYNC_LOCK_RETRY_ATTEMPTS
+                        ),
+                        Some(table.clone()),
+                        index as u64,
+                        total_included as u64,
+                        None,
+                        Some(total_rows),
+                        backup_snapshot_path.clone(),
+                        "running",
+                    ));
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                return Err(error);
+            }
+        };
+        let work_result = async {
+            if attempt > 1 {
+                execute_sql_with_watchdog(
+                    &mut conn,
+                    &clear_sql,
+                    Duration::from_secs(SYNC_COPY_TIMEOUT_SECONDS),
+                    cancellation,
+                    emit,
+                    OperationProgress {
+                        job_id: request.job_id.clone(),
+                        stage: "copyData".into(),
+                        label: format!("重试前清空目标表 {table}"),
+                        current_table: Some(table.clone()),
+                        completed_tables: index as u64,
+                        total_tables: total_included as u64,
+                        completed_rows: None,
+                        total_rows: Some(total_rows),
+                        backup_snapshot_path: backup_snapshot_path.clone(),
+                    },
+                )
+                .await?;
+            }
+            emit(progress(
+                &request.job_id,
+                "copyData",
+                &format!(
+                    "正在复制表 {table}（第 {} / {} 张）",
+                    index + 1,
+                    total_included
+                ),
+                Some(table.clone()),
+                index as u64,
+                total_included as u64,
+                None,
+                Some(total_rows),
+                backup_snapshot_path.clone(),
+                "running",
+            ));
+            let rows = execute_sql_with_watchdog(
+                &mut conn,
+                &sql,
+                Duration::from_secs(SYNC_COPY_TIMEOUT_SECONDS),
+                cancellation,
+                emit,
+                OperationProgress {
+                    job_id: request.job_id.clone(),
+                    stage: "copyData".into(),
+                    label: format!("复制表 {table} 的数据"),
+                    current_table: Some(table.clone()),
+                    completed_tables: index as u64,
+                    total_tables: total_included as u64,
+                    completed_rows: None,
+                    total_rows: Some(total_rows),
+                    backup_snapshot_path: backup_snapshot_path.clone(),
+                },
+            )
+            .await?;
+            Ok((index, table.clone(), rows))
+        }
+        .await;
+        match release_sync_worker_connection(conn, work_result, true).await {
+            Ok(result) => return Ok(result),
+            Err(error)
+                if !cancellation.is_cancelled()
+                    && (is_transient_sync_connection_error(&error)
+                        || is_retryable_lock_error(&error))
+                    && attempt < SYNC_LOCK_RETRY_ATTEMPTS =>
+            {
+                emit(progress(
+                    &request.job_id,
+                    "copyData",
+                    &format!(
+                        "复制表 {table} 遇到锁或网络波动，2 秒后进行第 {} / {} 次重试",
+                        attempt + 1,
+                        SYNC_LOCK_RETRY_ATTEMPTS
+                    ),
+                    Some(table.clone()),
+                    index as u64,
+                    total_included as u64,
+                    None,
+                    Some(total_rows),
+                    backup_snapshot_path.clone(),
+                    "running",
+                ));
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(error) => return Err(error),
+        }
     }
-    .await;
-    release_sync_worker_connection(conn, work_result, true).await
+    unreachable!("retry loop always returns")
 }
 
 async fn verify_and_repair_target<Emit>(
@@ -2024,15 +2527,15 @@ where
     let excluded = preview
         .excluded_tables
         .iter()
-        .map(|name| name.to_lowercase())
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     let preserved = preview
         .preserved_target_tables
         .iter()
-        .map(|name| name.to_lowercase())
+        .map(String::as_str)
         .collect::<HashSet<_>>();
-    source_tables.retain(|name| !excluded.contains(&name.to_lowercase()));
-    target_tables.retain(|name| !preserved.contains(&name.to_lowercase()));
+    source_tables.retain(|name| !excluded.contains(name.as_str()));
+    target_tables.retain(|name| !preserved.contains(name.as_str()));
 
     let (mut source_fp_cols, mut target_fp_cols) = guard_operation(
         async {
@@ -2062,7 +2565,7 @@ where
     let mut tasks: Vec<(bool, usize, &'static str, String, String, Option<Vec<FingerprintColumn>>)> =
         Vec::with_capacity(total);
     for (index, table) in source_tables.iter().enumerate() {
-        let cols = source_fp_cols.remove(&table.to_lowercase());
+        let cols = source_fp_cols.remove(table);
         tasks.push((
             false,
             index,
@@ -2073,7 +2576,7 @@ where
         ));
     }
     for (index, table) in target_tables.iter().enumerate() {
-        let cols = target_fp_cols.remove(&table.to_lowercase());
+        let cols = target_fp_cols.remove(table);
         tasks.push((
             true,
             index,
@@ -2107,42 +2610,106 @@ where
                 let mut worker_emit = |event: DatabaseSyncProgress| {
                     let _ = tx.send(event);
                 };
-                let mut conn = acquire_sync_worker_connection(&worker_pool, false).await?;
-                let work_result = async {
-                    let fp = guard_operation(
-                        async {
-                            let cols = match preloaded_cols {
-                                Some(cols) => cols,
-                                None => {
-                                    list_table_fingerprint_columns(&mut conn, &database, &table)
-                                        .await?
-                                }
-                            };
-                            capture_table_fingerprint_with_columns(
-                                &mut conn, &database, &table, &cols,
-                            )
-                            .await
-                        },
-                        Duration::from_secs(SYNC_VERIFY_TIMEOUT_SECONDS),
-                        &worker_cancel,
-                        &mut worker_emit,
-                        OperationProgress {
-                            job_id: worker_job_id,
-                            stage: "verify".into(),
-                            label: format!("校验{side}表 {table}"),
-                            current_table: Some(table.clone()),
-                            completed_tables: index as u64,
-                            total_tables: total as u64,
-                            completed_rows: None,
-                            total_rows: None,
-                            backup_snapshot_path: snapshot_path,
-                        },
-                    )
-                    .await?;
-                    Ok((is_target, index, side, fp))
+                for attempt in 1..=SYNC_LOCK_RETRY_ATTEMPTS {
+                    let mut conn = match acquire_sync_worker_connection(&worker_pool, false).await {
+                        Ok(conn) => conn,
+                        Err(error) => {
+                            if !worker_cancel.is_cancelled()
+                                && (is_transient_sync_connection_error(&error)
+                                    || is_retryable_lock_error(&error))
+                                && attempt < SYNC_LOCK_RETRY_ATTEMPTS
+                            {
+                                worker_emit(progress(
+                                    &worker_job_id,
+                                    "verify",
+                                    &format!(
+                                        "校验{side}表 {table} 连接异常，2 秒后进行第 {} / {} 次重试",
+                                        attempt + 1,
+                                        SYNC_LOCK_RETRY_ATTEMPTS
+                                    ),
+                                    Some(table.clone()),
+                                    index as u64,
+                                    total as u64,
+                                    None,
+                                    None,
+                                    snapshot_path.clone(),
+                                    "running",
+                                ));
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                continue;
+                            }
+                            return Err(error);
+                        }
+                    };
+                    let cols_ref = preloaded_cols.as_deref();
+                    let work_result = async {
+                        let fp = guard_operation(
+                            async {
+                                let owned_cols;
+                                let cols = match cols_ref {
+                                    Some(cols) => cols,
+                                    None => {
+                                        owned_cols = list_table_fingerprint_columns(
+                                            &mut conn, &database, &table,
+                                        )
+                                        .await?;
+                                        &owned_cols
+                                    }
+                                };
+                                capture_table_fingerprint_with_columns(
+                                    &mut conn, &database, &table, cols,
+                                )
+                                .await
+                            },
+                            Duration::from_secs(SYNC_VERIFY_TIMEOUT_SECONDS),
+                            &worker_cancel,
+                            &mut worker_emit,
+                            OperationProgress {
+                                job_id: worker_job_id.clone(),
+                                stage: "verify".into(),
+                                label: format!("校验{side}表 {table}"),
+                                current_table: Some(table.clone()),
+                                completed_tables: index as u64,
+                                total_tables: total as u64,
+                                completed_rows: None,
+                                total_rows: None,
+                                backup_snapshot_path: snapshot_path.clone(),
+                            },
+                        )
+                        .await?;
+                        Ok((is_target, index, side, fp))
+                    }
+                    .await;
+                    match release_sync_worker_connection(conn, work_result, false).await {
+                        Ok(result) => return Ok(result),
+                        Err(error)
+                            if !worker_cancel.is_cancelled()
+                                && (is_transient_sync_connection_error(&error)
+                                    || is_retryable_lock_error(&error))
+                                && attempt < SYNC_LOCK_RETRY_ATTEMPTS =>
+                        {
+                            worker_emit(progress(
+                                &worker_job_id,
+                                "verify",
+                                &format!(
+                                    "校验{side}表 {table} 遇到锁或网络波动，2 秒后进行第 {} / {} 次重试",
+                                    attempt + 1,
+                                    SYNC_LOCK_RETRY_ATTEMPTS
+                                ),
+                                Some(table.clone()),
+                                index as u64,
+                                total as u64,
+                                None,
+                                None,
+                                snapshot_path.clone(),
+                                "running",
+                            ));
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                .await;
-                release_sync_worker_connection(conn, work_result, false).await
+                unreachable!("retry loop always returns")
             }
         },
         progress_rx,
@@ -2574,15 +3141,13 @@ pub(crate) async fn list_all_columns(
         let Ok(table_name) = mysql_text::string(&row, "TABLE_NAME") else {
             continue;
         };
-        map.entry(table_name.to_lowercase())
-            .or_default()
-            .push(ColumnInfo {
-                name: mysql_text::string(&row, "COLUMN_NAME").unwrap_or_default(),
-                data_type: mysql_text::string(&row, "DATA_TYPE").unwrap_or_default(),
-                extra: mysql_text::string(&row, "EXTRA").unwrap_or_default(),
-                generation_expression: mysql_text::string(&row, "GENERATION_EXPRESSION")
-                    .unwrap_or_default(),
-            });
+        map.entry(table_name).or_default().push(ColumnInfo {
+            name: mysql_text::string(&row, "COLUMN_NAME").unwrap_or_default(),
+            data_type: mysql_text::string(&row, "DATA_TYPE").unwrap_or_default(),
+            extra: mysql_text::string(&row, "EXTRA").unwrap_or_default(),
+            generation_expression: mysql_text::string(&row, "GENERATION_EXPRESSION")
+                .unwrap_or_default(),
+        });
     }
     Ok(map)
 }
@@ -2593,7 +3158,7 @@ pub(crate) async fn list_columns(
     table: &str,
 ) -> Result<Vec<ColumnInfo>, String> {
     let rows = sqlx::query(
-        "SELECT COLUMN_NAME, DATA_TYPE, COALESCE(EXTRA, '') AS EXTRA, COALESCE(GENERATION_EXPRESSION, '') AS GENERATION_EXPRESSION \
+        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COALESCE(EXTRA, '') AS EXTRA, COALESCE(GENERATION_EXPRESSION, '') AS GENERATION_EXPRESSION \
          FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
     )
     .bind(database)
@@ -2601,16 +3166,28 @@ pub(crate) async fn list_columns(
     .fetch_all(&mut *connection)
     .await
     .map_err(|error| format!("读取表 {table} 字段失败: {error}"))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ColumnInfo {
+    let mut exact = Vec::new();
+    let mut insensitive = Vec::new();
+    for row in rows {
+        let row_table = mysql_text::string(&row, "TABLE_NAME").unwrap_or_default();
+        let column = ColumnInfo {
             name: mysql_text::string(&row, "COLUMN_NAME").unwrap_or_default(),
             data_type: mysql_text::string(&row, "DATA_TYPE").unwrap_or_default(),
             extra: mysql_text::string(&row, "EXTRA").unwrap_or_default(),
             generation_expression: mysql_text::string(&row, "GENERATION_EXPRESSION")
                 .unwrap_or_default(),
-        })
-        .collect())
+        };
+        if row_table == table {
+            exact.push(column);
+        } else if row_table.eq_ignore_ascii_case(table) {
+            insensitive.push(column);
+        }
+    }
+    Ok(if !exact.is_empty() {
+        exact
+    } else {
+        insensitive
+    })
 }
 
 async fn set_foreign_key_checks(
@@ -2640,6 +3217,11 @@ pub(crate) async fn set_session_lock_wait_limits(
         (
             "innodb_lock_wait_timeout",
             format!("SET SESSION innodb_lock_wait_timeout = {MYSQL_SYNC_LOCK_WAIT_SECONDS}"),
+        ),
+        (
+            "sql_mode",
+            "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO')"
+                .to_string(),
         ),
     ] {
         sqlx::query(&sql)
@@ -2719,6 +3301,23 @@ async fn foreign_key_boundary_warnings_for_schema(
         }
     }
     Ok(warnings)
+}
+
+fn sorted_exact_unique(values: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for value in values {
+        let name = value.trim();
+        if !name.is_empty() && seen.insert(name.to_string()) {
+            out.push(name.to_string());
+        }
+    }
+    out.sort_by(|a, b| {
+        a.to_lowercase()
+            .cmp(&b.to_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    out
 }
 
 fn sorted_unique(values: Vec<String>) -> Vec<String> {
@@ -2905,9 +3504,92 @@ mod tests {
             "error returned from database: 1205 (HY000): Lock wait timeout exceeded"
         ));
         assert!(is_retryable_lock_error(
+            "error returned from database: 1213 (40001): Deadlock found when trying to get lock; try restarting transaction"
+        ));
+        assert!(is_retryable_lock_error(
+            "error returned from database: 1684 (HY000): Table definition has changed, table was altered concurrently"
+        ));
+        assert!(is_retryable_lock_error(
             "metadata lock could not be acquired"
         ));
         assert!(!is_retryable_lock_error("connection reset by peer"));
+        assert!(is_transient_sync_connection_error(
+            "connection reset by peer"
+        ));
+        assert!(is_transient_sync_connection_error(
+            "pool timed out while waiting for an open connection"
+        ));
+        assert!(!is_transient_sync_connection_error("覆盖同步已停止"));
+    }
+
+    #[test]
+    fn compute_preview_preserves_case_colliding_tables_in_source_and_target() {
+        let target_collision = compute_preview(
+            vec!["chatbanexprop".into()],
+            vec!["chatbanExprop".into(), "chatbanexprop".into()],
+            vec![],
+            &HashMap::from([("chatbanexprop".to_string(), 4)]),
+        );
+        assert_eq!(
+            target_collision.target_tables,
+            vec!["chatbanExprop", "chatbanexprop"]
+        );
+        assert_eq!(
+            target_collision.target_only_tables_to_drop,
+            vec!["chatbanExprop"]
+        );
+        assert_eq!(target_collision.included_tables, vec!["chatbanexprop"]);
+        assert_eq!(target_collision.estimated_rows, 4);
+
+        let source_collision = compute_preview(
+            vec!["chatbanExprop".into(), "chatbanexprop".into()],
+            vec!["chatbanexprop".into()],
+            vec![],
+            &HashMap::from([
+                ("chatbanExprop".to_string(), 2),
+                ("chatbanexprop".to_string(), 5),
+            ]),
+        );
+        assert_eq!(
+            source_collision.included_tables,
+            vec!["chatbanExprop", "chatbanexprop"]
+        );
+        assert_eq!(source_collision.estimated_rows, 7);
+    }
+
+    #[test]
+    fn deferred_fk_tables_order_parents_before_children() {
+        let deferred = vec![
+            DeferredFkTable {
+                index: 0,
+                table: "vipbuy4productidmapingprop".into(),
+                ddl: "CREATE TABLE `newsg_4cfg`.`vipbuy4productidmapingprop` (`ProductID` char(64), FOREIGN KEY (`ProductID`) REFERENCES `newsg_4cfg`.`vipbuy4productidprop` (`ProductID`))".into(),
+            },
+            DeferredFkTable {
+                index: 1,
+                table: "vipbuyprop".into(),
+                ddl: "CREATE TABLE `newsg_4cfg`.`vipbuyprop` (`ProductID` char(64), FOREIGN KEY (`ProductID`) REFERENCES `newsg_4cfg`.`vipbuy4productidprop` (`ProductID`))".into(),
+            },
+            DeferredFkTable {
+                index: 2,
+                table: "vipbuy4productidprop".into(),
+                ddl: "CREATE TABLE `newsg_4cfg`.`vipbuy4productidprop` (`ProductID` char(64), FOREIGN KEY (`ProductID`) REFERENCES `newsg_4cfg`.`base_product` (`ProductID`))".into(),
+            },
+        ];
+
+        let ordered = order_deferred_fk_tables(deferred, "newsg_4cfg")
+            .into_iter()
+            .map(|item| item.table)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            ordered,
+            vec![
+                "vipbuy4productidprop",
+                "vipbuy4productidmapingprop",
+                "vipbuyprop"
+            ]
+        );
     }
 
     #[test]

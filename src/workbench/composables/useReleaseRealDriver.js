@@ -158,6 +158,7 @@ export function createReleaseRealDriver({
   invoke = invokeWorkbench,
   listen = listenWorkbenchEvent,
   createJobId = defaultJobId,
+  onDatabaseChanged = null,
 } = {}) {
   async function syncDatabase(context, io) {
     const connectionId = requireConnectionId(context);
@@ -205,11 +206,12 @@ export function createReleaseRealDriver({
         },
       });
 
-      const status = String(response?.status || "").toLowerCase();
+      const rawStatus = String(response?.status || "").trim();
+      const status = rawStatus.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
       if (status.startsWith("cancel") || io.signal?.aborted) {
         throw new ReleaseTaskError("cancelled", "cancelled");
       }
-      if (status === "failed") {
+      if (status !== "succeeded" && status !== "completed") {
         const message = String(response?.message || "Database overwrite sync failed").trim();
         io.log(message, "error");
         throw new ReleaseTaskError(message, message);
@@ -219,6 +221,9 @@ export function createReleaseRealDriver({
       const droppedTables = Array.isArray(response?.droppedTables) ? response.droppedTables : [];
       const copiedRows = Number(response?.copiedRows ?? 0);
       const snapshotPath = String(response?.backupSnapshotPath || "").trim();
+      try {
+        onDatabaseChanged?.({ connectionId, database: targetDatabase, droppedTables });
+      } catch {}
       for (const warning of Array.isArray(response?.warnings) ? response.warnings : []) {
         io.log(String(warning), "warning");
       }
@@ -282,6 +287,9 @@ export function createReleaseRealDriver({
           connectionId,
         },
       });
+      try {
+        onDatabaseChanged?.({ connectionId, database: targetDatabase, droppedTables: [] });
+      } catch {}
       io.log(`restored ${targetDatabase}`, "success");
       io.progress(1);
       return {

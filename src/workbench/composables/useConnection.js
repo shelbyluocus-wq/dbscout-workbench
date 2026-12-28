@@ -1683,12 +1683,34 @@ export function useConnection(
     }
   }
 
-  async function loadTables({ connectionId = selectedConnectionId.value || null, database = selectedDatabase.value || null, token = ++tableLoadToken } = {}) {
+  async function loadTables({ connectionId = selectedConnectionId.value || null, database = selectedDatabase.value || null, token = null } = {}) {
+    const isSelected = sameSource(selectedConnectionId.value, selectedDatabase.value, connectionId, database);
+    const effectiveToken = token ?? (isSelected ? ++tableLoadToken : null);
     const tables = await invokeWorkbench("list_tables", {
       connectionId,
       database,
     });
-    return publishTables(tables, { connectionId, database, token });
+    const normalizedTables = Array.isArray(tables) ? tables : [];
+    if (!sameSource(selectedConnectionId.value, selectedDatabase.value, connectionId, database)) {
+      if (!disposed && connectionId && database) {
+        rememberCachedTables(connectionId, database, normalizedTables);
+      }
+      return normalizedTables;
+    }
+    return publishTables(normalizedTables, {
+      connectionId,
+      database,
+      token: effectiveToken ?? ++tableLoadToken,
+    });
+  }
+
+  function invalidateDatabaseSchemas({ connectionId = selectedConnectionId.value || null, database = selectedDatabase.value || null } = {}) {
+    if (!connectionId || !database) return;
+    schemaMetadata.cancelSource({ connectionId, database });
+    const prefix = `${String(connectionId).toLowerCase()}\u001f${String(database).toLowerCase()}\u001f`;
+    for (const key of schemaRefreshes.keys()) {
+      if (key.startsWith(prefix)) schemaRefreshes.delete(key);
+    }
   }
 
   async function refreshTableModifiedTimes({ connectionId = selectedConnectionId.value || null, database = selectedDatabase.value || null } = {}) {
@@ -2463,6 +2485,7 @@ export function useConnection(
     reorderDatabases,
     refreshDatabases,
     loadTables,
+    invalidateDatabaseSchemas,
     refreshTableModifiedTimes,
     applyTableModifiedUpdates,
     ensureTableSchema,

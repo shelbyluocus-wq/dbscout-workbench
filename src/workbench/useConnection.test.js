@@ -2278,3 +2278,43 @@ test("openConnection retries open_connection on transient LAN error", async () =
     conn.dispose();
   }
 });
+
+test("loadTables refreshes unselected target cache without disturbing current database and invalidateDatabaseSchemas bumps schema requests", async () => {
+  installLocalStorage();
+  const workspace = createWorkspaceState();
+  let schemaCalls = 0;
+  const conn = useConnection(workspace, async (command, payload = {}) => {
+    if (command === "select_database") {
+      return { tables: [{ table_name: "source_tbl" }] };
+    }
+    if (command === "list_tables") {
+      return payload.database === "other_db"
+        ? [{ table_name: "fresh_target_tbl" }]
+        : [{ table_name: "source_tbl" }];
+    }
+    if (command === "get_table_schemas") {
+      schemaCalls += 1;
+      return payload.tableNames.map((table_name) => ({ table_name, columns: [{ column_name: `col_${schemaCalls}` }] }));
+    }
+    return [];
+  });
+  try {
+    conn.connections.value = [{ id: "mysql-1", kind: "mysql", label: "MySQL 1", connected: true }];
+    await conn.selectDatabase({ connectionId: "mysql-1", database: "current_db" });
+    assert.deepEqual(tableNames(workspace.tables), ["source_tbl"]);
+
+    const refreshed = await conn.loadTables({ connectionId: "mysql-1", database: "other_db" });
+    assert.deepEqual(tableNames(refreshed), ["fresh_target_tbl"]);
+    assert.deepEqual(tableNames(conn.getCachedTables("mysql-1", "other_db")), ["fresh_target_tbl"]);
+    assert.deepEqual(tableNames(workspace.tables), ["source_tbl"]);
+
+    const stalePromise = conn.ensureTableSchema("fresh_target_tbl", { connectionId: "mysql-1", database: "other_db" });
+    conn.invalidateDatabaseSchemas({ connectionId: "mysql-1", database: "other_db" });
+    await assert.rejects(() => stalePromise, (error) => error?.code === "SCHEMA_REQUEST_CANCELLED");
+
+    const freshSchema = await conn.ensureTableSchema("fresh_target_tbl", { connectionId: "mysql-1", database: "other_db" });
+    assert.equal(freshSchema.columns[0].column_name, "col_2");
+  } finally {
+    conn.dispose();
+  }
+});

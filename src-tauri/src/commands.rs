@@ -1249,22 +1249,24 @@ pub async fn sync_database_overwrite(
             .schema_cache
             .invalidate_database(&connection_id, &target_database);
         invalidate_database_count(&state, &connection_id, &target_database);
-        crate::table_modified::record_local_change_owned(
-            &app,
-            &state,
-            &connection_id,
-            &target_database,
-            &result.copied_tables,
-        )
-        .await;
-        crate::table_modified::record_tables_dropped(
-            &app,
-            &state,
-            &connection_id,
-            &target_database,
-            &result.dropped_tables,
-        )
-        .await;
+        if result.status == sync::status_for_outcome(sync::SyncOutcome::Succeeded) {
+            crate::table_modified::record_local_change_owned(
+                &app,
+                &state,
+                &connection_id,
+                &target_database,
+                &result.copied_tables,
+            )
+            .await;
+            crate::table_modified::record_tables_dropped(
+                &app,
+                &state,
+                &connection_id,
+                &target_database,
+                &result.dropped_tables,
+            )
+            .await;
+        }
         return Ok(result);
     }
     if !matches!(demo_profile, Some(DemoProfile::Stress)) {

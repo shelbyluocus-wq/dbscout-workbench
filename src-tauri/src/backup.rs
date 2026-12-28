@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, MySqlPool, Row};
 use tauri::{AppHandle, Emitter, Manager};
@@ -23,6 +24,7 @@ use crate::types::{AppState, BackupConfig, SnapshotInfo};
 pub const SNAPSHOT_PROGRESS_EVENT: &str = "snapshot-progress";
 
 const INSERT_BATCH_SIZE: usize = 500;
+const INSERT_BATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
 const SNAPSHOT_WORKER_CONCURRENCY: usize = 6;
 const SNAPSHOT_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(60);
 const SNAPSHOT_RETRY_ATTEMPTS: usize = 3;
@@ -187,8 +189,15 @@ fn is_retryable_snapshot_error(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("lock wait timeout")
         || lower.contains("metadata lock")
+        || lower.contains("deadlock found")
+        || lower.contains("try restarting transaction")
         || lower.contains("error 1205")
+        || lower.contains("1205 (")
+        || lower.contains("error 1213")
+        || lower.contains("1213 (")
+        || lower.contains("40001")
         || lower.contains("error 3572")
+        || lower.contains("3572 (")
         || is_transient_connection_error(error)
 }
 
@@ -245,24 +254,40 @@ async fn prepare_table_snapshot_once(
             .collect::<Vec<_>>()
             .join(", ");
         let select_sql = build_select_sql(database, table, columns_with_types);
-        let rows = sqlx::query(&select_sql)
-            .fetch_all(&mut *conn)
+        let mut row_stream = sqlx::query(&select_sql).fetch(&mut *conn);
+        let mut row_total = 0_u64;
+        let mut batch = Vec::with_capacity(INSERT_BATCH_SIZE);
+        let mut batch_bytes = 0_usize;
+        while let Some(row) = row_stream
+            .try_next()
             .await
-            .map_err(|error| format!("读取表 {table} 数据失败: {error}"))?;
-        let mut value_rows = Vec::with_capacity(rows.len());
-        for row in &rows {
+            .map_err(|error| format!("读取表 {table} 数据失败: {error}"))?
+        {
             let mut values = Vec::with_capacity(columns_with_types.len());
             for (i, (_, data_type)) in columns_with_types.iter().enumerate() {
-                values.push(format_row_value_for_type(row, i, data_type));
+                values.push(format_row_value_for_type(&row, i, data_type));
             }
-            value_rows.push(format!("({})", values.join(", ")));
+            let row_sql = format!("({})", values.join(", "));
+            let row_bytes = row_sql.len() + 2;
+            if !batch.is_empty()
+                && (batch.len() >= INSERT_BATCH_SIZE
+                    || batch_bytes.saturating_add(row_bytes) > INSERT_BATCH_MAX_BYTES)
+            {
+                append_insert_batch(&mut sql_chunk, table, &col_list, &batch);
+                batch.clear();
+                batch_bytes = 0;
+            }
+            batch_bytes = batch_bytes.saturating_add(row_bytes);
+            batch.push(row_sql);
+            row_total = row_total.saturating_add(1);
         }
-        if !value_rows.is_empty() {
-            sql_chunk.push_str(&format_insert_batches(table, &col_list, &value_rows));
+        drop(row_stream);
+        if !batch.is_empty() {
+            append_insert_batch(&mut sql_chunk, table, &col_list, &batch);
         }
         Ok(PreparedSnapshotTable::Dumped {
             table: table.to_string(),
-            rows: value_rows.len() as u64,
+            rows: row_total,
             sql_chunk,
         })
     }
@@ -436,6 +461,11 @@ where
         file.write_all(b"SET FOREIGN_KEY_CHECKS=0;\n")
             .await
             .map_err(|error| format!("写入快照失败: {error}"))?;
+        file.write_all(
+            b"SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO');\n",
+        )
+        .await
+        .map_err(|error| format!("写入快照失败: {error}"))?;
 
         let mut manifest = SnapshotManifest {
             connection_id: connection_id.to_string(),
@@ -752,13 +782,20 @@ impl AllColumnsLookup {
     }
 }
 
+fn is_insertable_snapshot_column(extra: &str, generation_expression: &str) -> bool {
+    let upper = extra.to_uppercase();
+    generation_expression.trim().is_empty()
+        && !upper.contains("VIRTUAL GENERATED")
+        && !upper.contains("STORED GENERATED")
+}
+
 async fn list_all_columns_with_type(
     pool: &MySqlPool,
     database: &str,
 ) -> Result<AllColumnsLookup, String> {
     let rows = sqlx::query(
-        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION",
+        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COALESCE(EXTRA, '') AS EXTRA, COALESCE(GENERATION_EXPRESSION, '') AS GENERATION_EXPRESSION \
+         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION",
     )
     .bind(database)
     .fetch_all(pool)
@@ -774,6 +811,12 @@ async fn list_all_columns_with_type(
         let Ok(column_name) = mysql_text::string(&row, "COLUMN_NAME") else {
             continue;
         };
+        let extra = mysql_text::string(&row, "EXTRA").unwrap_or_default();
+        let generation_expression =
+            mysql_text::string(&row, "GENERATION_EXPRESSION").unwrap_or_default();
+        if !is_insertable_snapshot_column(&extra, &generation_expression) {
+            continue;
+        }
         let data_type = mysql_text::string(&row, "DATA_TYPE").unwrap_or_default();
         let entry = (column_name, data_type.to_ascii_lowercase());
         lookup
@@ -807,22 +850,42 @@ async fn list_columns_with_type(
     table: &str,
 ) -> Result<Vec<(String, String)>, String> {
     let rows = sqlx::query(
-        "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, COALESCE(EXTRA, '') AS EXTRA, COALESCE(GENERATION_EXPRESSION, '') AS GENERATION_EXPRESSION \
+         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
     )
     .bind(database)
     .bind(table)
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("读取字段列表失败: {error}"))?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            let name = mysql_text::string(&row, "COLUMN_NAME").ok()?;
-            let data_type = mysql_text::string(&row, "DATA_TYPE").unwrap_or_default();
-            Some((name, data_type.to_ascii_lowercase()))
-        })
-        .collect())
+    let mut exact = Vec::new();
+    let mut insensitive = Vec::new();
+    for row in rows {
+        let Ok(row_table) = mysql_text::string(&row, "TABLE_NAME") else {
+            continue;
+        };
+        let Ok(name) = mysql_text::string(&row, "COLUMN_NAME") else {
+            continue;
+        };
+        let extra = mysql_text::string(&row, "EXTRA").unwrap_or_default();
+        let generation_expression =
+            mysql_text::string(&row, "GENERATION_EXPRESSION").unwrap_or_default();
+        if !is_insertable_snapshot_column(&extra, &generation_expression) {
+            continue;
+        }
+        let data_type = mysql_text::string(&row, "DATA_TYPE").unwrap_or_default();
+        let entry = (name, data_type.to_ascii_lowercase());
+        if row_table == table {
+            exact.push(entry);
+        } else if row_table.eq_ignore_ascii_case(table) {
+            insensitive.push(entry);
+        }
+    }
+    Ok(if !exact.is_empty() {
+        exact
+    } else {
+        insensitive
+    })
 }
 
 /// Build a SELECT that returns every column as a stable textual form, so the
@@ -955,17 +1018,39 @@ fn format_dump_statement(sql: &str) -> String {
     }
 }
 
+fn append_insert_batch(out: &mut String, table: &str, column_list: &str, batch: &[String]) {
+    if batch.is_empty() {
+        return;
+    }
+    out.push_str(&format!(
+        "INSERT INTO `{}` ({column_list}) VALUES\n{};\n",
+        escape_ident(table),
+        batch.join(",\n")
+    ));
+}
+
+#[cfg(test)]
 fn format_insert_batches(table: &str, column_list: &str, value_rows: &[String]) -> String {
-    value_rows
-        .chunks(INSERT_BATCH_SIZE)
-        .map(|batch| {
-            format!(
-                "INSERT INTO `{}` ({column_list}) VALUES\n{};\n",
-                escape_ident(table),
-                batch.join(",\n")
-            )
-        })
-        .collect()
+    let mut out = String::new();
+    let mut batch: Vec<String> = Vec::with_capacity(INSERT_BATCH_SIZE);
+    let mut batch_bytes = 0_usize;
+    for row in value_rows {
+        let row_bytes = row.len() + 2;
+        if !batch.is_empty()
+            && (batch.len() >= INSERT_BATCH_SIZE
+                || batch_bytes.saturating_add(row_bytes) > INSERT_BATCH_MAX_BYTES)
+        {
+            append_insert_batch(&mut out, table, column_list, &batch);
+            batch.clear();
+            batch_bytes = 0;
+        }
+        batch_bytes = batch_bytes.saturating_add(row_bytes);
+        batch.push(row.clone());
+    }
+    if !batch.is_empty() {
+        append_insert_batch(&mut out, table, column_list, &batch);
+    }
+    out
 }
 
 /// Restore a database from a snapshot file. A pre-restore snapshot of the
@@ -2179,6 +2264,9 @@ SET FOREIGN_KEY_CHECKS=1;"#;
         assert!(is_retryable_snapshot_error(
             "error returned from database: 1205 (HY000): Lock wait timeout exceeded"
         ));
+        assert!(is_retryable_snapshot_error(
+            "error returned from database: 1213 (40001): Deadlock found when trying to get lock; try restarting transaction"
+        ));
         assert!(is_retryable_snapshot_error("MySQL server has gone away"));
         assert!(is_retryable_snapshot_error("pool timed out while waiting for an open connection"));
         assert!(!is_retryable_snapshot_error("Access denied for user"));
@@ -2262,6 +2350,34 @@ SET FOREIGN_KEY_CHECKS=1;";
         );
         assert!(sql.contains(&format!("({});\nINSERT INTO", INSERT_BATCH_SIZE - 1)));
         assert!(sql.ends_with(&format!("({INSERT_BATCH_SIZE});\n")));
+    }
+
+    #[test]
+    fn insert_batches_split_giant_rows_by_byte_budget() {
+        let payload = "a".repeat(2_600_000);
+        let values = vec![
+            format!("(1, '{payload}')"),
+            format!("(2, '{payload}')"),
+            format!("(3, '{payload}')"),
+        ];
+
+        let sql = format_insert_batches("actprop", "`id`, `data`", &values);
+
+        assert_eq!(
+            sql.matches("INSERT INTO `actprop` (`id`, `data`) VALUES")
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn snapshot_columns_exclude_generated_columns() {
+        assert!(is_insertable_snapshot_column("", ""));
+        assert!(is_insertable_snapshot_column("auto_increment", ""));
+        assert!(is_insertable_snapshot_column("DEFAULT_GENERATED", ""));
+        assert!(!is_insertable_snapshot_column("VIRTUAL GENERATED", ""));
+        assert!(!is_insertable_snapshot_column("STORED GENERATED", ""));
+        assert!(!is_insertable_snapshot_column("", "concat(`a`, `b`)"));
     }
 
     #[test]

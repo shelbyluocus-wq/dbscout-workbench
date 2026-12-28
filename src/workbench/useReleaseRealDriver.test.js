@@ -162,6 +162,54 @@ test("real driver executes db.sync, enriches snapshot metadata, and supports db.
   assert.equal(calls.map(([cmd]) => cmd).join(","), "sync_database_overwrite,list_snapshots,restore_snapshot,release_execute_plan_writes");
 });
 
+test("real driver rejects rolled-back sync statuses and notifies onDatabaseChanged on success", async () => {
+  const changed = [];
+  for (const status of ["failedRestored", "failedRestoreFailed"]) {
+    const driver = createReleaseRealDriver({
+      createJobId: () => `job-${status}`,
+      listen: async () => () => {},
+      onDatabaseChanged: (payload) => changed.push(payload),
+      invoke: async (cmd) => {
+        if (cmd === "sync_database_overwrite") {
+          return { status, message: `sync failed (${status})`, copiedTables: ["heroprop"], droppedTables: ["old_tbl"] };
+        }
+        throw new Error(`Unexpected command: ${cmd}`);
+      },
+    });
+    const io = makeIo();
+    await assert.rejects(
+      () => driver.run("db.sync", {
+        demoRun: false,
+        connectionId: "mysql-4",
+        platform: { sourceDatabase: "newsg_4cfg", targetDatabase: "newsg_tw_cfg" },
+        syncPlan: { excluded: [] },
+      }, io),
+      (error) => error?.message === `sync failed (${status})`,
+    );
+    assert.ok(io.logsList.some((entry) => entry.tone === "error" && entry.text === `sync failed (${status})`));
+  }
+  assert.equal(changed.length, 0);
+
+  const okDriver = createReleaseRealDriver({
+    createJobId: () => "job-ok",
+    listen: async () => () => {},
+    onDatabaseChanged: (payload) => changed.push(payload),
+    invoke: async (cmd) => {
+      if (cmd === "sync_database_overwrite") {
+        return { status: "succeeded", copiedTables: ["heroprop"], droppedTables: ["old_tbl"], copiedRows: 10, backupSnapshotPath: "" };
+      }
+      throw new Error(`Unexpected command: ${cmd}`);
+    },
+  });
+  await okDriver.run("db.sync", {
+    demoRun: false,
+    connectionId: "mysql-4",
+    platform: { sourceDatabase: "newsg_4cfg", targetDatabase: "newsg_tw_cfg" },
+    syncPlan: { excluded: [] },
+  }, makeIo());
+  assert.deepEqual(changed, [{ connectionId: "mysql-4", database: "newsg_tw_cfg", droppedTables: ["old_tbl"] }]);
+});
+
 test("real driver resolves SVN conflicts, runs client sync and transfer with skipSvnUpdate, and blocks diff on remaining conflicts", async () => {
   let statusCheckCount = 0;
   const calls = [];

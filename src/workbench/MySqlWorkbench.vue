@@ -361,6 +361,7 @@ const {
   reorderConnections,
   reorderDatabases,
   loadTables,
+  invalidateDatabaseSchemas,
   refreshTableModifiedTimes,
   applyTableModifiedUpdates,
   ensureTableSchema,
@@ -3882,6 +3883,37 @@ function openDatabaseSync(target) {
 
 let databaseSyncConfirmationPending = false;
 
+async function refreshTargetDatabaseAfterSync({ connectionId, database, droppedTables = [] } = {}) {
+  if (!connectionId || !database) return;
+  const target = { connectionId, database };
+  const targetDbLower = String(database).toLowerCase();
+  invalidateDatabaseSchemas(target);
+  if (Array.isArray(droppedTables) && droppedTables.length > 0) {
+    const closedTabs = closeTableObjectTabs(workspace, {
+      connectionId: target.connectionId,
+      database: target.database,
+      tableNames: droppedTables,
+    });
+    closedTabs.forEach(clearTabCellErrors);
+  }
+  await loadTables(target);
+  const syncedTabs = workspace.tabs.filter(
+    (tab) => tab.connectionId === target.connectionId && String(tab.database || "").toLowerCase() === targetDbLower
+  );
+  for (const tab of syncedTabs) {
+    if (!tab.tableName) continue;
+    try {
+      if (tab.kind === "design") {
+        await ensureTableSchema(tab.tableName, { ...target, force: true });
+      } else if ((tab.kind || "data") === "data") {
+        await refreshTabPage(tab, 1, { refreshSchema: true });
+      }
+    } catch (error) {
+      console.error(`刷新表 ${tab.tableName} 失败:`, error);
+    }
+  }
+}
+
 async function executeDatabaseSync() {
   if (databaseSyncConfirmationPending || !databaseSync.canExecute.value) return;
   databaseSyncConfirmationPending = true;
@@ -3906,26 +3938,10 @@ async function executeDatabaseSync() {
     await databaseSync.execute();
     if (databaseSync.dialog.status !== "succeeded") return;
     resetGridState();
-
-    // 刷新目标数据库的表列表缓存（无论当前是否选中目标库）
-    await loadTables(target);
-
-    // 找到目标数据库中所有打开的标签页
-    const syncedTabs = workspace.tabs.filter(
-      (tab) => tab.connectionId === target.connectionId && tab.database === target.database
-    );
-
-    // 刷新目标数据库中所有打开的表的schema和数据
-    for (const tab of syncedTabs) {
-      if (tab.tableName) {
-        try {
-          await ensureTableSchema(tab.tableName, target);
-          await refreshTabPage(tab, 1);
-        } catch (error) {
-          console.error(`刷新表 ${tab.tableName} 失败:`, error);
-        }
-      }
-    }
+    await refreshTargetDatabaseAfterSync({
+      ...target,
+      droppedTables: databaseSync.result.value?.droppedTables || [],
+    });
   } finally {
     databaseSyncConfirmationPending = false;
   }
@@ -7187,6 +7203,7 @@ onBeforeUnmount(() => {
       @open-database-sync="openDatabaseSync"
       @open-backup-center="openBackupCenterFromRelease"
       @open-table-transfer="openTableTransfer"
+      @database-changed="refreshTargetDatabaseAfterSync"
       @minimize="minimizeReleaseFlow"
       @status-change="releaseFlowStatus = $event"
       @close="closeReleaseFlow"

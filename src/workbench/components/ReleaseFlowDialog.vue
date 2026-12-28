@@ -45,6 +45,7 @@ const emit = defineEmits([
   "open-database-sync",
   "open-backup-center",
   "open-table-transfer",
+  "database-changed",
 ]);
 
 const realMode = isTauriRuntime();
@@ -58,7 +59,9 @@ const workspace = useReleaseWorkspace({
   templates: () => props.transfer?.templates?.value || [],
   driver: composeDrivers(
     createReleaseBuildDriver({ simulateFailure: (context) => !realMode && context.demo.buildFailure && context.attempt === 1 }),
-    createReleaseRealDriver(),
+    createReleaseRealDriver({
+      onDatabaseChanged: (payload) => emit("database-changed", payload),
+    }),
     createReleaseDemoDriver(),
   ),
 });

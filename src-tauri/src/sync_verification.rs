@@ -112,7 +112,7 @@ pub fn compare_fingerprints(
 fn fingerprint_map(tables: &[TableFingerprint]) -> BTreeMap<String, &TableFingerprint> {
     tables
         .iter()
-        .map(|table| (table.name.to_lowercase(), table))
+        .map(|table| (table.name.clone(), table))
         .collect()
 }
 
@@ -138,10 +138,7 @@ pub(crate) async fn list_all_fingerprint_columns(
             data_type: mysql_text::string(&row, "DATA_TYPE")
                 .map_err(|error| format!("读取表 {table_name} 校验字段失败: {error}"))?,
         };
-        by_table
-            .entry(table_name.to_lowercase())
-            .or_default()
-            .push(column);
+        by_table.entry(table_name).or_default().push(column);
     }
     Ok(by_table)
 }
@@ -179,7 +176,7 @@ pub(crate) async fn list_table_fingerprint_columns(
     table: &str,
 ) -> Result<Vec<FingerprintColumn>, String> {
     let column_rows = sqlx::query(
-        "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
+        "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS \
          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
     )
     .bind(database)
@@ -187,17 +184,28 @@ pub(crate) async fn list_table_fingerprint_columns(
     .fetch_all(&mut *connection)
     .await
     .map_err(|error| format!("读取表 {table} 校验字段失败: {error}"))?;
-    column_rows
-        .into_iter()
-        .map(|row| {
-            Ok(FingerprintColumn {
-                name: mysql_text::string(&row, "COLUMN_NAME")
-                    .map_err(|error| format!("读取表 {table} 校验字段失败: {error}"))?,
-                data_type: mysql_text::string(&row, "DATA_TYPE")
-                    .map_err(|error| format!("读取表 {table} 校验字段失败: {error}"))?,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()
+    let mut exact = Vec::new();
+    let mut insensitive = Vec::new();
+    for row in column_rows {
+        let row_table = mysql_text::string(&row, "TABLE_NAME")
+            .map_err(|error| format!("读取表 {table} 校验表名失败: {error}"))?;
+        let column = FingerprintColumn {
+            name: mysql_text::string(&row, "COLUMN_NAME")
+                .map_err(|error| format!("读取表 {table} 校验字段失败: {error}"))?,
+            data_type: mysql_text::string(&row, "DATA_TYPE")
+                .map_err(|error| format!("读取表 {table} 校验字段失败: {error}"))?,
+        };
+        if row_table == table {
+            exact.push(column);
+        } else if row_table.eq_ignore_ascii_case(table) {
+            insensitive.push(column);
+        }
+    }
+    Ok(if !exact.is_empty() {
+        exact
+    } else {
+        insensitive
+    })
 }
 
 async fn capture_semantic_data_fingerprint_with_columns(
@@ -431,5 +439,40 @@ mod tests {
 
         assert_eq!(source, target);
         assert_ne!(source, "(`id` varchar(20)) ENGINE=InnoDB");
+    }
+
+    #[test]
+    fn compare_fingerprints_keeps_case_colliding_tables_distinct() {
+        let source = vec![table("chatbanexprop", "(id int)", 4, Some(10))];
+        let target = vec![
+            table("chatbanExprop", "(id int)", 4, Some(99)),
+            table("chatbanexprop", "(id int)", 4, Some(20)),
+        ];
+
+        let mismatches = compare_fingerprints(&source, &target);
+        let details = mismatches
+            .iter()
+            .map(|item| format!("{}:{}", item.table, item.kind.as_str()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            details,
+            vec!["chatbanExprop:extra_table", "chatbanexprop:data_checksum"]
+        );
+
+        let missing_case = compare_fingerprints(
+            &[
+                table("chatbanExprop", "(id int)", 1, Some(1)),
+                table("chatbanexprop", "(id int)", 2, Some(2)),
+            ],
+            &[table("chatbanexprop", "(id int)", 2, Some(2))],
+        );
+        assert_eq!(
+            missing_case,
+            vec![super::TableMismatch {
+                table: "chatbanExprop".into(),
+                kind: MismatchKind::MissingTable,
+            }]
+        );
     }
 }
