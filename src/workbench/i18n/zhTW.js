@@ -1714,6 +1714,8 @@ export default Object.freeze({
   "blackcatMcp.group.schemaHint": "增刪改欄位、主鍵、預設值和註解",
   "blackcatMcp.group.manageTables": "複製、重新命名和刪除表",
   "blackcatMcp.group.manageTablesHint": "刪除不可復原",
+  "blackcatMcp.group.tableTransfer": "一鍵轉表",
+  "blackcatMcp.group.tableTransferHint": "依黑貓已設模板執行轉表腳本、SVN 更新並覆蓋進遊戲專案",
   "blackcatMcp.writeNote": "外部 AI 每次寫入前仍需取得你的確認。",
   "blackcatMcp.connectTitle": "接入方式",
   "blackcatMcp.copy": "複製",

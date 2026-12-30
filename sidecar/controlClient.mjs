@@ -152,15 +152,18 @@ export class ControlClient {
     return this.capabilities.has(capability);
   }
 
-  async request(op, payload = {}) {
+  async request(op, payload = {}, options = {}) {
     await this.connect();
     const id = `mcp-${process.pid}-${Date.now()}-${++this.sequence}`;
     const message = { op, id, ...payload };
+    const timeoutMs = Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : (this.options.requestTimeoutMs || REQUEST_TIMEOUT_MS);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`黑猫控制请求超时：${op}。黑猫可能仍在处理；如果是修改，先核对数据再决定是否重试，不要直接重发`));
-      }, this.options.requestTimeoutMs || REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.write(`${JSON.stringify(message)}\n`, (error) => {
         if (!error) return;

@@ -93,6 +93,10 @@ test("authenticates and correlates JSON-line requests", async () => {
   const client = new ControlClient({ candidates: [discovery], requestTimeoutMs: 2_000 });
   try {
     assert.deepEqual(await client.request("get_context"), { echoed: "get_context" });
+    assert.deepEqual(
+      await client.request("table_transfer", { action: "list" }, { timeoutMs: 5_000 }),
+      { echoed: "table_transfer" }
+    );
   } finally {
     client.close();
     await new Promise((resolve) => listener.close(resolve));

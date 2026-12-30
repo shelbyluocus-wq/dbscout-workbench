@@ -52,6 +52,15 @@ function assertCuratedTools(tools) {
   assert.ok(names.includes("export_table_xlsx"));
   assert.ok(names.includes("preview_import_xlsx"));
   assert.ok(names.includes("import_table_xlsx"));
+  assert.ok(names.includes("list_table_transfer_templates"));
+  assert.ok(names.includes("run_table_transfer"));
+  assert.equal(tools.find((tool) => tool.name === "list_table_transfer_templates")?.annotations?.readOnlyHint, true);
+  const runTransfer = tools.find((tool) => tool.name === "run_table_transfer");
+  assert.equal(runTransfer?.annotations?.destructiveHint, true);
+  assert.ok(runTransfer.inputSchema.required.includes("template"));
+  assert.ok(runTransfer.inputSchema.required.includes("confirmed"));
+  assert.equal(runTransfer.inputSchema.properties.scriptPath, undefined);
+  assert.equal(runTransfer.inputSchema.properties.projectRoot, undefined);
   assert.ok(names.includes("run_read_query"));
   assert.ok(names.includes("read_table_page"));
   for (const name of ["run_write_query", "undo_ai_write", "apply_table_design_change", "create_table", "copy_tables", "rename_table", "drop_tables"]) {
@@ -80,8 +89,8 @@ function assertCuratedTools(tools) {
     assert.ok(!names.includes(name), name);
   }
   // Every AI client reads the whole catalogue before it does anything.
-  assert.ok(tools.length <= 46, `${tools.length} tools`);
-  assert.ok(JSON.stringify(tools).length < 37_000, `${JSON.stringify(tools).length} characters`);
+  assert.ok(tools.length <= 48, `${tools.length} tools`);
+  assert.ok(JSON.stringify(tools).length < 38_500, `${JSON.stringify(tools).length} characters`);
   assert.ok(names.includes("refresh_table"));
   assert.equal(
     tools.find((tool) => tool.name === "import_table_xlsx")?.annotations?.destructiveHint,
@@ -274,6 +283,48 @@ test("undoing goes by the id of a write, on a desktop that can undo", async () =
   await withDesktop({}, async (client, requests) => {
     for (const [name, args] of [["list_ai_writes", scope], ["undo_ai_write", { ...scope, undoId: "undo-1", confirmed: true }]]) {
       assert.match((await client.callTool({ name, arguments: args })).content[0].text, /请更新黑猫/);
+    }
+    assert.equal(requests.length, 0);
+  });
+});
+
+test("table transfer lists and runs configured templates on capable desktops", async () => {
+  await withDesktop({ capabilities: ["table_transfer"] }, async (client, requests) => {
+    assert.notEqual((await client.callTool({ name: "list_table_transfer_templates", arguments: {} })).isError, true);
+    assert.deepEqual(requests.at(-1), { op: "table_transfer", id: requests.at(-1).id, action: "list" });
+
+    const before = requests.length;
+    for (const bad of [
+      { template: "决胜2" },
+      { template: "决胜2", confirmed: false },
+      { template: "", confirmed: true },
+      { template: "决胜2", conflictStrategy: "bogus", confirmed: true },
+    ]) {
+      assert.equal((await client.callTool({ name: "run_table_transfer", arguments: bad })).isError, true);
+    }
+    assert.equal(requests.length, before);
+
+    const run = await client.callTool({
+      name: "run_table_transfer",
+      arguments: { template: "决胜2", skipSvnUpdate: true, conflictStrategy: "mine", confirmed: true },
+    });
+    assert.notEqual(run.isError, true);
+    assert.deepEqual(requests.at(-1), {
+      op: "table_transfer",
+      id: requests.at(-1).id,
+      action: "run",
+      args: { template: "决胜2", skipSvnUpdate: true, conflictStrategy: "mine", confirmed: true },
+    });
+    assert.match(client.getInstructions(), /list_table_transfer_templates/);
+  });
+  await withDesktop({}, async (client, requests) => {
+    for (const [name, args] of [
+      ["list_table_transfer_templates", {}],
+      ["run_table_transfer", { template: "决胜1", confirmed: true }],
+    ]) {
+      const refused = await client.callTool({ name, arguments: args });
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /请更新黑猫/);
     }
     assert.equal(requests.length, 0);
   });

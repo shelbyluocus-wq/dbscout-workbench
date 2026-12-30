@@ -110,6 +110,8 @@ pub struct McpPermissions {
     pub schema: bool,
     #[serde(default = "default_true")]
     pub manage_tables: bool,
+    #[serde(default = "default_true")]
+    pub table_transfer: bool,
 }
 
 impl Default for McpPermissions {
@@ -122,6 +124,7 @@ impl Default for McpPermissions {
             write_data: true,
             schema: true,
             manage_tables: true,
+            table_transfer: true,
         }
     }
 }
@@ -136,6 +139,7 @@ enum McpPermission {
     WriteData,
     Schema,
     ManageTables,
+    TableTransfer,
 }
 
 impl McpPermission {
@@ -148,6 +152,7 @@ impl McpPermission {
             McpPermission::WriteData => "修改数据",
             McpPermission::Schema => "修改表结构",
             McpPermission::ManageTables => "复制、重命名和删除表",
+            McpPermission::TableTransfer => "一键转表",
         }
     }
 
@@ -160,6 +165,7 @@ impl McpPermission {
             McpPermission::WriteData => permissions.write_data,
             McpPermission::Schema => permissions.schema,
             McpPermission::ManageTables => permissions.manage_tables,
+            McpPermission::TableTransfer => permissions.table_transfer,
         }
     }
 }
@@ -255,6 +261,12 @@ enum ControlRequest {
         #[serde(default)]
         args: Value,
     },
+    TableTransfer {
+        id: String,
+        action: String,
+        #[serde(default)]
+        args: Value,
+    },
 }
 
 fn parse_control_request(line: &str) -> Result<ControlRequest, String> {
@@ -304,6 +316,7 @@ fn required_permission(request: &ControlRequest) -> Option<McpPermission> {
             _ => None,
         },
         ControlRequest::ImportTable { .. } => Some(McpPermission::WriteData),
+        ControlRequest::TableTransfer { .. } => Some(McpPermission::TableTransfer),
         _ => None,
     }
 }
@@ -460,6 +473,9 @@ fn read_request_timeout(request: &ControlRequest) -> Option<Duration> {
         {
             Some(READ_DB_TOOL_TIMEOUT)
         }
+        ControlRequest::TableTransfer { action, .. } if action == "list" => {
+            Some(READ_DB_TOOL_TIMEOUT)
+        }
         ControlRequest::ExportTable { .. } => Some(EXPORT_TABLE_TIMEOUT),
         _ => None,
     }
@@ -471,6 +487,8 @@ fn lane_of(request: &ControlRequest) -> Lane {
     match request {
         ControlRequest::UiAction { action, .. } if action == "refresh_table" => Lane::Write,
         ControlRequest::UiAction { .. } | ControlRequest::GetContext { .. } => Lane::Interface,
+        ControlRequest::TableTransfer { action, .. } if action == "run" => Lane::Write,
+        ControlRequest::TableTransfer { .. } => Lane::Read,
         _ if required_permission(request).is_some_and(|permission| {
             matches!(
                 permission,
@@ -489,6 +507,12 @@ fn lane_of(request: &ControlRequest) -> Lane {
 
 fn activity_kind(request: &ControlRequest) -> Option<ControlActivityKind> {
     if matches!(request, ControlRequest::DbTool { func, .. } if func == "preview_write_query") {
+        return Some(ControlActivityKind::Read);
+    }
+    if matches!(request, ControlRequest::TableTransfer { action, .. } if action == "run") {
+        return Some(ControlActivityKind::Write);
+    }
+    if matches!(request, ControlRequest::TableTransfer { .. }) {
         return Some(ControlActivityKind::Read);
     }
     if matches!(request, ControlRequest::UiAction { .. }) {
@@ -660,13 +684,14 @@ fn request_id(request: &ControlRequest) -> &str {
         | ControlRequest::GetContext { id }
         | ControlRequest::GetConnections { id }
         | ControlRequest::ExportTable { id, .. }
-        | ControlRequest::ImportTable { id, .. } => id.as_str(),
+        | ControlRequest::ImportTable { id, .. }
+        | ControlRequest::TableTransfer { id, .. } => id.as_str(),
         ControlRequest::Hello { .. } => "",
     }
 }
 
 fn request_needs_frontend_ready(request: &ControlRequest) -> bool {
-    !matches!(request, ControlRequest::Hello { .. })
+    !matches!(request, ControlRequest::Hello { .. } | ControlRequest::TableTransfer { .. })
         && !matches!(
             request,
             ControlRequest::UiAction { action, .. } if action == "reveal_window"
@@ -901,7 +926,7 @@ async fn handle_connection(app: AppHandle, stream: tokio::net::TcpStream, token:
         "protocolVersion": CONTROL_PROTOCOL_VERSION,
         "enabled": app.state::<ControlServerState>().enabled.load(Ordering::Acquire),
         "permissions": *app.state::<ControlServerState>().permissions.read().await,
-        "capabilities": ["get_connections", "table_query", "write_check", "write_undo"],
+        "capabilities": ["get_connections", "table_query", "write_check", "write_undo", "table_transfer"],
     });
     if write_line(&mut write_half, &hello).await.is_err() {
         return;
@@ -1026,6 +1051,32 @@ async fn dispatch(app: &AppHandle, request: ControlRequest) -> Value {
             Ok(data) => response_ok(&id, data),
             Err(error) => response_err(&id, &error),
         },
+        ControlRequest::TableTransfer { id, action, args } => {
+            let state = app.state::<AppState>();
+            let outcome = match action.as_str() {
+                "list" => match request_timeout {
+                    Some(limit) => match timeout(
+                        limit,
+                        crate::table_transfer::list_for_mcp(app, &state.table_transfer),
+                    )
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err(format!(
+                            "读取转表模板超时（超过 {} 秒），已停止",
+                            limit.as_secs()
+                        )),
+                    },
+                    None => crate::table_transfer::list_for_mcp(app, &state.table_transfer).await,
+                },
+                "run" => crate::table_transfer::run_for_mcp(app, &state.table_transfer, args).await,
+                other => Err(format!("不支持的转表动作：{other}")),
+            };
+            match outcome {
+                Ok(data) => response_ok(&id, data),
+                Err(error) => response_err(&id, &error),
+            }
+        }
     }
 }
 
@@ -1796,9 +1847,13 @@ mod tests {
     }
 
     #[test]
-    fn only_reveal_window_bypasses_frontend_connection_readiness() {
+    fn only_reveal_window_and_table_transfer_bypass_frontend_connection_readiness() {
         let reveal = parse_control_request(
             r#"{"op":"ui_action","id":"1","action":"reveal_window","args":{}}"#,
+        )
+        .unwrap();
+        let transfer = parse_control_request(
+            r#"{"op":"table_transfer","id":"4","action":"list","args":{}}"#,
         )
         .unwrap();
         let open = parse_control_request(
@@ -1810,6 +1865,7 @@ mod tests {
                 .unwrap();
 
         assert!(!request_needs_frontend_ready(&reveal));
+        assert!(!request_needs_frontend_ready(&transfer));
         assert!(request_needs_frontend_ready(&open));
         assert!(request_needs_frontend_ready(&read));
     }
@@ -1953,6 +2009,17 @@ mod tests {
             ),
             Some(McpPermission::WriteData)
         );
+        for action in ["list", "run"] {
+            assert_eq!(
+                required_permission(
+                    &parse_control_request(&format!(
+                        r#"{{"op":"table_transfer","id":"1","action":"{action}","args":{{}}}}"#
+                    ))
+                    .unwrap()
+                ),
+                Some(McpPermission::TableTransfer)
+            );
+        }
         for op in [
             r#"{"op":"hello","token":"t"}"#,
             r#"{"op":"get_context","id":"1"}"#,
@@ -1973,11 +2040,13 @@ mod tests {
         assert_eq!(McpPermission::WriteData.label(), "修改数据");
         assert_eq!(McpPermission::Schema.label(), "修改表结构");
         assert_eq!(McpPermission::ManageTables.label(), "复制、重命名和删除表");
+        assert_eq!(McpPermission::TableTransfer.label(), "一键转表");
         let permissions = McpPermissions {
             navigate: false,
             write_data: false,
             schema: false,
             manage_tables: false,
+            table_transfer: false,
             ..Default::default()
         };
         for permission in [
@@ -1985,10 +2054,12 @@ mod tests {
             McpPermission::WriteData,
             McpPermission::Schema,
             McpPermission::ManageTables,
+            McpPermission::TableTransfer,
         ] {
             assert!(!permission.granted(&permissions));
         }
         assert!(McpPermission::Navigate.granted(&McpPermissions::default()));
+        assert!(McpPermission::TableTransfer.granted(&McpPermissions::default()));
     }
 
     #[test]
@@ -1998,6 +2069,7 @@ mod tests {
         assert!(permissions.write_data);
         assert!(permissions.schema);
         assert!(permissions.manage_tables);
+        assert!(permissions.table_transfer);
         let value = serde_json::to_value(permissions).unwrap();
         assert_eq!(
             value,
@@ -2006,6 +2078,7 @@ mod tests {
                 "writeData": true,
                 "schema": true,
                 "manageTables": true,
+                "tableTransfer": true,
                 "readProject": false,
                 "scanRelations": false,
                 "editRelations": false,
@@ -2035,6 +2108,14 @@ mod tests {
         }
         assert_eq!(lane_of(&ui_action("open_table")), Lane::Interface);
         assert_eq!(lane_of(&ui_action("refresh_table")), Lane::Write);
+        let transfer_list = parse_control_request(r#"{"op":"table_transfer","id":"1","action":"list","args":{}}"#).unwrap();
+        let transfer_run = parse_control_request(r#"{"op":"table_transfer","id":"2","action":"run","args":{"template":"决胜2","confirmed":true}}"#).unwrap();
+        assert_eq!(lane_of(&transfer_list), Lane::Read);
+        assert_eq!(lane_of(&transfer_run), Lane::Write);
+        assert_eq!(read_request_timeout(&transfer_list), Some(READ_DB_TOOL_TIMEOUT));
+        assert_eq!(read_request_timeout(&transfer_run), None);
+        assert_eq!(activity_kind(&transfer_list), Some(ControlActivityKind::Read));
+        assert_eq!(activity_kind(&transfer_run), Some(ControlActivityKind::Write));
         assert_eq!(activity_kind(&db_tool("preview_write_query")), Some(ControlActivityKind::Read));
         assert_eq!(required_permission(&db_tool("preview_write_query")), Some(McpPermission::WriteData));
     }

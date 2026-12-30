@@ -15,6 +15,7 @@ test("the desktop's settings decide which groups are hidden", async () => {
     for (const [saved, hidden] of [
       ['{"enabled":true}', defaults],
       ['{"permissions":{"navigate":false,"scanRelations":true}}', ["navigate", "readProject", "editRelations"]],
+      ['{"permissions":{"tableTransfer":false}}', ["tableTransfer", "readProject", "scanRelations", "editRelations"]],
       // Unreadable settings hide nothing: the desktop still checks each request.
       ["{", []],
     ]) {
@@ -22,6 +23,8 @@ test("the desktop's settings decide which groups are hidden", async () => {
       assert.deepEqual(await hiddenGroups(file), hidden, saved);
     }
     assert.ok(toolsOf(["scanRelations"]).has("start_reference_scan"));
+    assert.ok(toolsOf(["tableTransfer"]).has("list_table_transfer_templates"));
+    assert.ok(toolsOf(["tableTransfer"]).has("run_table_transfer"));
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

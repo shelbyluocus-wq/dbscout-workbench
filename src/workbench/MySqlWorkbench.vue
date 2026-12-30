@@ -2938,6 +2938,28 @@ watch(controlContextSignature, () => {
   void agent.updateControlContext(controlContextSnapshot());
 }, { immediate: true });
 
+if (!isFolderWindow) {
+  watch(
+    () => tableTransfer.templates.value,
+    (list) => {
+      void invokeWorkbench("table_transfer_sync_templates", {
+        templates: (Array.isArray(list) ? list : []).map(
+          ({ id, name, builtIn, scriptPath, projectRoot, conflictStrategy, retentionDays }) => ({
+            id,
+            name,
+            builtIn: Boolean(builtIn),
+            scriptPath,
+            projectRoot,
+            conflictStrategy,
+            retentionDays,
+          }),
+        ),
+      }).catch(() => {});
+    },
+    { immediate: true },
+  );
+}
+
 async function processNextAgentWorkbenchAction() {
   if (agentWorkbenchActionProcessing) return;
   const action = agent.pendingWorkbenchActions.value[0];

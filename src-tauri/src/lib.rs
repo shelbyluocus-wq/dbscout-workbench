@@ -239,6 +239,7 @@ pub fn run() {
             commands::table_transfer_run,
             commands::table_transfer_cleanup,
             commands::table_transfer_cancel,
+            commands::table_transfer_sync_templates,
             config_relations::commands::config_relations_overview,
             config_relations::commands::config_relations_table,
             config_relations::commands::config_relations_graph,

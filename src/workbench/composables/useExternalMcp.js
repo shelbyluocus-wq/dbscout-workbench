@@ -1,7 +1,7 @@
 import { ref } from "vue";
 import { listenWorkbenchEvent } from "../utils/tauriBridge.js";
 
-const DEFAULT_PERMISSIONS = { navigate: true, writeData: true, schema: true, manageTables: true, readProject: false, scanRelations: false, editRelations: false };
+const DEFAULT_PERMISSIONS = { navigate: true, writeData: true, schema: true, manageTables: true, tableTransfer: true, readProject: false, scanRelations: false, editRelations: false };
 
 function normalizeRowIdentity(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;

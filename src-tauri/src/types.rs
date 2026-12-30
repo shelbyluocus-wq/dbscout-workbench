@@ -2199,6 +2199,46 @@ pub struct TableTransferTemplatePaths {
     pub project_root: String,
 }
 
+/// 一键转表完整模板配置：由前端同步到应用数据目录，供外部 MCP 查询和执行。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TableTransferTemplateConfig {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default)]
+    pub script_path: String,
+    #[serde(default)]
+    pub project_root: String,
+    #[serde(default = "default_table_transfer_conflict_strategy")]
+    pub conflict_strategy: String,
+    #[serde(default = "default_table_transfer_retention_days")]
+    pub retention_days: u32,
+}
+
+fn default_table_transfer_conflict_strategy() -> String {
+    "theirs".to_string()
+}
+
+fn default_table_transfer_retention_days() -> u32 {
+    7
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TableTransferTemplateSummary {
+    pub id: String,
+    pub name: String,
+    pub built_in: bool,
+    pub script_path: String,
+    pub project_root: String,
+    pub conflict_strategy: String,
+    pub ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

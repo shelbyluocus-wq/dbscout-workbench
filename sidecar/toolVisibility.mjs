@@ -12,6 +12,7 @@ export const TOOL_GROUPS = Object.freeze({
   writeData: { label: "修改数据", tools: ["preview_write_query", "run_write_query", "list_ai_writes", "undo_ai_write", "preview_import_xlsx", "import_table_xlsx"] },
   schema: { label: "修改表结构", tools: ["preview_create_table", "create_table", "preview_table_design_change", "apply_table_design_change"] },
   manageTables: { label: "复制、重命名和删除表", tools: ["copy_tables", "rename_table", "drop_tables"] },
+  tableTransfer: { label: "一键转表", tools: ["list_table_transfer_templates", "run_table_transfer"] },
   readProject: { label: "读取绑定项目代码", tools: ["read_relation_code", "search_relation_code"] },
   scanRelations: { label: "后台关联扫描", tools: ["start_reference_scan", "get_reference_scan", "control_reference_scan", "preview_relation_rule"] },
   editRelations: { label: "修改本地关联规则", tools: ["apply_relation_rule"] },

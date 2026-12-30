@@ -290,6 +290,15 @@ pub fn table_transfer_cancel(state: State<'_, AppState>, job_id: String) -> bool
 }
 
 #[tauri::command]
+pub fn table_transfer_sync_templates(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    templates: Vec<crate::types::TableTransferTemplateConfig>,
+) -> Result<(), String> {
+    crate::table_transfer::sync_templates(&app, &state.table_transfer, templates)
+}
+
+#[tauri::command]
 pub async fn agent_runtime_status(app: AppHandle) -> Result<AgentRuntimeStatusResponse, String> {
     tauri::async_runtime::spawn_blocking(move || crate::agent_runtime::status(&app))
         .await

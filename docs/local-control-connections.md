@@ -192,6 +192,24 @@ The hello capability `write_undo` announces both operations; undoing needs the
 Checks: `cargo test --manifest-path src-tauri/Cargo.toml --lib -- write_undo`, also
 with `--ignored` and `DBSCOUT_TEST_MYSQL_URL` as above.
 
+## One-click table transfer
+
+`list_table_transfer_templates` returns the configured transfer templates (built-in
+`juesheng-1` / `决胜1`, `juesheng-2` / `决胜2`, and user custom templates synced
+from the workbench to `table-transfer-templates.json` plus built-in path discovery
+on Windows and macOS), their readiness, any path issue, and whether a transfer job
+is running. `run_table_transfer` runs one configured template by id, name, or
+built-in alias (`决胜1`/`nzg`, `决胜2`/`jswz`), sharing the single-flight lock and
+engine with the desktop dialog. Arbitrary external script or project paths are not
+accepted. Optional `skipSvnUpdate` and `conflictStrategy` override the run;
+`confirmed: true` and the **一键转表** (`tableTransfer`) permission are required.
+Because table transfer does not use Blackcat's database pools, it does not wait for
+all saved database connections to finish restoring on startup.
+The hello capability `table_transfer` announces both operations.
+
+Checks: `node --test sidecar/mcp-server.test.mjs sidecar/toolVisibility.test.mjs`,
+`cargo test --manifest-path src-tauri/Cargo.toml --lib -- table_transfer control_server`.
+
 ## Tools follow the permissions
 
 The MCP leaves out the tools of a switched-off permission group, so an AI does not

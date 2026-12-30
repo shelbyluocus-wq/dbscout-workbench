@@ -26,6 +26,7 @@ const INSTRUCTIONS = `黑猫是用户桌面上的数据库工具，这些工具�
 - 改结构：get_table_design → preview_table_design_change（新表用 preview_create_table）→ 用户确认 → 用 previewId 应用。
 - confirmed=true 只在用户已同意这次具体操作后传，预览成功不等于用户同意。
 - 界面：open_table、focus_cell 把表或单元格展示给用户，连续动作用 run_ui_actions。
+- 转表：先用 list_table_transfer_templates 查“决胜1”“决胜2”等模板和路径；确认后用 run_table_transfer 按模板名或 ID 转表。
 - 游戏配置表的引用关系先看 get_relation_overview。候选命中不是引用证明；保存规则需用户确认。
 - 权限关闭的工具不会列出，或提示 disabled。需要时用 get_mcp_capabilities 查看 hidden，请用户在 更多 → 黑猫 MCP 中打开，不要绕过。`;
 
@@ -605,6 +606,41 @@ register(
     },
   },
   (args) => executeExternalImport(control, args)
+);
+
+const TABLE_TRANSFER_TIMEOUT_MS = 600_000;
+
+register(
+  "list_table_transfer_templates",
+  {
+    title: "列出转表模板",
+    description: "列出黑猫「一键转表」模板（含决胜1、决胜2及自定义模板）的 id、名称、脚本和工程路径、冲突策略、是否就绪，以及当前是否在转表。",
+    inputSchema: z.object({}),
+    annotations: readOnlyAnnotations,
+  },
+  async () => {
+    await requireCapability("table_transfer", "一键转表");
+    return control.request("table_transfer", { action: "list" });
+  }
+);
+
+register(
+  "run_table_transfer",
+  {
+    title: "一键转表",
+    description: "按黑猫已配模板执行一键转表（跑脚本 → 找产出 → SVN 更新工程 → 覆盖进 assets）。template 传模板名或 ID（如“决胜2”“决胜1”“juesheng-2”“juesheng-1”），不接受任意外部脚本路径。",
+    inputSchema: z.object({
+      template: z.string().min(1).describe("模板名或 ID，如 决胜2、决胜1、juesheng-2、juesheng-1"),
+      skipSvnUpdate: z.boolean().optional().describe("true 时跳过 SVN 更新，仅跑脚本并拷贝产出"),
+      conflictStrategy: z.enum(["theirs", "mine", "manual"]).optional().describe("临时覆盖本次 SVN 冲突策略"),
+      confirmed: confirmedField,
+    }),
+    annotations: writeAnnotations,
+  },
+  async (args) => {
+    await requireCapability("table_transfer", "一键转表");
+    return control.request("table_transfer", { action: "run", args }, { timeoutMs: TABLE_TRANSFER_TIMEOUT_MS });
+  }
 );
 
 registerRelationTools(register, control);

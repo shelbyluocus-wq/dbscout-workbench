@@ -1713,6 +1713,8 @@ export default Object.freeze({
   "blackcatMcp.group.schemaHint": "Add, edit, and drop fields, primary keys, defaults, and comments",
   "blackcatMcp.group.manageTables": "Copy, rename, and drop tables",
   "blackcatMcp.group.manageTablesHint": "Dropping cannot be undone",
+  "blackcatMcp.group.tableTransfer": "One-click table transfer",
+  "blackcatMcp.group.tableTransferHint": "Run configured transfer scripts, SVN update, and copy outputs into game projects",
   "blackcatMcp.writeNote": "External AI still needs your confirmation before every write.",
   "blackcatMcp.connectTitle": "Connection setup",
   "blackcatMcp.copy": "Copy",

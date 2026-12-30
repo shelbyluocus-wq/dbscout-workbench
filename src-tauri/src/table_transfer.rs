@@ -13,11 +13,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use tauri::{AppHandle, Emitter, Window};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, Window};
 
 use crate::svn_client::{self, SvnClient};
 use crate::types::{
-    TableTransferProgress, TableTransferRunRequest, TableTransferRunResult, TableTransferTemplatePaths,
+    TableTransferProgress, TableTransferRunRequest, TableTransferRunResult,
+    TableTransferTemplateConfig, TableTransferTemplatePaths, TableTransferTemplateSummary,
 };
 use crate::work_scheduler::WorkCancellation;
 
@@ -47,6 +49,10 @@ const COMPLETED_JOB_HISTORY_LIMIT: usize = 64;
 /// 避免 window.emit 堵住子进程（手动双击 20 秒、软件代跑变几分钟的根因）。
 const SCRIPT_LOG_TAIL_LINES: usize = 80;
 const SVN_LOG_TAIL_LINES: usize = 80;
+const TEMPLATES_FILE_NAME: &str = "table-transfer-templates.json";
+const MCP_LOG_CAPTURE_LIMIT: usize = 200;
+const MCP_LOG_TAIL_LIMIT: usize = 40;
+const MCP_ERROR_LOG_TAIL_LIMIT: usize = 20;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -71,6 +77,7 @@ struct TableTransferJobState {
 #[derive(Default)]
 pub struct TableTransferJobs {
     state: Arc<StdMutex<TableTransferJobState>>,
+    templates: Arc<StdMutex<Option<Vec<TableTransferTemplateConfig>>>>,
 }
 
 pub struct TableTransferJobGuard {
@@ -80,6 +87,14 @@ pub struct TableTransferJobGuard {
 }
 
 impl TableTransferJobs {
+    pub fn active_job_id(&self) -> Option<String> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active.as_ref().map(|(id, _)| id.clone())
+    }
+
     pub fn register(&self, job_id: &str) -> Result<TableTransferJobGuard, String> {
         let job_id = job_id.trim();
         if job_id.is_empty() {
@@ -166,30 +181,87 @@ impl Drop for TableTransferJobGuard {
 // ── 进度事件 ───────────────────────────────────────────────────
 
 #[derive(Clone)]
+enum ProgressTarget {
+    Window(Window),
+    App(AppHandle),
+}
+
+#[derive(Clone)]
 struct ProgressEmitter {
-    window: Window,
+    target: ProgressTarget,
     job_id: String,
+    captured_logs: Option<Arc<StdMutex<VecDeque<String>>>>,
 }
 
 impl ProgressEmitter {
     fn new(window: &Window, job_id: &str) -> Self {
         Self {
-            window: window.clone(),
+            target: ProgressTarget::Window(window.clone()),
             job_id: job_id.to_string(),
+            captured_logs: None,
         }
     }
 
+    fn for_app(app: &AppHandle, job_id: &str) -> Self {
+        Self {
+            target: ProgressTarget::App(app.clone()),
+            job_id: job_id.to_string(),
+            captured_logs: Some(Arc::new(StdMutex::new(VecDeque::new()))),
+        }
+    }
+
+    fn record_log_text(&self, text: &str) {
+        let Some(buffer) = &self.captured_logs else {
+            return;
+        };
+        let mut logs = buffer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for part in text.lines() {
+            let trimmed = part.trim_end();
+            if trimmed.trim().is_empty() {
+                continue;
+            }
+            if logs.len() >= MCP_LOG_CAPTURE_LIMIT {
+                logs.pop_front();
+            }
+            logs.push_back(trimmed.to_string());
+        }
+    }
+
+    fn captured_tail(&self, max_lines: usize) -> Vec<String> {
+        let Some(buffer) = &self.captured_logs else {
+            return Vec::new();
+        };
+        let logs = buffer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let skip = logs.len().saturating_sub(max_lines);
+        logs.iter().skip(skip).cloned().collect()
+    }
+
     fn emit(&self, stage: &str, status: &str, message: impl Into<String>, line: Option<String>) {
-        let _ = self.window.emit(
-            TABLE_TRANSFER_PROGRESS_EVENT,
-            TableTransferProgress {
-                job_id: self.job_id.clone(),
-                stage: stage.to_string(),
-                status: status.to_string(),
-                message: message.into(),
-                line,
-            },
-        );
+        let message = message.into();
+        if let Some(ref text) = line {
+            self.record_log_text(text);
+        } else if !message.trim().is_empty() {
+            self.record_log_text(&message);
+        }
+        let payload = TableTransferProgress {
+            job_id: self.job_id.clone(),
+            stage: stage.to_string(),
+            status: status.to_string(),
+            message,
+            line,
+        };
+        match &self.target {
+            ProgressTarget::Window(window) => {
+                let _ = window.emit(TABLE_TRANSFER_PROGRESS_EVENT, payload);
+            }
+            ProgressTarget::App(app) => {
+                let _ = app.emit(TABLE_TRANSFER_PROGRESS_EVENT, payload);
+            }
+        }
     }
 
     fn log(&self, stage: &str, line: impl Into<String>) {
@@ -249,32 +321,47 @@ fn is_nzg_project(dir: &Path) -> bool {
     dir.join("assets").is_dir() && json_name_field(&dir.join("project.json")).as_deref() == Some("nzg")
 }
 
-fn first_matching_script(dir: &Path, prefer: &str) -> Option<PathBuf> {
-    let preferred = dir.join(prefer);
-    if preferred.is_file() {
-        return Some(preferred);
+fn is_supported_script_for_platform(path: &Path, windows: bool) -> bool {
+    let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if windows {
+        matches!(extension.as_str(), "bat" | "cmd" | "lnk" | "exe")
+    } else {
+        matches!(extension.as_str(), "sh" | "command")
+    }
+}
+
+fn first_matching_script_for_platform(dir: &Path, stem: &str, windows: bool) -> Option<PathBuf> {
+    let preferred_names: Vec<String> = if windows {
+        vec![format!("{stem}.bat")]
+    } else {
+        vec![format!("{stem}.command"), format!("{stem}.sh")]
+    };
+    for prefer in &preferred_names {
+        let candidate = dir.join(prefer);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
     let entries = std::fs::read_dir(dir).ok()?;
     let mut fallback = None;
     for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || !is_supported_script_for_platform(&path, windows) {
+            continue;
+        }
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if !name.contains("生成全部配置") || name.contains("3区") {
             continue;
         }
-        let extension = entry
-            .path()
-            .extension()
-            .map(|value| value.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !matches!(extension.as_str(), "bat" | "cmd" | "lnk" | "exe") {
-            continue;
-        }
-        if name.contains(prefer.trim_end_matches(".bat")) {
-            return Some(entry.path());
+        if name.contains(stem) {
+            return Some(path);
         }
         if fallback.is_none() {
-            fallback = Some(entry.path());
+            fallback = Some(path);
         }
     }
     fallback
@@ -299,27 +386,29 @@ fn script_dirs_walking_up(project: &Path, tails: &[&[&str]]) -> Vec<PathBuf> {
     dirs
 }
 
-fn jswz_script_for_project(project: &Path) -> Option<PathBuf> {
+fn jswz_script_for_project_for_platform(project: &Path, windows: bool) -> Option<PathBuf> {
     let tails: &[&[&str]] = &[
         &["tool", "生成配置", "1-生成全部配置-客户端"],
         &["chengxu", "tool", "生成配置", "1-生成全部配置-客户端"],
         &["client", "tool", "生成配置", "1-生成全部配置-客户端"],
+        &["工具", "生成配置", "1-生成全部配置-客户端"],
     ];
     for dir in script_dirs_walking_up(project, tails) {
-        if let Some(script) = first_matching_script(&dir, "4区生成全部配置.bat") {
+        if let Some(script) = first_matching_script_for_platform(&dir, "4区生成全部配置", windows) {
             return Some(script);
         }
     }
     None
 }
 
-fn nzg_script_for_project(project: &Path) -> Option<PathBuf> {
+fn nzg_script_for_project_for_platform(project: &Path, windows: bool) -> Option<PathBuf> {
     let tails: &[&[&str]] = &[
         &["tools", "生成配置", "1-生成全部配置-客户端"],
         &["trunk", "tools", "生成配置", "1-生成全部配置-客户端"],
+        &["工具", "生成配置", "1-生成全部配置-客户端"],
     ];
     for dir in script_dirs_walking_up(project, tails) {
-        if let Some(script) = first_matching_script(&dir, "1.生成全部配置.bat") {
+        if let Some(script) = first_matching_script_for_platform(&dir, "1.生成全部配置", windows) {
             return Some(script);
         }
     }
@@ -327,10 +416,17 @@ fn nzg_script_for_project(project: &Path) -> Option<PathBuf> {
 }
 
 /// Project folder layouts relative to a drive root or one of its child folders.
-const JSWZ_LAYOUTS: &[&[&str]] = &[&["chengxu", "client", "jswz"], &["client", "jswz"], &["jswz"], &[]];
+const JSWZ_LAYOUTS: &[&[&str]] = &[
+    &["chengxu", "client", "jswz"],
+    &["client", "jswz"],
+    &["客户端", "jswz"],
+    &["jswz"],
+    &[],
+];
 const NZG_LAYOUTS: &[&[&str]] = &[
     &["trunk", "client", "nzg"],
     &["client", "nzg"],
+    &["客户端", "nzg"],
     &["Versions", "nzg"],
     &["nzg"],
     &[],
@@ -383,7 +479,7 @@ pub(crate) fn discover_game_projects() -> Vec<PathBuf> {
     found
 }
 
-fn try_fill_jswz(root: &Path, found: &mut DiscoveredLayout) {
+fn try_fill_jswz(root: &Path, found: &mut DiscoveredLayout, windows: bool) {
     if found.project_root.is_some() && found.script_path.is_some() {
         return;
     }
@@ -395,7 +491,7 @@ fn try_fill_jswz(root: &Path, found: &mut DiscoveredLayout) {
             found.project_root = Some(relative.clone());
         }
         if found.script_path.is_none() {
-            found.script_path = jswz_script_for_project(&relative);
+            found.script_path = jswz_script_for_project_for_platform(&relative, windows);
         }
         if found.project_root.is_some() && found.script_path.is_some() {
             return;
@@ -403,7 +499,7 @@ fn try_fill_jswz(root: &Path, found: &mut DiscoveredLayout) {
     }
 }
 
-fn try_fill_nzg(root: &Path, found: &mut DiscoveredLayout) {
+fn try_fill_nzg(root: &Path, found: &mut DiscoveredLayout, windows: bool) {
     if found.project_root.is_some() && found.script_path.is_some() {
         return;
     }
@@ -415,7 +511,7 @@ fn try_fill_nzg(root: &Path, found: &mut DiscoveredLayout) {
             found.project_root = Some(relative.clone());
         }
         if found.script_path.is_none() {
-            found.script_path = nzg_script_for_project(&relative);
+            found.script_path = nzg_script_for_project_for_platform(&relative, windows);
         }
         if found.project_root.is_some() && found.script_path.is_some() {
             return;
@@ -423,12 +519,20 @@ fn try_fill_nzg(root: &Path, found: &mut DiscoveredLayout) {
     }
 }
 
-fn discover_in_roots(roots: &[PathBuf]) -> HashMap<String, DiscoveredLayout> {
+fn discover_in_roots_for_platform(
+    roots: &[PathBuf],
+    hint_projects: &[PathBuf],
+    windows: bool,
+) -> HashMap<String, DiscoveredLayout> {
     let mut jswz = DiscoveredLayout::default();
     let mut nzg = DiscoveredLayout::default();
+    for hint in hint_projects {
+        try_fill_jswz(hint, &mut jswz, windows);
+        try_fill_nzg(hint, &mut nzg, windows);
+    }
     for base in discovery_bases(roots) {
-        try_fill_jswz(&base, &mut jswz);
-        try_fill_nzg(&base, &mut nzg);
+        try_fill_jswz(&base, &mut jswz, windows);
+        try_fill_nzg(&base, &mut nzg, windows);
     }
     let mut map = HashMap::new();
     map.insert(TEMPLATE_JUESHENG_2.to_string(), jswz);
@@ -448,13 +552,34 @@ fn search_roots() -> Vec<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // Avoid scanning ~/Documents on macOS, which triggers a blocking TCC
+        // folder-access prompt on every freshly signed build. Built-in macOS
+        // templates come from synced UI settings and bound client hints.
         Vec::new()
     }
 }
 
-fn apply_discovered(
+fn has_valid_script(script_path: &str, windows: bool) -> bool {
+    let trimmed = script_path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    path.is_file() && is_supported_script_for_platform(path, windows)
+}
+
+fn has_valid_project(project_root: &str) -> bool {
+    let trimmed = project_root.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    resolve_assets_dir(Path::new(trimmed)).is_dir()
+}
+
+fn apply_discovered_for_platform(
     current: Vec<TableTransferTemplatePaths>,
     found: &HashMap<String, DiscoveredLayout>,
+    windows: bool,
 ) -> Vec<TableTransferTemplatePaths> {
     let templates = if current.is_empty() {
         vec![
@@ -476,12 +601,12 @@ fn apply_discovered(
         .into_iter()
         .map(|mut item| {
             let hit = found.get(item.id.trim());
-            if !Path::new(item.script_path.trim()).is_file() {
+            if !has_valid_script(&item.script_path, windows) {
                 if let Some(path) = hit.and_then(|layout| layout.script_path.as_ref()) {
                     item.script_path = path.to_string_lossy().into_owned();
                 }
             }
-            if !Path::new(item.project_root.trim()).is_dir() {
+            if !has_valid_project(&item.project_root) {
                 if let Some(path) = hit.and_then(|layout| layout.project_root.as_ref()) {
                     item.project_root = path.to_string_lossy().into_owned();
                 }
@@ -491,21 +616,427 @@ fn apply_discovered(
         .collect()
 }
 
-/// 当前路径仍然有效则保留；否则按 SVN 仓库相对路径补全决胜1/决胜2
-/// （`chengxu/client/jswz` + `chengxu/tool`，`trunk/client/nzg` + `trunk/tools`，
-/// 以及本机常见的 `client/jswz`、`Versions/nzg`）。不扫 C 盘。
+/// 当前路径仍然有效则保留；否则按已知仓库目录布局补全决胜1/决胜2
+/// （Windows 扫非 C 盘；macOS 仅按已同步模板和绑定客户端路径补全，避免触发系统文件夹授权弹窗）。
 pub fn discover_template_paths(
     current: Vec<TableTransferTemplatePaths>,
 ) -> Vec<TableTransferTemplatePaths> {
+    discover_template_paths_with_hints(current, &[])
+}
+
+fn discover_template_paths_with_hints(
+    current: Vec<TableTransferTemplatePaths>,
+    hint_projects: &[PathBuf],
+) -> Vec<TableTransferTemplatePaths> {
+    let windows = cfg!(target_os = "windows");
     let needs_scan = current.iter().any(|item| {
-        !Path::new(item.script_path.trim()).is_file() || !Path::new(item.project_root.trim()).is_dir()
+        !has_valid_script(&item.script_path, windows) || !has_valid_project(&item.project_root)
     });
     let found = if needs_scan || current.is_empty() {
-        discover_in_roots(&search_roots())
+        discover_in_roots_for_platform(&search_roots(), hint_projects, windows)
     } else {
         HashMap::new()
     };
-    apply_discovered(current, &found)
+    apply_discovered_for_platform(current, &found, windows)
+}
+
+// ── 模板同步与外部 MCP 入口 ───────────────────────────────────
+
+fn built_in_default_templates() -> Vec<TableTransferTemplateConfig> {
+    vec![
+        TableTransferTemplateConfig {
+            id: TEMPLATE_JUESHENG_1.to_string(),
+            name: "决胜1".to_string(),
+            built_in: true,
+            script_path: String::new(),
+            project_root: String::new(),
+            conflict_strategy: "theirs".to_string(),
+            retention_days: 7,
+        },
+        TableTransferTemplateConfig {
+            id: TEMPLATE_JUESHENG_2.to_string(),
+            name: "决胜2".to_string(),
+            built_in: true,
+            script_path: String::new(),
+            project_root: String::new(),
+            conflict_strategy: "theirs".to_string(),
+            retention_days: 7,
+        },
+    ]
+}
+
+fn sanitize_conflict_strategy_str(value: &str) -> String {
+    match value.trim() {
+        "mine" => "mine".to_string(),
+        "manual" => "manual".to_string(),
+        _ => "theirs".to_string(),
+    }
+}
+
+fn sanitize_templates(entries: Vec<TableTransferTemplateConfig>) -> Vec<TableTransferTemplateConfig> {
+    let mut by_id: HashMap<String, TableTransferTemplateConfig> = HashMap::new();
+    let mut custom_order = Vec::new();
+    for entry in entries {
+        let id = entry.id.trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let is_built_in = id == TEMPLATE_JUESHENG_1 || id == TEMPLATE_JUESHENG_2;
+        if !is_built_in && !by_id.contains_key(&id) {
+            custom_order.push(id.clone());
+        }
+        by_id.insert(
+            id.clone(),
+            TableTransferTemplateConfig {
+                id,
+                name: entry.name.trim().to_string(),
+                built_in: is_built_in,
+                script_path: entry.script_path.trim().to_string(),
+                project_root: entry.project_root.trim().to_string(),
+                conflict_strategy: sanitize_conflict_strategy_str(&entry.conflict_strategy),
+                retention_days: entry.retention_days.min(3650),
+            },
+        );
+    }
+    let mut result = Vec::new();
+    for default in built_in_default_templates() {
+        if let Some(mut saved) = by_id.remove(&default.id) {
+            saved.built_in = true;
+            if saved.name.is_empty() {
+                saved.name = default.name;
+            }
+            result.push(saved);
+        } else {
+            result.push(default);
+        }
+    }
+    for id in custom_order {
+        if let Some(custom) = by_id.remove(&id) {
+            if !custom.name.is_empty() {
+                result.push(custom);
+            }
+        }
+    }
+    result
+}
+
+fn templates_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join(TEMPLATES_FILE_NAME))
+        .map_err(|error| format!("无法获取应用数据目录: {error}"))
+}
+
+fn save_templates_file(path: &Path, templates: &[TableTransferTemplateConfig]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建转表模板目录失败: {error}"))?;
+    }
+    let body = serde_json::to_vec_pretty(templates)
+        .map_err(|error| format!("序列化转表模板失败: {error}"))?;
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, &body).map_err(|error| format!("写入转表模板失败: {error}"))?;
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    std::fs::rename(&temp, path).map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
+        format!("保存转表模板失败: {error}")
+    })
+}
+
+fn read_templates_file(path: &Path) -> Option<Vec<TableTransferTemplateConfig>> {
+    let bytes = std::fs::read(path).ok()?;
+    let parsed: Vec<TableTransferTemplateConfig> = serde_json::from_slice(&bytes).ok()?;
+    Some(sanitize_templates(parsed))
+}
+
+fn bound_client_hints(app: &AppHandle) -> Vec<PathBuf> {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return Vec::new();
+    };
+    let Ok(bytes) = std::fs::read(dir.join("config-relations.json")) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    let Some(servers) = json.get("servers").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    servers
+        .values()
+        .filter_map(|entry| entry.get("client")?.get("path")?.as_str())
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+pub fn sync_templates(
+    app: &AppHandle,
+    jobs: &TableTransferJobs,
+    templates: Vec<TableTransferTemplateConfig>,
+) -> Result<(), String> {
+    let sanitized = sanitize_templates(templates);
+    {
+        let mut slot = jobs
+            .templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some(sanitized.clone());
+    }
+    let path = templates_file_path(app)?;
+    save_templates_file(&path, &sanitized)
+}
+
+fn resolve_templates_blocking(
+    app: &AppHandle,
+    cached: Option<Vec<TableTransferTemplateConfig>>,
+) -> Vec<TableTransferTemplateConfig> {
+    let mut templates = cached
+        .or_else(|| templates_file_path(app).ok().and_then(|path| read_templates_file(&path)))
+        .map(sanitize_templates)
+        .unwrap_or_else(built_in_default_templates);
+    let built_in_paths: Vec<TableTransferTemplatePaths> = templates
+        .iter()
+        .filter(|item| item.built_in)
+        .map(|item| TableTransferTemplatePaths {
+            id: item.id.clone(),
+            script_path: item.script_path.clone(),
+            project_root: item.project_root.clone(),
+        })
+        .collect();
+    let hints = bound_client_hints(app);
+    let discovered = discover_template_paths_with_hints(built_in_paths, &hints);
+    for item in discovered {
+        if let Some(target) = templates.iter_mut().find(|entry| entry.id == item.id) {
+            if !item.script_path.is_empty() {
+                target.script_path = item.script_path;
+            }
+            if !item.project_root.is_empty() {
+                target.project_root = item.project_root;
+            }
+        }
+    }
+    templates
+}
+
+fn summarize_template_for_platform(
+    template: &TableTransferTemplateConfig,
+    windows: bool,
+) -> TableTransferTemplateSummary {
+    let script_trimmed = template.script_path.trim();
+    let project_trimmed = template.project_root.trim();
+    let issue = if script_trimmed.is_empty() && project_trimmed.is_empty() {
+        Some("未配置转表脚本和游戏工程目录，请在黑猫「一键转表」中设置".to_string())
+    } else if script_trimmed.is_empty() {
+        Some("未配置转表脚本，请在黑猫「一键转表」中选择".to_string())
+    } else if !Path::new(script_trimmed).is_file() {
+        Some(format!("转表脚本不存在：{script_trimmed}"))
+    } else if !is_supported_script_for_platform(Path::new(script_trimmed), windows) {
+        Some(if windows {
+            format!("当前脚本类型不支持 Windows 执行：{script_trimmed}")
+        } else {
+            format!("Mac 转表需使用 .sh 或 .command 脚本，当前为：{script_trimmed}")
+        })
+    } else if project_trimmed.is_empty() {
+        Some("未配置游戏工程目录，请在黑猫「一键转表」中选择".to_string())
+    } else if !has_valid_project(project_trimmed) {
+        Some(format!(
+            "游戏工程目录下没有 assets 目录：{}",
+            resolve_assets_dir(Path::new(project_trimmed)).display()
+        ))
+    } else {
+        None
+    };
+    TableTransferTemplateSummary {
+        id: template.id.clone(),
+        name: template.name.clone(),
+        built_in: template.built_in,
+        script_path: template.script_path.clone(),
+        project_root: template.project_root.clone(),
+        conflict_strategy: template.conflict_strategy.clone(),
+        ready: issue.is_none(),
+        issue,
+    }
+}
+
+fn built_in_alias_id(query: &str) -> Option<&'static str> {
+    let trimmed = query.trim();
+    let compact: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
+        .collect::<String>()
+        .to_lowercase();
+    match compact.as_str() {
+        "juesheng1" | "nzg" | "决胜1" | "決勝1" | "决胜之心" | "決勝之心" => {
+            Some(TEMPLATE_JUESHENG_1)
+        }
+        "juesheng2" | "jswz" | "决胜2" | "決勝2" | "决胜王座" | "決勝王座" => {
+            Some(TEMPLATE_JUESHENG_2)
+        }
+        _ => None,
+    }
+}
+
+fn match_template<'a>(
+    templates: &'a [TableTransferTemplateConfig],
+    query: &str,
+) -> Result<&'a TableTransferTemplateConfig, String> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return Err("必须指定转表模板名称或 ID（如「决胜2」「决胜1」）".into());
+    }
+    if let Some(found) = templates
+        .iter()
+        .find(|item| item.id.eq_ignore_ascii_case(needle))
+    {
+        return Ok(found);
+    }
+    if let Some(found) = templates
+        .iter()
+        .find(|item| item.name.eq_ignore_ascii_case(needle))
+    {
+        return Ok(found);
+    }
+    if let Some(alias_id) = built_in_alias_id(needle) {
+        if let Some(found) = templates.iter().find(|item| item.id == alias_id) {
+            return Ok(found);
+        }
+    }
+    let available = templates
+        .iter()
+        .map(|item| format!("{} ({})", item.name, item.id))
+        .collect::<Vec<_>>()
+        .join("、");
+    Err(format!("找不到转表模板「{needle}」，可用模板：{available}"))
+}
+
+pub async fn list_for_mcp(app: &AppHandle, jobs: &TableTransferJobs) -> Result<Value, String> {
+    let cached = jobs
+        .templates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let app_clone = app.clone();
+    let templates = tokio::task::spawn_blocking(move || resolve_templates_blocking(&app_clone, cached))
+        .await
+        .map_err(|error| format!("读取转表模板失败: {error}"))?;
+    let windows = cfg!(target_os = "windows");
+    let summaries: Vec<TableTransferTemplateSummary> = templates
+        .iter()
+        .map(|item| summarize_template_for_platform(item, windows))
+        .collect();
+    let active_job_id = jobs.active_job_id();
+    Ok(serde_json::json!({
+        "running": active_job_id.is_some(),
+        "activeJobId": active_job_id,
+        "templates": summaries,
+    }))
+}
+
+pub async fn run_for_mcp(
+    app: &AppHandle,
+    jobs: &TableTransferJobs,
+    args: Value,
+) -> Result<Value, String> {
+    if args.get("confirmed").and_then(Value::as_bool) != Some(true) {
+        return Err("一键转表必须先取得用户确认，并传入 confirmed=true".into());
+    }
+    let query = args
+        .get("template")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if query.is_empty() {
+        return Err("必须提供 template 参数（如「决胜2」「决胜1」或自定义模板名）".into());
+    }
+    let skip_svn_update = args
+        .get("skipSvnUpdate")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let override_strategy = match args.get("conflictStrategy") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => match value.trim() {
+            "theirs" | "mine" | "manual" => Some(value.trim().to_string()),
+            other => {
+                return Err(format!(
+                    "conflictStrategy 无效（{other}），只支持 theirs / mine / manual"
+                ))
+            }
+        },
+        _ => return Err("conflictStrategy 必须是字符串（theirs / mine / manual）".into()),
+    };
+
+    let cached = jobs
+        .templates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let app_clone = app.clone();
+    let templates = tokio::task::spawn_blocking(move || resolve_templates_blocking(&app_clone, cached))
+        .await
+        .map_err(|error| format!("读取转表模板失败: {error}"))?;
+    let matched = match_template(&templates, query)?.clone();
+    let summary = summarize_template_for_platform(&matched, cfg!(target_os = "windows"));
+    if !summary.ready {
+        return Err(format!(
+            "模板「{}」（{}）尚未就绪：{}",
+            matched.name,
+            matched.id,
+            summary.issue.unwrap_or_else(|| "缺少有效路径".to_string())
+        ));
+    }
+
+    let conflict_strategy = override_strategy.unwrap_or_else(|| matched.conflict_strategy.clone());
+    let job_id = format!("mcp-transfer-{}", uuid::Uuid::new_v4().simple());
+    let request = TableTransferRunRequest {
+        job_id: job_id.clone(),
+        script_path: matched.script_path.clone(),
+        project_root: matched.project_root.clone(),
+        conflict_strategy: Some(conflict_strategy.clone()),
+        skip_svn_update,
+    };
+    let guard = jobs.register(&request.job_id)?;
+    let progress = ProgressEmitter::for_app(app, &guard.job_id);
+    let started = Instant::now();
+    let outcome = run_inner(app, &guard, &progress, &request).await;
+    match &outcome {
+        Ok(result) => progress.emit(
+            STAGE_DONE,
+            STATUS_SUCCEEDED,
+            format!("转表完成：已覆盖 {} 个文件", result.copied_files),
+            None,
+        ),
+        Err(_) if guard.cancellation().is_cancelled() => {
+            progress.emit(STAGE_DONE, STATUS_CANCELLED, "转表已取消", None)
+        }
+        Err(error) => progress.emit(STAGE_DONE, STATUS_FAILED, error.clone(), None),
+    }
+    match outcome {
+        Ok(result) => Ok(serde_json::json!({
+            "jobId": job_id,
+            "templateId": matched.id,
+            "templateName": matched.name,
+            "scriptPath": matched.script_path,
+            "projectRoot": matched.project_root,
+            "conflictStrategy": conflict_strategy,
+            "skipSvnUpdate": skip_svn_update,
+            "outputDir": result.output_dir,
+            "updatedDirs": result.updated_dirs,
+            "copiedFiles": result.copied_files,
+            "durationMs": started.elapsed().as_millis() as u64,
+            "logTail": progress.captured_tail(MCP_LOG_TAIL_LIMIT),
+        })),
+        Err(error) => {
+            let tail = progress.captured_tail(MCP_ERROR_LOG_TAIL_LIMIT);
+            if tail.is_empty() || error.contains('\n') {
+                Err(error)
+            } else {
+                Err(format!("{error}\n最近日志：\n{}", tail.join("\n")))
+            }
+        }
+    }
 }
 
 // ── 主流程 ─────────────────────────────────────────────────────
@@ -1781,7 +2312,7 @@ mod tests {
         let nzg_script = nzg_script_dir.join("1.生成全部配置.bat");
         std::fs::write(&nzg_script, b"@echo off\r\n").unwrap();
 
-        let found = discover_in_roots(&[temp.path().to_path_buf()]);
+        let found = discover_in_roots_for_platform(&[temp.path().to_path_buf()], &[], true);
         let juesheng2 = found.get("juesheng-2").unwrap();
         assert_eq!(juesheng2.project_root.as_ref(), Some(&jswz));
         assert_eq!(juesheng2.script_path.as_ref(), Some(&jswz_script));
@@ -1807,8 +2338,8 @@ mod tests {
         let custom_script = temp.path().join("my.bat");
         std::fs::write(&custom_script, b"@echo off\r\n").unwrap();
 
-        let found = discover_in_roots(&[temp.path().to_path_buf()]);
-        let resolved = apply_discovered(
+        let found = discover_in_roots_for_platform(&[temp.path().to_path_buf()], &[], true);
+        let resolved = apply_discovered_for_platform(
             vec![
                 TableTransferTemplatePaths {
                     id: "juesheng-2".into(),
@@ -1822,6 +2353,7 @@ mod tests {
                 },
             ],
             &found,
+            true,
         );
         assert_eq!(resolved[0].script_path, custom_script.to_string_lossy());
         assert_eq!(resolved[0].project_root, jswz.to_string_lossy());
@@ -1856,13 +2388,122 @@ mod tests {
         let nzg_script = nzg_script_dir.join("1.生成全部配置.bat");
         std::fs::write(&nzg_script, b"@echo off\r\n").unwrap();
 
-        let found = discover_in_roots(&[temp.path().to_path_buf()]);
+        let found = discover_in_roots_for_platform(&[temp.path().to_path_buf()], &[], true);
         let juesheng2 = found.get("juesheng-2").unwrap();
         assert_eq!(juesheng2.project_root.as_ref(), Some(&jswz));
         assert_eq!(juesheng2.script_path.as_ref(), Some(&jswz_script));
         let juesheng1 = found.get("juesheng-1").unwrap();
         assert_eq!(juesheng1.project_root.as_ref(), Some(&nzg));
         assert_eq!(juesheng1.script_path.as_ref(), Some(&nzg_script));
+    }
+
+    #[test]
+    fn discovers_macos_chinese_folders_and_ignores_bat_only_scripts() {
+        let temp = TestTempDir::create("table-transfer-macos-layout");
+        let repo2 = temp.path().join("juesheng2");
+        let jswz = repo2.join("客户端").join("jswz");
+        write_identity(&jswz, "package.json", "jswz");
+        let jswz_script_dir = repo2
+            .join("工具")
+            .join("生成配置")
+            .join("1-生成全部配置-客户端");
+        std::fs::create_dir_all(&jswz_script_dir).unwrap();
+        std::fs::write(jswz_script_dir.join("4区生成全部配置.bat"), b"@echo off\r\n").unwrap();
+        let mac_script = jswz_script_dir.join("4区生成全部配置.command");
+        std::fs::write(&mac_script, b"#!/bin/bash\n").unwrap();
+
+        let repo1 = temp.path().join("juesheng1");
+        let nzg = repo1.join("nzg");
+        write_identity(&nzg, "project.json", "nzg");
+        let nzg_script_dir = repo1
+            .join("tools")
+            .join("生成配置")
+            .join("1-生成全部配置-客户端");
+        std::fs::create_dir_all(&nzg_script_dir).unwrap();
+        std::fs::write(nzg_script_dir.join("1.生成全部配置.bat"), b"@echo off\r\n").unwrap();
+
+        let found = discover_in_roots_for_platform(&[temp.path().to_path_buf()], &[], false);
+        let juesheng2 = found.get("juesheng-2").unwrap();
+        assert_eq!(juesheng2.project_root.as_ref(), Some(&jswz));
+        assert_eq!(juesheng2.script_path.as_ref(), Some(&mac_script));
+        let juesheng1 = found.get("juesheng-1").unwrap();
+        assert_eq!(juesheng1.project_root.as_ref(), Some(&nzg));
+        assert_eq!(juesheng1.script_path, None);
+    }
+
+    #[test]
+    fn matches_templates_by_id_name_and_juesheng_aliases() {
+        let templates = sanitize_templates(vec![
+            TableTransferTemplateConfig {
+                id: "juesheng-2".into(),
+                name: "决胜2（4区）".into(),
+                built_in: true,
+                script_path: "/tmp/gen.command".into(),
+                project_root: "/tmp/jswz".into(),
+                conflict_strategy: "mine".into(),
+                retention_days: 7,
+            },
+            TableTransferTemplateConfig {
+                id: "custom-tw".into(),
+                name: "决胜2 TW".into(),
+                built_in: false,
+                script_path: "/tmp/tw.command".into(),
+                project_root: "/tmp/tw".into(),
+                conflict_strategy: "theirs".into(),
+                retention_days: 7,
+            },
+        ]);
+        assert_eq!(match_template(&templates, "juesheng-1").unwrap().id, "juesheng-1");
+        assert_eq!(match_template(&templates, "决胜1").unwrap().id, "juesheng-1");
+        assert_eq!(match_template(&templates, "nzg").unwrap().id, "juesheng-1");
+        assert_eq!(match_template(&templates, "决胜之心").unwrap().id, "juesheng-1");
+        assert_eq!(match_template(&templates, "决胜2（4区）").unwrap().id, "juesheng-2");
+        assert_eq!(match_template(&templates, "决胜2").unwrap().id, "juesheng-2");
+        assert_eq!(match_template(&templates, "jswz").unwrap().id, "juesheng-2");
+        assert_eq!(match_template(&templates, "JUESHENG2").unwrap().id, "juesheng-2");
+        assert_eq!(match_template(&templates, "决胜2 TW").unwrap().id, "custom-tw");
+        assert!(match_template(&templates, "不存在的模板").is_err());
+    }
+
+    #[test]
+    fn summarizes_template_readiness_and_reports_issues() {
+        let temp = TestTempDir::create("table-transfer-summary");
+        let project = temp.path().join("jswz");
+        std::fs::create_dir_all(project.join("assets")).unwrap();
+        let mac_script = temp.path().join("gen.command");
+        let win_script = temp.path().join("gen.bat");
+        std::fs::write(&mac_script, "#!/bin/bash\n").unwrap();
+        std::fs::write(&win_script, "@echo off\r\n").unwrap();
+
+        let mac_ok = summarize_template_for_platform(
+            &TableTransferTemplateConfig {
+                id: "juesheng-2".into(),
+                name: "决胜2".into(),
+                built_in: true,
+                script_path: mac_script.to_string_lossy().into_owned(),
+                project_root: project.to_string_lossy().into_owned(),
+                conflict_strategy: "theirs".into(),
+                retention_days: 7,
+            },
+            false,
+        );
+        assert!(mac_ok.ready);
+        assert_eq!(mac_ok.issue, None);
+
+        let mac_wrong_ext = summarize_template_for_platform(
+            &TableTransferTemplateConfig {
+                id: "juesheng-1".into(),
+                name: "决胜1".into(),
+                built_in: true,
+                script_path: win_script.to_string_lossy().into_owned(),
+                project_root: project.to_string_lossy().into_owned(),
+                conflict_strategy: "theirs".into(),
+                retention_days: 7,
+            },
+            false,
+        );
+        assert!(!mac_wrong_ext.ready);
+        assert!(mac_wrong_ext.issue.unwrap().contains(".sh 或 .command"));
     }
 
     #[test]

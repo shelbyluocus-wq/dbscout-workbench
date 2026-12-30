@@ -95,7 +95,7 @@ globalThis.__DBSCOUT_SIMULATE_UI_ACTION__ = (action, args = {}) => {
 };
 
 let mockExternalMcpEnabled = true;
-let mockExternalMcpPermissions = { navigate: true, writeData: true, schema: true, manageTables: true, readProject: false, scanRelations: false, editRelations: false };
+let mockExternalMcpPermissions = { navigate: true, writeData: true, schema: true, manageTables: true, tableTransfer: true, readProject: false, scanRelations: false, editRelations: false };
 let mockExternalMcpContext = {};
 let mockSqlJobSeq = 0;
 let mockSqlHistorySeq = 0;
@@ -2769,6 +2769,9 @@ export async function mockWorkbenchInvoke(command, payload = {}) {
   }
   if (command === "table_transfer_cancel") {
     return false;
+  }
+  if (command === "table_transfer_sync_templates") {
+    return null;
   }
   if (command === "sync_database_overwrite") {
     const req = payload.request || payload;

@@ -392,7 +392,7 @@ describe("useAgent", () => {
 
     const call = invocations.find((item) => item.command === "set_external_mcp_permissions");
     assert.deepEqual(call.payload, {
-      permissions: { navigate: true, writeData: false, schema: true, manageTables: true, readProject: false, scanRelations: false, editRelations: false },
+      permissions: { navigate: true, writeData: false, schema: true, manageTables: true, tableTransfer: true, readProject: false, scanRelations: false, editRelations: false },
     });
     // The backend's authoritative status replaces the optimistic one.
     assert.equal(agent.externalMcpStatus.value.permissions.navigate, true);

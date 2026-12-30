@@ -1713,6 +1713,8 @@ export default Object.freeze({
   "blackcatMcp.group.schemaHint": "增删改字段、主键、默认值和注释",
   "blackcatMcp.group.manageTables": "复制、重命名和删除表",
   "blackcatMcp.group.manageTablesHint": "删除不可撤销",
+  "blackcatMcp.group.tableTransfer": "一键转表",
+  "blackcatMcp.group.tableTransferHint": "按黑猫已配模板运行转表脚本、SVN 更新并覆盖进游戏工程",
   "blackcatMcp.writeNote": "外部 AI 每次写入前仍需取得你的确认。",
   "blackcatMcp.connectTitle": "接入方式",
   "blackcatMcp.copy": "复制",
