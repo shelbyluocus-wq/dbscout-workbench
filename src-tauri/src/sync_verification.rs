@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use sha2::{Digest, Sha256};
 use sqlx::{MySqlConnection, MySqlPool};
 
+use crate::agent::write_audit::{tokenize_mysql, SqlTokenKind};
 use crate::db::escape_ident;
 use crate::mysql_text;
 
@@ -77,7 +79,9 @@ pub fn compare_fingerprints(
                     table: target.name.clone(),
                     kind: MismatchKind::ExtraTable,
                 }),
-                (Some(source), Some(target)) if source.canonical_ddl != target.canonical_ddl => {
+                (Some(source), Some(target))
+                    if !same_table_structure(&source.canonical_ddl, &target.canonical_ddl) =>
+                {
                     Some(TableMismatch {
                         table: source.name.clone(),
                         kind: MismatchKind::DataStructure,
@@ -305,11 +309,61 @@ pub fn canonicalize_create_table(ddl: &str, database: &str) -> String {
     body.trim().replace(&qualified_database, "`<database>`.")
 }
 
+fn same_table_structure(source: &str, target: &str) -> bool {
+    // Most SHOW CREATE results already match. Only parse the exceptions.
+    source == target || without_redundant_charsets(source) == without_redundant_charsets(target)
+}
+
+/// Replaying MySQL 8.4's `text COLLATE utf8mb4_general_ci` can make SHOW CREATE
+/// spell out `CHARACTER SET utf8mb4` as well. A named collation already fixes
+/// its charset. Keep the collation and all other bytes, including literals,
+/// expressions, versioned comments and table options, in the comparison.
+fn without_redundant_charsets(ddl: &str) -> Cow<'_, str> {
+    if !ddl.contains(" CHARACTER SET ") {
+        return Cow::Borrowed(ddl);
+    }
+    let Ok(parsed) = tokenize_mysql(ddl) else {
+        return Cow::Borrowed(ddl);
+    };
+    let mut depth = 0;
+    let mut result = String::new();
+    let mut cursor = 0;
+    for pair in parsed.tokens.windows(2) {
+        let token = &pair[0];
+        match &token.kind {
+            SqlTokenKind::Punct('(') => depth += 1,
+            SqlTokenKind::Punct(')') if depth == 1 => break,
+            SqlTokenKind::Punct(')') => depth -= 1,
+            SqlTokenKind::Word(word) if depth == 1 && word == "COLLATE" => {
+                let SqlTokenKind::Word(collation) = &pair[1].kind else {
+                    continue;
+                };
+                let Some((charset, _)) = collation.split_once('_') else {
+                    continue;
+                };
+                let before = &ddl[cursor..token.start];
+                if let Some(prefix) = before.strip_suffix(&format!(" CHARACTER SET {charset} ")) {
+                    result.push_str(prefix);
+                    result.push(' ');
+                    cursor = token.start;
+                }
+            }
+            _ => {}
+        }
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(ddl);
+    }
+    result.push_str(&ddl[cursor..]);
+    Cow::Owned(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         build_semantic_checksum_sql, canonicalize_create_table, compare_fingerprints,
-        finalize_semantic_checksum, FingerprintColumn, MismatchKind, TableFingerprint,
+        finalize_semantic_checksum, same_table_structure, FingerprintColumn, MismatchKind,
+        TableFingerprint,
     };
 
     fn table(name: &str, ddl: &str, rows: u64, checksum: Option<u64>) -> TableFingerprint {
@@ -439,6 +493,72 @@ mod tests {
 
         assert_eq!(source, target);
         assert_ne!(source, "(`id` varchar(20)) ENGINE=InnoDB");
+    }
+
+    #[test]
+    fn mysql_replayed_column_charsets_do_not_mask_row_or_content_differences() {
+        let ddl = "(`OpenCond` text COLLATE utf8mb4_general_ci NOT NULL COMMENT '解锁条件', \
+                   `P5` varchar(255) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '0') \
+                   ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci";
+        let replayed = ddl.replace(" COLLATE ", " CHARACTER SET utf8mb4 COLLATE ");
+        let source = [table("activity", ddl, 2, Some(10))];
+        let mut target = [table("activity", &replayed, 2, Some(10))];
+        assert!(compare_fingerprints(&source, &target).is_empty());
+        assert!(compare_fingerprints(&target, &source).is_empty());
+
+        target[0].rows = 1;
+        assert_eq!(
+            compare_fingerprints(&source, &target)[0].kind,
+            MismatchKind::RowCount
+        );
+        target[0].rows = 2;
+        target[0].checksum = Some("11".into());
+        assert_eq!(
+            compare_fingerprints(&source, &target)[0].kind,
+            MismatchKind::DataChecksum
+        );
+    }
+
+    #[test]
+    fn redundant_charset_requires_a_matching_collation_and_preserves_real_ddl_changes() {
+        let source = "(`a` varchar(20) COLLATE latin1_bin NOT NULL DEFAULT 'a', KEY `k` (`a`)) \
+                      DEFAULT CHARSET=latin1 COMMENT='original'";
+        let target = source.replace(" COLLATE ", " CHARACTER SET latin1 COLLATE ");
+        assert!(same_table_structure(source, &target));
+        for changed in [
+            target.replace("latin1_bin", "latin1_general_ci"),
+            target.replace("SET latin1", "SET utf8mb4"),
+            target.replace("latin1", "utf8mb4"),
+            target.replace("varchar(20)", "varchar(21)"),
+            target.replace("DEFAULT 'a'", "DEFAULT 'b'"),
+            target.replace("KEY", "UNIQUE KEY"),
+            target.replace("CHARSET=latin1", "CHARSET=utf8mb4"),
+            target.replace("original", "changed"),
+        ] {
+            assert!(!same_table_structure(source, &changed), "{changed}");
+        }
+        assert!(!same_table_structure(
+            "(`a` text)",
+            "(`a` text CHARACTER SET latin1)"
+        ));
+    }
+
+    #[test]
+    fn charset_like_text_outside_column_attributes_is_significant() {
+        for ddl in [
+            "(`a` text COMMENT '引号''和逗号, ( CHARACTER SET utf8mb4 COLLATE utf8mb4_bin')",
+            "(`a` varchar(90) DEFAULT ' CHARACTER SET utf8mb4 COLLATE utf8mb4_bin')",
+            "(`a CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` int)",
+            "(`a` text AS (CAST(`b` AS CHAR CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)))",
+            "(`a` text /*!80023 CHARACTER SET utf8mb4 COLLATE utf8mb4_bin */)",
+            "(`a` text) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+            "(`a` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT 'unterminated)",
+        ] {
+            assert!(
+                !same_table_structure(ddl, &ddl.replace(" CHARACTER SET utf8mb4", "")),
+                "{ddl}"
+            );
+        }
     }
 
     #[test]
